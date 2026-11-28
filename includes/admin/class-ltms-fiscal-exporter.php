@@ -40,7 +40,9 @@ class LTMS_Fiscal_Exporter {
             $limit = 500; // Default seguro si absint(0) o negativo.
         }
 
-        $where  = "WHERE c.status != 'sandbox' AND c.created_at BETWEEN %s AND %s";
+        // POST-01 FIX (2026-11-27): excluir comisiones reversadas por reembolso —
+        // el export fiscal Art. 30-B CFF / E.T. 437-2 no debe contarlas como ingreso.
+        $where  = "WHERE c.status != 'sandbox' AND c.status != 'reversed' AND c.created_at BETWEEN %s AND %s";
         $params = [ $date_from . ' 00:00:00', $date_to . ' 23:59:59' ];
         if ( $country ) { $where .= " AND c.country_code = %s"; $params[] = $country; }
         // AUDIT-ADMIN-003-002 FIX (cont.): $limit como placeholder en $params.

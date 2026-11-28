@@ -1452,7 +1452,8 @@ class LTMS_Business_Consumer_Protection {
 
         // Debitar a cada vendor su vendor_net.
         // CP4: idempotency key por (dispute_id, vendor_id) para prevenir doble débito.
-        $total_debited = 0.0;
+        $total_debited      = 0.0;
+        $debited_vendor_ids = []; // POST-01 FIX (2026-11-27): vendors debitados OK (marcador anti-doble-débito del listener de refund).
         foreach ( $vendors_to_debit as $vtd ) {
             $v_id   = (int) $vtd['vendor_id'];
             $v_net  = (float) $vtd['vendor_net'];
@@ -1477,6 +1478,7 @@ class LTMS_Business_Consumer_Protection {
                         $debit_idem_key
                     );
                     $total_debited += $v_net;
+                    $debited_vendor_ids[] = $v_id;
                 } catch ( \Throwable $e ) {
                     if ( class_exists( 'LTMS_Core_Logger' ) ) {
                         // RE-AUDIT P0 FIX: upgrade from error → critical. Previously the
@@ -1507,6 +1509,20 @@ class LTMS_Business_Consumer_Protection {
                     $dispute_id, $platform_loss, $refund_amount, $total_debited, count( $vendors_to_debit )
                 )
             );
+        }
+
+        // POST-01 FIX (2026-11-27): marcar los vendors YA debitados ANTES de crear
+        // el refund WC — wc_create_refund dispara woocommerce_order_refunded y el
+        // listener LTMS_Business_Refund_Reversal revierte wallet por su cuenta;
+        // sin este marcador haría un DOBLE débito del vendor_net. El listener
+        // salta la operación wallet para estos vendors pero SÍ revierte sus filas
+        // de comisión en lt_commissions (antes nadie las revertía).
+        // Si algún débito falló (DISPUTE_DEBIT_FAILED), ese vendor NO va en el
+        // marcador → el listener intentará su reversión (cancel-hold o clawback),
+        // que es exactamente el fallback correcto.
+        if ( ! empty( $debited_vendor_ids ) ) {
+            $order->update_meta_data( '_ltms_dispute_debited_vendors', implode( ',', array_unique( $debited_vendor_ids ) ) );
+            $order->save_meta_data();
         }
 
         // Crear WooCommerce refund (devuelve el dinero al medio de pago del cliente).

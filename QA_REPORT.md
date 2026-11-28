@@ -3,9 +3,25 @@
 **Version:** 2.9.436
 **Report Date:** 2026-11-24
 **Environment:** Ubuntu 22.04 · PHP 8.1+ · MySQL 8.0 · WordPress 6.3+ · WooCommerce 8.0+
-**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26)
+**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27)
 **Commits:** 1,500+ (HEAD@v2.9.436)
 **Audits completed:** 34+ (all 100% resolved for P0+P1+P2)
+
+---
+
+## 0.22. v2.9.438-dev — POST-2026-11-27 (post-pago: reversión de reembolsos en wallet/comisión/hold — decisión de negocio del memo POST-01/02/03)
+
+**Scope:** cerrar la brecha POST-01 del funnel (§0.15): los refunds NO revertían wallet/comisión/hold — el vendor cobraba por pedidos reembolsados y los reportes SAT/DIAN seguían contando la comisión. Memo con evidencia `archivo:línea` en `docs/DECISION-MEMO-POST-01-02-03.md`; 4 decisiones de negocio tomadas 2026-11-27 (reversión completa automática, saldo negativo con tope, freeze+disputa para chargebacks — fase 2, integración de disputas gateway — fase 2).
+
+**Fixes:**
+- POST-01: listener `LTMS_Business_Refund_Reversal` en `woocommerce_order_refunded` — hold activo → cancel atómico (release+debit en una transacción, fila → 'cancelled'); hold ya liberado/pagado → `Wallet::debit_clawback()` (saldo NEGATIVO hasta `ltms_wallet_clawback_floor`, se recupera de ventas futuras); prorrateo por monto reembolsado, multi-vendor FU4, fallback clawback ante carrera con el cron de vesting.
+- POST-01b: `Wallet::execute_transaction($allow_negative_balance)` solo para tipo 'debit' con tope configurable — sin migración ENUM.
+- Comisiones: reembolso total → `lt_commissions.status='reversed'` (el ENUM ya lo contemplaba); auditor-export, fiscal-exporter y dashboard fiscal del auditor excluyen 'reversed'; SAT y tax-reports DIAN ya filtraban IN ('paid','approved').
+- Anti-doble-débito: `approve_dispute()` marca `_ltms_dispute_debited_vendors` antes de crear el refund WC; el listener salta wallet para esos vendors pero SÍ revierte sus filas de comisión (antes nadie lo hacía).
+
+**Verificación:** suite 5,467 tests / 12,521 assertions / 3 skipped (5,458 + 9: RefundReversalTest). `php -l` en 8 archivos. 2ª revisión in-process (módulo financiero): fallback clawback ante carrera con el cron + filtro de emails (solo vendors con dinero efectivamente revertido) añadidos durante la revisión.
+
+**Fase 2 (documentada, no implementada):** chargebacks de gateway (freeze del hold + auto-disputa) y disputas Stripe/Openpay integradas a `lt_consumer_disputes`. Limitaciones fase 1: reembolsos parciales no revierten filas de comisión (solo wallet prorrateado); comisiones de referidos del pedido no se revierten en wallet.
 
 ---
 

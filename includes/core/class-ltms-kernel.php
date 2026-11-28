@@ -220,6 +220,12 @@ final class LTMS_Core_Kernel {
             LTMS_Business_Consumer_Protection::init();
         }
 
+        // POST-01 FIX (2026-11-27): reversión de wallet/comisión/hold en reembolsos
+        // (memo docs/DECISION-MEMO-POST-01-02-03.md)
+        if ( class_exists( 'LTMS_Business_Refund_Reversal' ) ) {
+            LTMS_Business_Refund_Reversal::init();
+        }
+
         // Cumplimiento turístico (Ley 2068 Colombia)
         if ( class_exists( 'LTMS_Business_Tourism_Compliance' ) ) {
             LTMS_Business_Tourism_Compliance::init();

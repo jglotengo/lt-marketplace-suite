@@ -11,7 +11,9 @@ class LTMS_Auditor_Export {
         $country   = $args['country']   ?? '';
         $limit     = intval( $args['limit'] ?? 500 );
 
-        $where  = "WHERE c.status != 'sandbox' AND c.created_at BETWEEN %s AND %s";
+        // POST-01 FIX (2026-11-27): excluir comisiones reversadas por reembolso —
+        // el auditor no debe verlas como ingreso vigente (SAT/DIAN).
+        $where  = "WHERE c.status != 'sandbox' AND c.status != 'reversed' AND c.created_at BETWEEN %s AND %s";
         $params = [ $date_from . ' 00:00:00', $date_to . ' 23:59:59' ];
         if ( $country ) { $where .= " AND c.country_code = %s"; $params[] = $country; }
 

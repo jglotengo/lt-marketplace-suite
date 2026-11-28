@@ -4,6 +4,46 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-11-27
+
+### Fixed - `POST-2026-11-27` (post-pago: reversión de reembolsos en wallet/comisión/hold — memo POST-01/02/03)
+
+> Suite 5,467 tests / 12,521 assertions / 3 skipped - cero regresiones (+9
+> tests vs 5,458). Decisión de negocio (memo
+> `docs/DECISION-MEMO-POST-01-02-03.md`, respuestas 2026-11-27): reversión
+> completa automática + saldo negativo para clawback + freeze/disputa
+> automática en chargebacks (fase 2) + integración de disputas gateway (fase 2).
+>
+> - **POST-01 (P1):** un reembolso (admin/gateway/webhook) NO revertía
+>   wallet/comisión/hold — el vendor cobraba por un pedido reembolsado y los
+>   reportes SAT/DIAN seguían contando la comisión. Fix: listener
+>   `LTMS_Business_Refund_Reversal` en `woocommerce_order_refunded`
+>   (multi-vendor FU4, prorrateo del monto reembolsado): hold activo → cancel
+>   (release+debit atómicos, fila → 'cancelled'); hold ya liberado/pagado →
+>   `Wallet::debit_clawback()` (saldo NEGATIVO hasta el tope
+>   `ltms_wallet_clawback_floor`, se recupera de ventas futuras); reembolso
+>   total → `lt_commissions.status='reversed'` (el ENUM ya lo contemplaba).
+>   Fallback clawback ante carrera con el cron de vesting.
+> - **POST-01b:** `execute_transaction()` admite `allow_negative_balance`
+>   (solo tipo 'debit', tope configurable) — sin migración ENUM.
+> - Reportes: auditor-export, fiscal-exporter y dashboard del auditor excluyen
+>   'reversed' (SAT y DIAN ya filtraban IN ('paid','approved')).
+> - `approve_dispute()` marca `_ltms_dispute_debited_vendors` antes de crear
+>   el refund WC — anti doble débito con el nuevo listener (los vendors
+>   saltados SÍ tienen la comisión revertida por el listener).
+> - **POST-02/03 (fase 2, no implementado aún):** chargebacks de gateway y
+>   disputas Stripe/Openpay se integrarán a `lt_consumer_disputes` (los
+>   estados frozen ya existen). Sin decisiones de negocio pendientes.
+> - Limitación fase 1 (documentada): reembolsos parciales no revierten filas
+>   de comisión (solo wallet prorrateado); comisiones de referidos del pedido
+>   no se revierten en wallet.
+>
+> Tests: `tests/unit/RefundReversalTest.php` (9: cancel-hold, clawback
+> negativo, tope floor, parcial, marcador disputa, idempotencia, fallo
+> congelado, reportes, kernel). `php -l` en 8 archivos. 2ª revisión
+> in-process (módulo financiero): fallback clawback + filtro de emails
+> añadidos en la revisión.
+
 ## [Unreleased] — 2026-11-26
 
 ### Fixed - `TRIB-2026-11-26` (auditoría tributaria MX/CO + E2E fiscal del viaje de compra - 10 fixes)

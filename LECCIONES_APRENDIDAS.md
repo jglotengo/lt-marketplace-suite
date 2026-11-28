@@ -4,7 +4,7 @@
 >
 > **Última actualización:** 2026-11-20
 > **Versión del plugin:** 2.9.436
-> **Total de lecciones:** 226 (… + 8 del ciclo OPENPAY-WEBHOOK/E2E-BUYER 2026-11-19/20, #208-215; + 3 del ciclo E2E-BUYER-QV-HARDEN 2026-11-24, #216-218; + 3 del ciclo E2E-BUYER-CHECKOUT-POLISH 2026-11-24, #219-221; + 5 del ciclo TRIB-2026-11-26, #222-226)
+> **Total de lecciones:** 227 (… + 8 del ciclo OPENPAY-WEBHOOK/E2E-BUYER 2026-11-19/20, #208-215; + 3 del ciclo E2E-BUYER-QV-HARDEN 2026-11-24, #216-218; + 3 del ciclo E2E-BUYER-CHECKOUT-POLISH 2026-11-24, #219-221; + 5 del ciclo TRIB-2026-11-26, #222-226; + 1 del ciclo POST-2026-11-27, #227)
 
 ---
 
@@ -5292,3 +5292,23 @@ deben ocultarse (con aviso), no mostrarse inertes. Validación client-side que e
    SOLO a remedios que existen: const, option key verificada o accion
    documentada. (3) Un test que incluye un template directamente prueba el
    render, NO que produccion lo ejecute - cobertura no es alcance.
+
+### Leccion #227: dos motores debitando al mismo dinero - cuando un hook de negocio crea un segundo camino de wallet, marcar la interseccion con meta anti-doble-derebito
+
+1. **Caso real:** approve_dispute() debitaba vendor_net manualmente y LUEGO
+   creaba el refund WC. Al anadir el listener POST-01 en
+   woocommerce_order_refunded, ese mismo refund volvia a revertir la wallet
+   del vendor: DOBLE debito. Ademas, el comentario original prometia
+   "la reversion de comision la escuchan otros motores" que nunca existieron.
+
+2. **Regla preventiva:** (1) Antes de registrar un listener sobre un hook que
+   ya dispara movimiento de dinero (order_refunded, payment_complete,
+   dispute_*), auditar TODOS los caminos existentes que tocan wallet para el
+   mismo evento - grep de los hooks que cada motor dispara. (2) Cuando dos
+   caminos pueden pisarse, la interseccion se marca en el pedido
+   (meta con la lista de vendors ya procesados, idempotencia por
+   refund+vendor) y el segundo camino salta wallet pero SI completa lo que
+   al primero le falta (filas de comision, holds). (3) El debito manual de
+   un motor debe considerar el estado del hold: debitar balance disponible
+   cuando el dinero esta en balance_pending falla en silencio - el listener
+   central debe ser hold-aware (cancel-hold o clawback segun el estado).

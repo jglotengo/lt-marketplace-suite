@@ -1,0 +1,507 @@
+<?php
+/**
+ * LTMS Business Refund Reversal — Reversión de wallet/comisión/hold en reembolsos
+ *
+ * POST-01 (memo docs/DECISION-MEMO-POST-01-02-03.md, decisión de negocio
+ * 2026-11-27): "Reversión completa automática + saldo negativo para clawback".
+ *
+ * Antes de este módulo, un reembolso (admin, gateway o webhook) NO revertía:
+ *  - el hold del vendor (lt_wallet_holds seguía 'held' → el cron lo liberaba
+ *    igual y el vendor cobraba por un pedido reembolsado),
+ *  - el vendor_net ya liberado (sin débito/clawback),
+ *  - la comisión en lt_commissions (los reportes SAT/DIAN la seguían contando).
+ *
+ * Flujo (por vendor del split, prorrateado al monto reembolsado):
+ *  1. Hold activo (held|frozen) → CANCELAR: release (pending→available) +
+ *     debit (available→out) en UNA transacción MySQL, y la fila del hold pasa
+ *     a 'cancelled' si la reversión cubre el hold completo.
+ *  2. Hold ya liberado o inexistente → Wallet::debit_clawback(): el saldo
+ *     puede quedar NEGATIVO (tope ltms_wallet_clawback_floor) — se recupera
+ *     de ventas futuras.
+ *  3. Reembolso total (ratio >= 0.999) → lt_commissions.status = 'reversed'
+ *     (el ENUM ya contempla el valor; los reportes que filtran
+ *     status IN ('paid','approved') lo excluyen automáticamente).
+ *
+ * Integración con disputas: approve_dispute() debita el vendor_net por su
+ * cuenta (CP4/FU4) y marca el meta `_ltms_dispute_debited_vendors` con los
+ * vendors ya debitados — este listener salta la operación wallet para esos
+ * vendors (evita doble débito) pero SÍ revierte sus filas de comisión.
+ *
+ * Idempotencia: claves de wallet por (refund_id, vendor_id) — un re-disparo
+ * del hook para el mismo refund es no-op.
+ *
+ * Limitación documentada (fase 2): reembolsos parciales NO revierten las
+ * filas de comisión (solo el wallet prorrateado); comisiones de referidos
+ * (type='referral') del mismo pedido no se revierten en wallet.
+ *
+ * @package    LTMS
+ * @subpackage LTMS/includes/business
+ * @version    1.0.0
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+/**
+ * Class LTMS_Business_Refund_Reversal
+ */
+final class LTMS_Business_Refund_Reversal {
+
+	/**
+	 * Tolerancia de redondeo para comparaciones de montos.
+	 */
+	const EPSILON = 0.01;
+
+	/**
+	 * Registra los hooks del módulo.
+	 *
+	 * @return void
+	 */
+	public static function init(): void {
+		add_action( 'woocommerce_order_refunded', [ __CLASS__, 'on_order_refunded' ], 20, 2 );
+	}
+
+	/**
+	 * Listener de reembolso: revierte wallet (hold o clawback) y marca la
+	 * comisión como reversada (reembolso total).
+	 *
+	 * @param int $order_id  ID del pedido reembolsado.
+	 * @param int $refund_id ID del reembolso WC.
+	 * @return void
+	 */
+	public static function on_order_refunded( int $order_id, int $refund_id ): void {
+		if ( ! function_exists( 'wc_get_order' ) ) {
+			return;
+		}
+
+		$refund = wc_get_order( $refund_id );
+		if ( ! $refund || ! is_callable( [ $refund, 'get_amount' ] ) ) {
+			return;
+		}
+
+		$refund_amount = abs( (float) $refund->get_amount() );
+		if ( $refund_amount <= 0.0 ) {
+			return;
+		}
+
+		$order = wc_get_order( $order_id );
+		if ( ! $order ) {
+			return;
+		}
+
+		$order_total = (float) $order->get_total();
+		if ( $order_total <= 0.0 ) {
+			return;
+		}
+
+		// Prorrateo: reembolsos parciales revierten la fracción proporcional.
+		$ratio = min( 1.0, $refund_amount / $order_total );
+		if ( $ratio <= 0.0 ) {
+			return;
+		}
+		$is_full = $ratio >= 0.999;
+
+		$vendors = self::resolve_vendors( $order );
+		if ( empty( $vendors ) ) {
+			if ( class_exists( 'LTMS_Core_Logger' ) ) {
+				LTMS_Core_Logger::info(
+					'REFUND_REVERSAL_NO_SPLIT',
+					sprintf( 'Reembolso #%d del pedido #%d sin split de vendors — nada que revertir.', $refund_id, $order_id )
+				);
+			}
+			return;
+		}
+
+		// Vendors ya debitados por approve_dispute (CP4/FU4) — saltar wallet,
+		// revertir solo comisión. Ver docblock de la clase.
+		$dispute_debited = [];
+		$raw_marker      = $order->get_meta( '_ltms_dispute_debited_vendors' );
+		if ( ! empty( $raw_marker ) ) {
+			foreach ( explode( ',', (string) $raw_marker ) as $vid ) {
+				$vid = (int) trim( $vid );
+				if ( $vid > 0 ) {
+					$dispute_debited[ $vid ] = true;
+				}
+			}
+		}
+
+		$reversed = [];
+
+		foreach ( $vendors as $vendor ) {
+			$vendor_id     = (int) $vendor['vendor_id'];
+			$vendor_net    = (float) $vendor['vendor_net'];
+			$rev_amount    = round( $vendor_net * $ratio, 2 );
+
+			if ( $vendor_id <= 0 || $rev_amount <= 0.0 ) {
+				continue;
+			}
+
+			$wallet_handled = isset( $dispute_debited[ $vendor_id ] );
+
+			if ( ! $wallet_handled ) {
+				$wallet_handled = self::reverse_wallet_for_vendor( $vendor_id, $order_id, $refund_id, $rev_amount );
+			}
+
+			self::reverse_commission_rows( $vendor_id, $order_id, $is_full, $refund_id, $ratio );
+
+			$reversed[] = [
+				'vendor_id' => $vendor_id,
+				'amount'    => $rev_amount,
+				'wallet'    => $wallet_handled,
+			];
+		}
+
+		if ( empty( $reversed ) ) {
+			return;
+		}
+
+		do_action( 'ltms_refund_reversed', $order_id, $refund_id, $reversed );
+
+		if ( class_exists( 'LTMS_Core_Logger' ) ) {
+			$total = 0.0;
+			foreach ( $reversed as $r ) {
+				$total += (float) $r['amount'];
+			}
+			LTMS_Core_Logger::info(
+				'REFUND_REVERSED',
+				sprintf(
+					'Reembolso #%d del pedido #%d: reversión $%.2f para %d vendor(es) (ratio=%.2f, full=%s).',
+					$refund_id,
+					$order_id,
+					$total,
+					count( $reversed ),
+					$ratio,
+					$is_full ? 'yes' : 'no'
+				),
+				[ 'order_id' => $order_id, 'refund_id' => $refund_id, 'vendors' => $reversed ]
+			);
+		}
+
+		self::notify_vendors( $order_id, $refund_id, $reversed, $ratio );
+	}
+
+	/**
+	 * Resuelve los vendors del split (multi-vendor FU4 o single legacy).
+	 *
+	 * @param \WC_Order $order Pedido.
+	 * @return array<int,array{vendor_id:int,vendor_net:float}>
+	 */
+	public static function resolve_vendors( $order ): array {
+		$vendors = [];
+
+		$split_breakdown = $order->get_meta( '_ltms_vendor_split_breakdown' );
+		if ( is_array( $split_breakdown ) && ! empty( $split_breakdown ) ) {
+			foreach ( $split_breakdown as $vid => $data ) {
+				$vid    = (int) $vid;
+				$v_net  = (float) ( is_array( $data ) ? ( $data['vendor_net'] ?? 0 ) : 0 );
+				if ( $vid > 0 && $v_net > 0 ) {
+					$vendors[] = [ 'vendor_id' => $vid, 'vendor_net' => $v_net ];
+				}
+			}
+			return $vendors;
+		}
+
+		$vendor_id  = (int) $order->get_meta( '_ltms_vendor_id' );
+		$vendor_net = (float) $order->get_meta( '_ltms_vendor_net' );
+		if ( $vendor_id > 0 && $vendor_net > 0 ) {
+			$vendors[] = [ 'vendor_id' => $vendor_id, 'vendor_net' => $vendor_net ];
+		}
+
+		return $vendors;
+	}
+
+	/**
+	 * Revierte el wallet de un vendor: cancela el hold activo (release+debit
+	 * en una transacción) o aplica clawback (saldo puede quedar negativo).
+	 *
+	 * @param int    $vendor_id   ID del vendor.
+	 * @param int    $order_id    ID del pedido.
+	 * @param int    $refund_id   ID del reembolso.
+	 * @param float  $rev_amount  Monto a revertir.
+	 * @return bool True si la operación wallet se aplicó (o ya estaba aplicada).
+	 */
+	public static function reverse_wallet_for_vendor( int $vendor_id, int $order_id, int $refund_id, float $rev_amount ): bool {
+		global $wpdb;
+
+		if ( ! class_exists( 'LTMS_Business_Wallet' ) ) {
+			return false;
+		}
+
+		$metadata = [
+			'type'      => 'refund_reversal',
+			'order_id'  => $order_id,
+			'refund_id' => $refund_id,
+		];
+
+		// 1. Hold activo → cancelar (release + debit atómicos).
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$hold = $wpdb->get_row(
+			$wpdb->prepare(
+				"SELECT id, amount FROM `{$wpdb->prefix}lt_wallet_holds`
+				 WHERE vendor_id = %d AND order_id = %d AND status IN ( 'held', 'frozen' )
+				 ORDER BY id DESC LIMIT 1",
+				$vendor_id,
+				$order_id
+			)
+		);
+
+		if ( $hold ) {
+			$hold_amount   = (float) $hold->amount;
+			$cancel_amount = min( $rev_amount, $hold_amount );
+
+			$release_key = sprintf( 'refund_release_r%d_v%d', $refund_id, $vendor_id );
+			$debit_key   = sprintf( 'refund_debit_r%d_v%d', $refund_id, $vendor_id );
+
+			try {
+				$wpdb->query( 'START TRANSACTION' );
+
+				// NOTA: execute_transaction() con managed_externally=true (NO los
+				// wrappers Wallet::release()/debit() — esos abren su propia
+				// transacción y harían COMMIT prematuro del START TRANSACTION
+				// externo, el problema OS-BUG-B documentado).
+				LTMS_Business_Wallet::execute_transaction(
+					$vendor_id,
+					'release',
+					$cancel_amount,
+					sprintf( 'Reversión reembolso #%d (pedido #%d) — liberación de hold #%d', $refund_id, $order_id, (int) $hold->id ),
+					$metadata,
+					$order_id,
+					'',
+					$release_key,
+					true
+				);
+				LTMS_Business_Wallet::execute_transaction(
+					$vendor_id,
+					'debit',
+					$cancel_amount,
+					sprintf( 'Reversión reembolso #%d (pedido #%d) — cancelación de hold #%d', $refund_id, $order_id, (int) $hold->id ),
+					$metadata,
+					$order_id,
+					'',
+					$debit_key,
+					true
+				);
+
+				$wpdb->query( 'COMMIT' );
+			} catch ( \Throwable $e ) {
+				$wpdb->query( 'ROLLBACK' );
+
+				// Reintento como clawback: cubre la carrera con el cron (el hold
+				// fue liberado entre el lookup y la transacción — el dinero ya
+				// está en disponible) y el caso de hold row stale. Si también
+				// falla (floor/compliance freeze), queda el crítico manual.
+				try {
+					LTMS_Business_Wallet::debit_clawback(
+						$vendor_id,
+						$rev_amount,
+						sprintf( 'Clawback reembolso #%d (pedido #%d) — fallback tras fallo de cancel-hold', $refund_id, $order_id ),
+						$metadata,
+						$order_id,
+						'',
+						sprintf( 'refund_clawback_r%d_v%d', $refund_id, $vendor_id )
+					);
+					if ( class_exists( 'LTMS_Core_Logger' ) ) {
+						LTMS_Core_Logger::warning(
+							'REFUND_HOLD_CANCEL_FELL_BACK_TO_CLAWBACK',
+							sprintf(
+								'Reembolso #%d pedido #%d vendor #%d: cancel-hold falló (%s) — aplicado clawback directo.',
+								$refund_id,
+								$order_id,
+								$vendor_id,
+								$e->getMessage()
+							)
+						);
+					}
+					return true;
+				} catch ( \Throwable $e2 ) {
+					if ( class_exists( 'LTMS_Core_Logger' ) ) {
+						LTMS_Core_Logger::critical(
+							'REFUND_HOLD_CANCEL_FAILED',
+							sprintf(
+								'Reembolso #%d pedido #%d vendor #%d: cancelación de hold #%d falló (%s) y el clawback de fallback también (%s). Reconciliación manual requerida.',
+								$refund_id,
+								$order_id,
+								$vendor_id,
+								(int) $hold->id,
+								$e->getMessage(),
+								$e2->getMessage()
+							),
+							[ 'hold_id' => (int) $hold->id, 'amount' => $rev_amount, 'exception' => $e2->getMessage() ]
+						);
+					}
+					return false;
+				}
+			}
+
+			// La reversión cubrió el hold completo → fila a 'cancelled'
+			// (el cron release_eligible_holds NO debe liberarla después).
+			if ( $rev_amount >= $hold_amount - self::EPSILON ) {
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				$wpdb->update(
+					"{$wpdb->prefix}lt_wallet_holds",
+					[ 'status' => 'cancelled', 'released_at' => gmdate( 'Y-m-d H:i:s' ) ],
+					[ 'id' => (int) $hold->id, 'status' => 'held' ],
+					[ '%s', '%s' ],
+					[ '%d', '%s' ]
+				);
+				// Si estaba 'frozen' (disputa), segundo UPDATE con ese guard.
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				$wpdb->update(
+					"{$wpdb->prefix}lt_wallet_holds",
+					[ 'status' => 'cancelled', 'released_at' => gmdate( 'Y-m-d H:i:s' ) ],
+					[ 'id' => (int) $hold->id, 'status' => 'frozen' ],
+					[ '%s', '%s' ],
+					[ '%d', '%s' ]
+				);
+			}
+
+			return true;
+		}
+
+		// 2. Sin hold activo (ya liberado o nunca existió) → clawback.
+		$clawback_key = sprintf( 'refund_clawback_r%d_v%d', $refund_id, $vendor_id );
+		try {
+			LTMS_Business_Wallet::debit_clawback(
+				$vendor_id,
+				$rev_amount,
+				sprintf( 'Clawback reembolso #%d (pedido #%d) — vendor_net reversado', $refund_id, $order_id ),
+				$metadata,
+				$order_id,
+				'',
+				$clawback_key
+			);
+		} catch ( \Throwable $e ) {
+			if ( class_exists( 'LTMS_Core_Logger' ) ) {
+				LTMS_Core_Logger::critical(
+					'REFUND_CLAWBACK_FAILED',
+					sprintf(
+						'Reembolso #%d pedido #%d vendor #%d: clawback de $%.2f falló: %s. Reconciliación manual requerida.',
+						$refund_id,
+						$order_id,
+						$vendor_id,
+						$rev_amount,
+						$e->getMessage()
+					),
+					[ 'amount' => $rev_amount, 'exception' => $e->getMessage() ]
+				);
+			}
+			return false;
+		}
+
+		return true;
+	}
+
+	/**
+	 * Marca las filas de comisión del vendor como 'reversed' (reembolso total).
+	 * Los reportes que filtran status IN ('paid','approved') las excluyen;
+	 * auditor-export / fiscal-exporter / dashboard fiscal se parcheados en el
+	 * mismo ciclo para excluir 'reversed' explícitamente.
+	 *
+	 * @param int   $vendor_id  ID del vendor.
+	 * @param int   $order_id   ID del pedido.
+	 * @param bool  $is_full    True si el reembolso es total.
+	 * @param int   $refund_id  ID del reembolso (trazabilidad en notes).
+	 * @param float $ratio      Fracción reembolsada.
+	 * @return void
+	 */
+	public static function reverse_commission_rows( int $vendor_id, int $order_id, bool $is_full, int $refund_id, float $ratio ): void {
+		global $wpdb;
+
+		if ( ! $is_full ) {
+			// Limitación fase 1 (docblock de la clase): reembolsos parciales
+			// no tocan las filas de comisión — solo el wallet prorrateado.
+			if ( class_exists( 'LTMS_Core_Logger' ) ) {
+				LTMS_Core_Logger::info(
+					'REFUND_PARTIAL_NO_COMMISSION_REVERSAL',
+					sprintf(
+						'Reembolso #%d pedido #%d vendor #%d: parcial (%.2f%%) — filas de comisión sin revertir (fase 2).',
+						$refund_id,
+						$order_id,
+						$vendor_id,
+						$ratio * 100
+					)
+				);
+			}
+			return;
+		}
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$updated = $wpdb->query(
+			$wpdb->prepare(
+				"UPDATE `{$wpdb->prefix}lt_commissions`
+				 SET status = 'reversed', notes = CONCAT( COALESCE( notes, '' ), %s )
+				 WHERE order_id = %d AND vendor_id = %d AND status NOT IN ( 'reversed' )",
+				sprintf( ' | reversed by refund #%d (POST-01)', $refund_id ),
+				$order_id,
+				$vendor_id
+			)
+		);
+
+		if ( false === $updated ) {
+			if ( class_exists( 'LTMS_Core_Logger' ) ) {
+				LTMS_Core_Logger::critical(
+					'REFUND_COMMISSION_REVERSAL_FAILED',
+					sprintf(
+						'Reembolso #%d pedido #%d vendor #%d: UPDATE de lt_commissions falló (last_error=%s). Los reportes SAT/DIAN seguirán contando esta comisión.',
+						$refund_id,
+						$order_id,
+						$vendor_id,
+						$wpdb->last_error
+					)
+				);
+			}
+		}
+	}
+
+	/**
+	 * Notifica a los vendors afectados (patrón CP-BUG-6).
+	 *
+	 * @param int   $order_id  ID del pedido.
+	 * @param int   $refund_id ID del reembolso.
+	 * @param array $reversed  Vendors revertidos.
+	 * @param float $ratio     Fracción reembolsada.
+	 * @return void
+	 */
+	private static function notify_vendors( int $order_id, int $refund_id, array $reversed, float $ratio ): void {
+		if ( ! function_exists( 'wp_mail' ) ) {
+			return;
+		}
+
+		foreach ( $reversed as $r ) {
+			// Solo notificar vendors cuyo dinero SÍ se revirtió (wallet OK o
+			// ya manejado por la disputa). Un clawback fallido lo absorbe la
+			// plataforma — el vendor no pierde nada y no debe recibir el email.
+			if ( empty( $r['wallet'] ) ) {
+				continue;
+			}
+			$vendor_id = (int) $r['vendor_id'];
+			$user      = get_userdata( $vendor_id );
+			if ( ! $user || empty( $user->user_email ) ) {
+				continue;
+			}
+
+			$subject = sprintf(
+				/* translators: 1: pedido, 2: monto */
+				__( 'Pedido #%1$s reembolsado — reversión de $%2$s en tu wallet', 'ltms' ),
+				$order_id,
+				number_format( (float) $r['amount'], 2 )
+			);
+			$message = sprintf(
+				/* translators: 1: pedido, 2: reembolso, 3: monto, 4: porcentaje */
+				__(
+					"Hola,\n\nEl pedido #%1\$s fue reembolsado al cliente (reembolso #%2\$s, %4\$s%% del total).\n\nSe revirtió $%3\$s de tu wallet asociado a ese pedido." .
+					" Si el monto ya había sido retirado, tu wallet queda en negativo y se recupera con tus próximas ventas.\n\n" .
+					"Si consideras esto un error, responde a este correo para revisarlo con soporte.\n\n— Plataforma",
+					'ltms'
+				),
+				$order_id,
+				$refund_id,
+				number_format( (float) $r['amount'], 2 ),
+				number_format( $ratio * 100, 0 )
+			);
+
+			wp_mail( $user->user_email, $subject, $message );
+		}
+	}
+}

@@ -104,14 +104,14 @@ $fiscal = $wpdb->get_row( $wpdb->prepare(
         SUM(CASE WHEN is_import = 1    THEN 1 ELSE 0 END)   AS import_ops,
         COUNT(DISTINCT vendor_id)                            AS vendors_active
      FROM {$wpdb->prefix}lt_commissions
-     WHERE created_at BETWEEN %s AND %s $country_sql",
+     WHERE status != 'reversed' AND created_at BETWEEN %s AND %s $country_sql",
     $dt_from, $dt_to
 ), ARRAY_A );
 $f = $fiscal ?? [];
 
 // ── FRACCIÓN I — Transacciones ─────────────────────────────────────────────
 $tx_total = (int) $wpdb->get_var( $wpdb->prepare(
-    "SELECT COUNT(*) FROM {$wpdb->prefix}lt_commissions WHERE created_at BETWEEN %s AND %s $country_sql",
+    "SELECT COUNT(*) FROM {$wpdb->prefix}lt_commissions WHERE status != 'reversed' AND created_at BETWEEN %s AND %s $country_sql",
     $dt_from, $dt_to
 ) );
 
@@ -122,7 +122,7 @@ $transactions = $wpdb->get_results( $wpdb->prepare(
         COALESCE(c.gross_amount + c.iva_amount, c.gross_amount) AS total_con_iva,
         c.cfdi_folio, c.payment_method, c.vendor_id
      FROM {$wpdb->prefix}lt_commissions c
-     WHERE c.created_at BETWEEN %s AND %s $country_sql
+     WHERE c.status != 'reversed' AND c.created_at BETWEEN %s AND %s $country_sql
      ORDER BY c.created_at DESC
      LIMIT %d OFFSET %d",
     $dt_from, $dt_to, $tx_per_page, $tx_offset
@@ -186,7 +186,7 @@ if ( $export_csv ) {
                 COALESCE(" . ( $exp_has_pmb ? "c.payment_method_buyer," : "" ) . "c.payment_method,'') AS metodo_pago_adquiriente,
                 c.vendor_id
          FROM {$wpdb->prefix}lt_commissions c
-         WHERE c.created_at BETWEEN %s AND %s $country_sql
+         WHERE c.status != 'reversed' AND c.created_at BETWEEN %s AND %s $country_sql
          ORDER BY c.created_at DESC",
         $dt_from, $dt_to
     ), ARRAY_A ) ?: [];
@@ -229,7 +229,7 @@ if ( $export_csv ) {
          LEFT JOIN {$wpdb->usermeta} um_domicilio ON um_domicilio.user_id = c.vendor_id AND um_domicilio.meta_key = 'ltms_domicilio_fiscal'
          LEFT JOIN {$wpdb->usermeta} um_banco     ON um_banco.user_id    = c.vendor_id AND um_banco.meta_key    = 'ltms_banco'
          LEFT JOIN {$wpdb->usermeta} um_clabe     ON um_clabe.user_id    = c.vendor_id AND um_clabe.meta_key    = 'ltms_clabe'
-         WHERE c.created_at BETWEEN %s AND %s $country_sql
+         WHERE c.status != 'reversed' AND c.created_at BETWEEN %s AND %s $country_sql
          GROUP BY c.vendor_id
          ORDER BY SUM(c.gross_amount) DESC",
         $dt_from, $dt_to
@@ -493,7 +493,7 @@ $vendors_detail = $wpdb->get_results( $wpdb->prepare(
      LEFT JOIN {$wpdb->usermeta} um_clabe    ON um_clabe.user_id    = c.vendor_id AND um_clabe.meta_key    = 'ltms_clabe'
      LEFT JOIN {$wpdb->usermeta} um_pais     ON um_pais.user_id     = c.vendor_id AND um_pais.meta_key     = 'ltms_pais_residencia'
      LEFT JOIN {$wpdb->usermeta} um_banco    ON um_banco.user_id    = c.vendor_id AND um_banco.meta_key    = 'ltms_banco'
-     WHERE c.created_at BETWEEN %s AND %s $country_sql
+     WHERE c.status != 'reversed' AND c.created_at BETWEEN %s AND %s $country_sql
      GROUP BY c.vendor_id
      ORDER BY SUM(c.gross_amount) DESC",
     $dt_from, $dt_to

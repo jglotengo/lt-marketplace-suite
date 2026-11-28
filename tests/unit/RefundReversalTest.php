@@ -1,0 +1,450 @@
+<?php
+/**
+ * RefundReversalTest — POST-01 (memo docs/DECISION-MEMO-POST-01-02-03.md)
+ *
+ * Cubre LTMS_Business_Refund_Reversal (reversión de wallet/comisión/hold en
+ * reembolsos) y el clawback con saldo negativo de LTMS_Business_Wallet:
+ *
+ * 1. Reembolso total con hold activo → cancel-hold (release+debit atómicos,
+ *    hold → 'cancelled') + comisión → 'reversed'.
+ * 2. Reembolso tras liberación → Wallet::debit_clawback con saldo NEGATIVO.
+ * 3. Tope de clawback (ltms_wallet_clawback_floor) bloquea + log crítico.
+ * 4. Reembolso parcial → prorrateo del wallet, hold NO cancelado, comisión
+ *    NO revertida (limitación fase 1 documentada).
+ * 5. Marcador de dispute (_ltms_dispute_debited_vendors) → sin doble débito
+ *    wallet, pero comisión SÍ revertida.
+ * 6. Idempotencia: re-disparo del hook para el mismo refund = no-op.
+ * 7. Fallo de cancelación de hold → ROLLBACK + log crítico + continúa.
+ * 8. Reportes: exclusiones de 'reversed' en auditor/fiscal/dashboard (source).
+ *
+ * @package LTMS\Tests\Unit
+ */
+
+declare( strict_types=1 );
+
+namespace LTMS\Tests\Unit;
+
+use Brain\Monkey\Functions;
+
+/**
+ * Class RefundReversalTest
+ */
+class RefundReversalTest extends LTMS_Unit_Test_Case {
+
+	private object $mock_wpdb;
+	public array $queries  = [];
+	public array $inserts  = [];
+	public array $updates  = [];
+	public array $actions  = [];
+	public array $orders   = [];
+	public ?array $wallet_row;
+	public ?object $hold_row;
+	public ?int $existing_tx_id;
+	private object $original_wpdb;
+
+	protected function setUp(): void {
+		parent::setUp();
+
+		$this->queries        = [];
+		$this->inserts        = [];
+		$this->updates        = [];
+		$this->actions        = [];
+		$this->orders         = [];
+		$this->wallet_row     = [ 'id' => 5, 'vendor_id' => 7, 'balance' => 0.0, 'balance_pending' => 80.0, 'balance_reserved' => 0.0, 'currency' => 'COP', 'is_frozen' => 0, 'total_earned' => 80.0, 'total_withdrawn' => 0.0 ];
+		$this->hold_row       = null;
+		$this->existing_tx_id = null;
+
+		$this->original_wpdb = $GLOBALS['wpdb'];
+
+		$self = $this;
+		$this->mock_wpdb = new class( $self ) {
+			public $prefix      = 'wp_';
+			public $insert_id   = 1;
+			public $last_error  = '';
+			private $test;
+
+			public function __construct( $test ) {
+				$this->test = $test;
+			}
+			public function prepare( $sql, ...$args ) {
+				return $sql;
+			}
+			public function query( $sql ) {
+				$this->test->queries[] = $sql;
+				return true;
+			}
+			public function get_var( $sql ) {
+				$this->test->queries[] = $sql;
+				if ( is_string( $sql ) && str_contains( $sql, 'reference' ) && str_contains( $sql, 'lt_wallet_transactions' ) ) {
+					return $this->test->existing_tx_id;
+				}
+				return null;
+			}
+			public function get_row( $sql, $o = OBJECT ) {
+				$this->test->queries[] = $sql;
+				if ( is_string( $sql ) && str_contains( $sql, 'lt_vendor_wallets' ) ) {
+					return $this->test->wallet_row;
+				}
+				if ( is_string( $sql ) && str_contains( $sql, 'lt_wallet_holds' ) ) {
+					return $this->test->hold_row;
+				}
+				return null;
+			}
+			public function get_results( $sql, $o = OBJECT ) {
+				return [];
+			}
+			public function get_col( $sql ) {
+				return [];
+			}
+			public function insert( $t, $d, $f = null ) {
+				$this->test->inserts[] = [ 'table' => $t, 'data' => $d ];
+				$this->insert_id++;
+				return 1;
+			}
+			public function update( $t, $d, $w, $f = null, $wf = null ) {
+				$this->test->updates[] = [ 'table' => $t, 'data' => $d, 'where' => $w ];
+				// Simular persistencia: los siguientes SELECT FOR UPDATE de la
+				// wallet deben ver el saldo actualizado (release → debit).
+				if ( is_string( $t ) && str_contains( $t, 'lt_vendor_wallets' ) && is_array( $this->test->wallet_row ) ) {
+					foreach ( $d as $k => $v ) {
+						if ( array_key_exists( $k, $this->test->wallet_row ) ) {
+							$this->test->wallet_row[ $k ] = $v;
+						}
+					}
+				}
+				return 1;
+			}
+			public function get_charset_collate() {
+				return 'utf8mb4 utf8mb4_unicode_ci';
+			}
+		};
+		$GLOBALS['wpdb'] = $this->mock_wpdb;
+
+		// do_action con recorder (el base lo stubea como no-op; lo re-stubeamos).
+		Functions\stubs(
+			[
+				'do_action' => function ( $tag, ...$args ) use ( $self ) {
+					$self->actions[] = [ $tag, $args ];
+				},
+				'wp_mail'   => static fn( ...$args ) => true,
+				'get_userdata' => static fn( $id ) => null,
+				'wc_create_refund' => static fn( $args = [] ) => false,
+				'update_option' => static fn( ...$args ) => true,
+			]
+		);
+	}
+
+	protected function tearDown(): void {
+		$GLOBALS['wpdb'] = $this->original_wpdb;
+		parent::tearDown();
+	}
+
+	// ── Helpers ──────────────────────────────────────────────────────────
+
+	private function make_order( int $id, array $meta, float $total ): object {
+		return new class( $id, $meta, $total ) {
+			public array $updated_meta = [];
+			public function __construct( private int $id, private array $meta, private float $total ) {}
+			public function get_id(): int {
+				return $this->id;
+			}
+			public function get_total(): float {
+				return $this->total;
+			}
+			public function get_meta( string $key ) {
+				return $this->meta[ $key ] ?? '';
+			}
+			public function update_meta_data( string $k, $v ): void {
+				$this->updated_meta[ $k ] = $v;
+			}
+			public function save_meta_data(): void {}
+		};
+	}
+
+	private function make_refund( int $id, float $amount ): object {
+		return new class( $id, $amount ) {
+			public function __construct( private int $id, private float $amount ) {}
+			public function get_id(): int {
+				return $this->id;
+			}
+			public function get_amount(): float {
+				return $this->amount;
+			}
+		};
+	}
+
+	private function register( object $order, object $refund ): void {
+		$this->orders[ $order->get_id() ]   = $order;
+		$this->orders[ $refund->get_id() ]  = $refund;
+		$self                               = $this;
+		Functions\stubs(
+			[
+				'wc_get_order' => static fn( $id ) => $self->orders[ (int) $id ] ?? null,
+			]
+		);
+	}
+
+	private function hold_updates(): array {
+		return array_values(
+			array_filter(
+				$this->updates,
+				static fn( $u ) => str_contains( (string) $u['table'], 'lt_wallet_holds' )
+			)
+		);
+	}
+
+	private function wallet_updates(): array {
+		return array_values(
+			array_filter(
+				$this->updates,
+				static fn( $u ) => str_contains( (string) $u['table'], 'lt_vendor_wallets' )
+			)
+		);
+	}
+
+	private function tx_inserts(): array {
+		return array_values(
+			array_filter(
+				$this->inserts,
+				static fn( $i ) => str_contains( (string) $i['table'], 'lt_wallet_transactions' )
+			)
+		);
+	}
+
+	// ── 1. Reembolso total con hold activo ───────────────────────────────
+
+	public function test_full_refund_cancels_active_hold_and_reverses_commission(): void {
+		$order  = $this->make_order(
+			100,
+			[
+				'_ltms_vendor_id'                => 7,
+				'_ltms_vendor_net'               => 80.0,
+			],
+			100.0
+		);
+		$refund = $this->make_refund( 55, 100.0 );
+		$this->register( $order, $refund );
+
+		$this->hold_row = (object) [ 'id' => 9, 'amount' => 80.0 ];
+
+		\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 55 );
+
+		// Wallet: release (pending→available) + debit (available→out) → balance 0, pending 0.
+		$wallet_updates = $this->wallet_updates();
+		$this->assertGreaterThanOrEqual( 2, count( $wallet_updates ), 'Deben registrarse release y debit en lt_vendor_wallets.' );
+		$last = end( $wallet_updates );
+		$this->assertEqualsWithDelta( 0.0, (float) $last['data']['balance'], 0.01, 'El balance queda en 0 tras release+debit.' );
+		$this->assertEqualsWithDelta( 0.0, (float) $last['data']['balance_pending'], 0.01, 'El pending queda en 0.' );
+
+		// Hold fila → 'cancelled' (el cron NO debe liberarla después).
+		$hold_updates = $this->hold_updates();
+		$this->assertNotEmpty( $hold_updates, 'El hold debe actualizarse a cancelled.' );
+		$this->assertSame( 'cancelled', $hold_updates[0]['data']['status'] );
+
+		// Comisión → 'reversed' (reembolso total).
+		$reversal_queries = array_filter(
+			$this->queries,
+			static fn( $q ) => is_string( $q ) && str_contains( $q, "status = 'reversed'" )
+		);
+		$this->assertNotEmpty( $reversal_queries, 'lt_commissions debe marcarse reversed en reembolso total.' );
+
+		// Idempotencia keys por (refund, vendor).
+		$refs = [];
+		foreach ( $this->tx_inserts() as $tx ) {
+			if ( isset( $tx['data']['reference'] ) ) {
+				$refs[] = $tx['data']['reference'];
+			}
+		}
+		$this->assertContains( 'refund_release_r55_v7', $refs, 'Key de release por (refund, vendor).' );
+		$this->assertContains( 'refund_debit_r55_v7', $refs, 'Key de debit por (refund, vendor).' );
+
+		// Action disparada.
+		$tags = array_column( $this->actions, 0 );
+		$this->assertContains( 'ltms_refund_reversed', $tags );
+	}
+
+	// ── 2. Reembolso post-release → clawback con saldo negativo ──────────
+
+	public function test_refund_after_release_clawbacks_into_negative(): void {
+		$order  = $this->make_order( 100, [ '_ltms_vendor_id' => 7, '_ltms_vendor_net' => 80.0 ], 100.0 );
+		$refund = $this->make_refund( 56, 100.0 );
+		$this->register( $order, $refund );
+
+		$this->hold_row   = null; // hold ya liberado o inexistente.
+		$this->wallet_row = [ 'id' => 5, 'vendor_id' => 7, 'balance' => 0.0, 'balance_pending' => 0.0, 'balance_reserved' => 0.0, 'currency' => 'COP', 'is_frozen' => 0, 'total_earned' => 80.0, 'total_withdrawn' => 80.0 ];
+
+		\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 56 );
+
+		$wallet_updates = $this->wallet_updates();
+		$this->assertNotEmpty( $wallet_updates, 'Debe haber clawback en wallet.' );
+		$last = end( $wallet_updates );
+		$this->assertEqualsWithDelta( -80.0, (float) $last['data']['balance'], 0.01, 'POST-01: el saldo puede quedar NEGATIVO (clawback post-payout).' );
+
+		$refs = [];
+		foreach ( $this->tx_inserts() as $tx ) {
+			if ( isset( $tx['data']['reference'] ) ) {
+				$refs[] = $tx['data']['reference'];
+			}
+		}
+		$this->assertContains( 'refund_clawback_r56_v7', $refs );
+	}
+
+	// ── 3. Tope de clawback ──────────────────────────────────────────────
+
+	public function test_clawback_respects_configured_floor(): void {
+		// Floor en -50: un clawback de 80 desde balance 0 (-80) lo excede.
+		\LTMS_Core_Config::set( 'ltms_wallet_clawback_floor', -50.0 );
+
+		$order  = $this->make_order( 100, [ '_ltms_vendor_id' => 7, '_ltms_vendor_net' => 80.0 ], 100.0 );
+		$refund = $this->make_refund( 57, 100.0 );
+		$this->register( $order, $refund );
+
+		$this->hold_row   = null;
+		$this->wallet_row = [ 'id' => 5, 'vendor_id' => 7, 'balance' => 0.0, 'balance_pending' => 0.0, 'balance_reserved' => 0.0, 'currency' => 'COP', 'is_frozen' => 0, 'total_earned' => 80.0, 'total_withdrawn' => 80.0 ];
+
+		\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 57 );
+
+		// El clawback fue bloqueado → la wallet NO se actualizó.
+		$this->assertEmpty( $this->wallet_updates(), 'El clawback que excede el floor debe rechazarse sin tocar la wallet.' );
+		$this->assertNotEmpty(
+			array_filter(
+				$this->queries,
+				static fn( $q ) => is_string( $q ) && str_contains( $q, 'ROLLBACK' )
+			),
+			'No debe quedar transacción abierta.'
+		);
+	}
+
+	// ── 4. Reembolso parcial ─────────────────────────────────────────────
+
+	public function test_partial_refund_prorates_wallet_but_keeps_hold_and_commission(): void {
+		$order  = $this->make_order( 100, [ '_ltms_vendor_id' => 7, '_ltms_vendor_net' => 80.0 ], 100.0 );
+		$refund = $this->make_refund( 58, 50.0 ); // 50% del pedido.
+		$this->register( $order, $refund );
+
+		$this->hold_row = (object) [ 'id' => 9, 'amount' => 80.0 ];
+
+		\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 58 );
+
+		// Wallet prorrateado: release 40 + debit 40 (pending 80 → 40).
+		$wallet_updates = $this->wallet_updates();
+		$this->assertGreaterThanOrEqual( 2, count( $wallet_updates ) );
+		$last = end( $wallet_updates );
+		$this->assertEqualsWithDelta( 40.0, (float) $last['data']['balance_pending'], 0.01, 'El hold restante (40) queda pendiente.' );
+
+		// Hold NO cancelado (reversión 40 < hold 80) → sin updates de holds.
+		$this->assertEmpty( $this->hold_updates(), 'Hold parcial NO debe marcarse cancelled.' );
+
+		// Comisión NO revertida (limitación fase 1 para parciales).
+		$reversal_queries = array_filter(
+			$this->queries,
+			static fn( $q ) => is_string( $q ) && str_contains( $q, "status = 'reversed'" )
+		);
+		$this->assertEmpty( $reversal_queries, 'Parcial: filas de comisión sin revertir (fase 2).' );
+	}
+
+	// ── 5. Marcador de disputa (anti doble débito) ───────────────────────
+
+	public function test_dispute_marker_skips_wallet_but_reverses_commission(): void {
+		$order  = $this->make_order(
+			100,
+			[
+				'_ltms_vendor_id'                 => 7,
+				'_ltms_vendor_net'                => 80.0,
+				'_ltms_dispute_debited_vendors'   => '7',
+			],
+			100.0
+		);
+		$refund = $this->make_refund( 59, 100.0 );
+		$this->register( $order, $refund );
+
+		$this->hold_row = null;
+
+		\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 59 );
+
+		// Sin ops wallet (approve_dispute ya debitó) → wallet sin updates.
+		$this->assertEmpty( $this->wallet_updates(), 'El marcador de disputa debe evitar el DOBLE débito wallet.' );
+		$this->assertEmpty( $this->tx_inserts(), 'Sin transacciones wallet para vendors ya debitados por la disputa.' );
+
+		// Comisión SÍ revertida (antes nadie lo hacía).
+		$reversal_queries = array_filter(
+			$this->queries,
+			static fn( $q ) => is_string( $q ) && str_contains( $q, "status = 'reversed'" )
+		);
+		$this->assertNotEmpty( $reversal_queries, 'La comisión debe revertirse aunque la wallet la maneje la disputa.' );
+	}
+
+	// ── 6. Idempotencia (re-disparo del hook) ────────────────────────────
+
+	public function test_idempotency_prevents_double_reversal(): void {
+		$order  = $this->make_order( 100, [ '_ltms_vendor_id' => 7, '_ltms_vendor_net' => 80.0 ], 100.0 );
+		$refund = $this->make_refund( 60, 100.0 );
+		$this->register( $order, $refund );
+
+		$this->hold_row         = null;
+		$this->existing_tx_id   = 33; // tx con la misma reference ya existe (reintento).
+
+		\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 60 );
+
+		// execute_transaction retorna temprano por idempotencia: ninguna tx nueva.
+		$this->assertEmpty( $this->tx_inserts(), 'El re-disparo del mismo refund no debe crear transacciones.' );
+		$this->assertEmpty( $this->wallet_updates(), 'El re-disparo no debe tocar saldos.' );
+
+		// La reversión de comisión es idempotente por naturaleza (guard de status).
+		$reversal_queries = array_filter(
+			$this->queries,
+			static fn( $q ) => is_string( $q ) && str_contains( $q, "status NOT IN ( 'reversed' )" )
+		);
+		$this->assertNotEmpty( $reversal_queries, 'El UPDATE de comisión lleva guard de status (idempotente).' );
+	}
+
+	// ── 7. Fallo de cancelación de hold ──────────────────────────────────
+
+	public function test_hold_cancel_failure_rolls_back_and_logs_critical(): void {
+		$order  = $this->make_order( 100, [ '_ltms_vendor_id' => 7, '_ltms_vendor_net' => 80.0 ], 100.0 );
+		$refund = $this->make_refund( 61, 100.0 );
+		$this->register( $order, $refund );
+
+		$this->hold_row = (object) [ 'id' => 9, 'amount' => 80.0 ];
+		// Wallet congelada → Wallet::execute_transaction('release') lanza RuntimeException.
+		$this->wallet_row = [ 'id' => 5, 'vendor_id' => 7, 'balance' => 0.0, 'balance_pending' => 80.0, 'balance_reserved' => 0.0, 'currency' => 'COP', 'is_frozen' => 1, 'total_earned' => 80.0, 'total_withdrawn' => 0.0 ];
+
+		\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 61 );
+
+		// ROLLBACK ejecutado — no queda la transacción abierta.
+		$this->assertContains( 'ROLLBACK', $this->queries, 'Fallo de cancelación debe hacer ROLLBACK.' );
+
+		// El hold NO se marca cancelled (sigue para reintento/reconciliación).
+		$this->assertEmpty( $this->hold_updates(), 'Hold con fallo de wallet NO debe marcarse cancelled.' );
+	}
+
+	// ── 8. Reportes excluyen 'reversed' (source-based) ───────────────────
+
+	public function test_reports_exclude_reversed_commissions(): void {
+		$base = dirname( __DIR__, 2 );
+
+		$auditor = (string) file_get_contents( $base . '/includes/admin/class-ltms-auditor-export.php' );
+		$this->assertStringContainsString( "c.status != 'reversed'", $auditor, 'POST-01: auditor-export excluye comisiones reversadas.' );
+
+		$fiscal = (string) file_get_contents( $base . '/includes/admin/class-ltms-fiscal-exporter.php' );
+		$this->assertStringContainsString( "c.status != 'reversed'", $fiscal, 'POST-01: fiscal-exporter excluye comisiones reversadas.' );
+
+		$dashboard = (string) file_get_contents( $base . '/includes/admin/views/view-auditor-dashboard.php' );
+		$this->assertStringContainsString( "status != 'reversed'", $dashboard, 'POST-01: dashboard fiscal del auditor excluye comisiones reversadas.' );
+
+		// SAT y tax-reports ya filtraban IN ('paid','approved') — no regresión.
+		$sat = (string) file_get_contents( $base . '/includes/admin/class-ltms-admin-sat-report.php' );
+		$this->assertStringContainsString( "c.status IN ('paid','approved')", $sat );
+	}
+
+	// ── 9. Listener registrado en el kernel ──────────────────────────────
+
+	public function test_listener_is_registered_in_kernel(): void {
+		$kernel = (string) file_get_contents( dirname( __DIR__, 2 ) . '/includes/core/class-ltms-kernel.php' );
+		$this->assertStringContainsString( 'LTMS_Business_Refund_Reversal::init()', $kernel, 'POST-01: el listener debe estar registrado en el boot del kernel.' );
+		$this->assertTrue(
+			method_exists( 'LTMS_Business_Refund_Reversal', 'on_order_refunded' ),
+			'El método del listener debe existir.'
+		);
+	}
+}

@@ -186,6 +186,46 @@ final class LTMS_Business_Wallet {
     }
 
     /**
+     * POST-01 FIX (2026-11-27): debita un monto permitiendo que el saldo
+     * quede NEGATIVO — clawback de reembolsos cuando el payout ya fue pagado
+     * al banco del vendor (decisión de negocio del memo POST-01/02/03:
+     * "saldo negativo en wallet, se recupera de ventas futuras").
+     *
+     * Tope configurable vía `ltms_wallet_clawback_floor` (default
+     * -999999999.99 — prácticamente sin tope, protege contra valores
+     * absurdos). Idempotente vía $idempotency_key (WL-CRASH-2).
+     *
+     * @throws \InvalidArgumentException Monto no positivo.
+     * @throws \RuntimeException Clawback excede el tope de saldo negativo.
+     */
+    public static function debit_clawback(
+        int    $vendor_id,
+        float  $amount,
+        string $description,
+        array  $metadata = [],
+        int    $order_id = 0,
+        string $currency = '',
+        string $idempotency_key = ''
+    ): int {
+        if ( $amount <= 0 ) {
+            throw new \InvalidArgumentException( 'LTMS Wallet: El monto a debitar debe ser positivo.' );
+        }
+
+        return self::execute_transaction(
+            $vendor_id,
+            'debit',
+            $amount,
+            $description,
+            array_merge( [ 'reversal_type' => 'clawback' ], $metadata ),
+            $order_id,
+            $currency,
+            $idempotency_key,
+            false,
+            true
+        );
+    }
+
+    /**
      * Pone un monto en retención (del disponible al pendiente).
      *
      * @param int    $vendor_id        ID del vendedor.
@@ -341,7 +381,8 @@ final class LTMS_Business_Wallet {
         int    $order_id  = 0,
         string $currency  = '',
         string $idempotency_key = '',
-        bool   $managed_externally = false
+        bool   $managed_externally = false,
+        bool   $allow_negative_balance = false
     ): int {
         global $wpdb;
 
@@ -491,7 +532,24 @@ final class LTMS_Business_Wallet {
                 case 'payout':
                 case 'fee':
                 case 'tax_withholding':
-                    if ( (float) $new_balance < $amount ) {
+                    // POST-01 FIX (2026-11-27): $allow_negative_balance permite el
+                    // clawback de reembolsos post-payout — el saldo puede quedar
+                    // NEGATIVO (se recupera de ventas futuras) hasta el tope
+                    // ltms_wallet_clawback_floor. Solo aplica a 'debit' con el
+                    // flag explícito (debit_clawback); payout/fee/tax_withholding
+                    // siguen bloqueando saldo insuficiente siempre.
+                    if ( $allow_negative_balance && 'debit' === $type ) {
+                        $floor = (float) LTMS_Core_Config::get( 'ltms_wallet_clawback_floor', -999999999.99 );
+                        if ( (float) bcsub( (string) $balance_before, (string) $amount, 2 ) < $floor ) {
+                            throw new \RuntimeException(
+                                sprintf(
+                                    'LTMS Wallet: clawback de %s excede el tope de saldo negativo (floor=%s). Revisión manual requerida.',
+                                    $amount,
+                                    $floor
+                                )
+                            );
+                        }
+                    } elseif ( (float) $new_balance < $amount ) {
                         throw new \InvalidArgumentException(
                             "LTMS Wallet: Saldo insuficiente para {$type}. Disponible: {$balance_before}, Requerido: {$amount}"
                         );
