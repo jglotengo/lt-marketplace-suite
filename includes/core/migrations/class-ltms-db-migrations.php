@@ -3330,7 +3330,7 @@ final class LTMS_DB_Migrations {
      * que se creen en el orden correcto durante la activación del plugin.
      *
      * Tablas creadas:
-     * 1. lt_consumer_disputes — disputas de消费者 (Ley 1480 CO / PROFECO MX).
+     * 1. lt_consumer_disputes — disputas de consumidor (Ley 1480 CO / PROFECO MX).
      * 2. lt_customs_declarations — declaraciones aduaneras cross-border.
      *
      * @return void
@@ -3341,7 +3341,7 @@ final class LTMS_DB_Migrations {
         $p       = $wpdb->prefix;
         // phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 
-        // 1. lt_consumer_disputes — disputas de消费者.
+        // 1. lt_consumer_disputes — disputas de consumidor.
         // Schema debe coincidir con el CREATE TABLE inline en
         // LTMS_Business_Consumer_Protection::file_dispute() líneas 792-812.
         $wpdb->query( "CREATE TABLE IF NOT EXISTS `{$p}lt_consumer_disputes` (

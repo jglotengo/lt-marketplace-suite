@@ -8,7 +8,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed - `POST-2026-11-27` (post-pago: reversión de reembolsos en wallet/comisión/hold — memo POST-01/02/03)
 
-> Suite 5,474 tests / 12,549 assertions / 3 skipped - cero regresiones (+16
+> Suite 5,476 tests / 12,554 assertions / 3 skipped - cero regresiones (+18
 > tests vs 5,458). Decisión de negocio (memo
 > `docs/DECISION-MEMO-POST-01-02-03.md`, respuestas 2026-11-27): reversión
 > completa automática + saldo negativo para clawback + freeze/disputa
@@ -44,17 +44,23 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 >   consumidor no aplica a una disputa abierta por el banco/procesador),
 >   idempotente por pedido (guard dispute_exists de file_dispute), reason
 >   'chargeback' con evidencia del evento en JSON.
-> - Limitación fase 1 (documentada): reembolsos parciales no revierten filas
->   de comisión (solo wallet prorrateado); comisiones de referidos del pedido
->   no se revierten en wallet.
+> - **Fase 3:** reembolsos parciales ACUMULATIVOS marcan la comisión
+>   'reversed' en el refund que cruza el 100% (get_total_refunded, ya
+>   incluye el refund actual); los créditos de REFERIDO del pedido
+>   (metadata $.type='referral' en lt_wallet_transactions) se revierten con
+>   clawback idempotente por (refund, tx). Nota de crédito de Alegra: ya
+>   cubierta por el path existente (M-201 — la factura es de comisión).
+> - Mojibake: comentarios "disputas de消费者" → "de consumidor" (migración
+>   v2.9.15).
 >
-> Tests: `tests/unit/RefundReversalTest.php` (9: cancel-hold, clawback
+> Tests: `tests/unit/RefundReversalTest.php` (11: cancel-hold, clawback
 > negativo, tope floor, parcial, marcador disputa, idempotencia, fallo
-> congelado, reportes, kernel) + `tests/unit/GatewayDisputesTest.php` (7:
-> bypass ventana, alerta admin, idempotencia, Openpay created/resolved,
-> Stripe con/sin payment_intent). `php -l` en 11 archivos. 2ª revisión
-> in-process (módulo financiero): fallback clawback + filtro de emails +
-> liberación de lock 500 para retry de Openpay.
+> congelado, reportes, kernel, acumulativos, referidos) +
+> `tests/unit/GatewayDisputesTest.php` (7: bypass ventana, alerta admin,
+> idempotencia, Openpay created/resolved, Stripe con/sin payment_intent).
+> `php -l` en 12 archivos. 2ª revisión in-process (módulo financiero):
+> fallback clawback + filtro de emails + liberación de lock 500 para retry
+> de Openpay.
 
 ## [Unreleased] — 2026-11-26
 

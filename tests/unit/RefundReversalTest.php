@@ -40,6 +40,7 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 	public ?array $wallet_row;
 	public ?object $hold_row;
 	public ?int $existing_tx_id;
+	public array $referral_rows = [];
 	private object $original_wpdb;
 
 	protected function setUp(): void {
@@ -91,6 +92,10 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 				return null;
 			}
 			public function get_results( $sql, $o = OBJECT ) {
+				$this->test->queries[] = $sql;
+				if ( is_string( $sql ) && str_contains( $sql, 'lt_wallet_transactions' ) && str_contains( $sql, 'referral' ) ) {
+					return $this->test->referral_rows;
+				}
 				return [];
 			}
 			public function get_col( $sql ) {
@@ -144,12 +149,16 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 	private function make_order( int $id, array $meta, float $total ): object {
 		return new class( $id, $meta, $total ) {
 			public array $updated_meta = [];
+			public float $refunded     = 0.0;
 			public function __construct( private int $id, private array $meta, private float $total ) {}
 			public function get_id(): int {
 				return $this->id;
 			}
 			public function get_total(): float {
 				return $this->total;
+			}
+			public function get_total_refunded(): float {
+				return $this->refunded;
 			}
 			public function get_meta( string $key ) {
 				return $this->meta[ $key ] ?? '';
@@ -227,8 +236,8 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 
 		$this->hold_row = (object) [ 'id' => 9, 'amount' => 80.0 ];
 
-		\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 55 );
-
+$order->refunded = 100.0; // el hook dispara post-persistencia del refund completo.
+	\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 55 );
 		// Wallet: release (pending→available) + debit (available→out) → balance 0, pending 0.
 		$wallet_updates = $this->wallet_updates();
 		$this->assertGreaterThanOrEqual( 2, count( $wallet_updates ), 'Deben registrarse release y debit en lt_vendor_wallets.' );
@@ -273,8 +282,8 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 		$this->hold_row   = null; // hold ya liberado o inexistente.
 		$this->wallet_row = [ 'id' => 5, 'vendor_id' => 7, 'balance' => 0.0, 'balance_pending' => 0.0, 'balance_reserved' => 0.0, 'currency' => 'COP', 'is_frozen' => 0, 'total_earned' => 80.0, 'total_withdrawn' => 80.0 ];
 
-		\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 56 );
-
+$order->refunded = 100.0; // el hook dispara post-persistencia del refund completo.
+	\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 56 );
 		$wallet_updates = $this->wallet_updates();
 		$this->assertNotEmpty( $wallet_updates, 'Debe haber clawback en wallet.' );
 		$last = end( $wallet_updates );
@@ -360,8 +369,8 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 
 		$this->hold_row = null;
 
-		\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 59 );
-
+$order->refunded = 100.0; // el hook dispara post-persistencia del refund completo.
+	\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 59 );
 		// Sin ops wallet (approve_dispute ya debitó) → wallet sin updates.
 		$this->assertEmpty( $this->wallet_updates(), 'El marcador de disputa debe evitar el DOBLE débito wallet.' );
 		$this->assertEmpty( $this->tx_inserts(), 'Sin transacciones wallet para vendors ya debitados por la disputa.' );
@@ -384,8 +393,8 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 		$this->hold_row         = null;
 		$this->existing_tx_id   = 33; // tx con la misma reference ya existe (reintento).
 
-		\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 60 );
-
+$order->refunded = 100.0; // el hook dispara post-persistencia del refund completo.
+	\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 60 );
 		// execute_transaction retorna temprano por idempotencia: ninguna tx nueva.
 		$this->assertEmpty( $this->tx_inserts(), 'El re-disparo del mismo refund no debe crear transacciones.' );
 		$this->assertEmpty( $this->wallet_updates(), 'El re-disparo no debe tocar saldos.' );
@@ -438,6 +447,65 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 	}
 
 	// ── 9. Listener registrado en el kernel ──────────────────────────────
+
+	// ── FASE 3: parciales acumulativos + referidos ───────────────────────
+
+	public function test_cumulative_partials_mark_commission_reversed_on_threshold(): void {
+		$order  = $this->make_order( 100, [ '_ltms_vendor_id' => 7, '_ltms_vendor_net' => 80.0 ], 100.0 );
+		$refund = $this->make_refund( 70, 60.0 );
+		$this->register( $order, $refund );
+
+		$this->hold_row = null;
+
+		// Primer parcial (60%): comisión sigue vigente.
+		$order->refunded = 60.0;
+		\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 70 );
+
+		$reversal_queries = array_filter(
+			$this->queries,
+			static fn( $q ) => is_string( $q ) && str_contains( $q, "status = 'reversed'" )
+		);
+		$this->assertEmpty( $reversal_queries, 'Parcial acumulado al 60% NO revierte la comisión.' );
+
+		// Segundo parcial (40%): acumulado 100% → comisión reversed en ESTE refund.
+		$refund2 = $this->make_refund( 71, 40.0 );
+		$this->register( $order, $refund2 );
+		$order->refunded = 100.0;
+		\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 71 );
+
+		$reversal_queries = array_filter(
+			$this->queries,
+			static fn( $q ) => is_string( $q ) && str_contains( $q, "status = 'reversed'" )
+		);
+		$this->assertNotEmpty( $reversal_queries, 'Fase 3: el parcial que cruza el 100% acumulado revierte la comisión.' );
+	}
+
+	public function test_referral_credits_are_reversed_with_clawback(): void {
+		$order  = $this->make_order( 100, [ '_ltms_vendor_id' => 7, '_ltms_vendor_net' => 80.0 ], 100.0 );
+		$refund = $this->make_refund( 72, 100.0 );
+		$this->register( $order, $refund );
+
+		$this->hold_row      = null;
+		$this->referral_rows = [ (object) [ 'id' => 501, 'vendor_id' => 9, 'amount' => 30.0 ] ];
+
+		\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 72 );
+
+		$refs = [];
+		foreach ( $this->tx_inserts() as $tx ) {
+			if ( isset( $tx['data']['reference'] ) ) {
+				$refs[] = $tx['data']['reference'];
+			}
+		}
+		$this->assertContains( 'referral_reversal_r72_t501', $refs, 'Fase 3: el crédito de referido se revierte con clawback idempotente.' );
+
+		// Wallet del referido en negativo (clawback): balance 0 - 80 (vendor) - 30 (referido) = -110.
+		$wallet_updates = $this->wallet_updates();
+		$this->assertNotEmpty( $wallet_updates );
+		$last = end( $wallet_updates );
+		$this->assertEqualsWithDelta( -110.0, (float) $last['data']['balance'], 0.01, 'Vendor (-80) y referido (-30) quedan en negativo tras el clawback.' );
+	}
+
+	// ── 9bis. (ancla de sección original) ────────────────────────────────
 
 	public function test_listener_is_registered_in_kernel(): void {
 		$kernel = (string) file_get_contents( dirname( __DIR__, 2 ) . '/includes/core/class-ltms-kernel.php' );

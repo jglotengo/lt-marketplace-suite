@@ -21,10 +21,9 @@
 - **POST-03 (fase 2):** webhook Openpay captura `chargeback.*` por prefijo — `chargeback.created` → auto-file con hold congelado + alerta CONTRACARGO al admin; variantes de resolución solo registran nota (lección #196). Orphan → warning de reconciliación.
 - **POST-02 (fase 2):** webhook Stripe procesa `charge.dispute.created` (+alias `dispute.created`) → auto-file; sin payment_intent → warning sin insertar.
 - `file_gateway_dispute()`: bypass de ventana legal (el plazo del consumidor no aplica a disputas del procesador), idempotente por pedido, reason 'chargeback' + evidencia del evento.
+- **Fase 3:** reembolsos parciales acumulativos marcan la comisión 'reversed' en el refund que cruza el 100% (get_total_refunded); créditos de referido del pedido revertidos con clawback idempotente por (refund, tx). Nota de crédito Alegra: ya cubierta (M-201). Mojibake "消费者" corregido en migración v2.9.15.
 
-**Verificación:** suite 5,474 tests / 12,549 assertions / 3 skipped (5,458 + 16: RefundReversalTest 9 + GatewayDisputesTest 7). `php -l` en 11 archivos. 2ª revisión in-process (módulo financiero): fallback clawback ante carrera con el cron + filtro de emails (solo vendors con dinero efectivamente revertido) + liberación de lock 500 para retry de Openpay añadidos durante la revisión.
-
-**Limitaciones fase 1 (documentadas):** reembolsos parciales no revierten filas de comisión (solo wallet prorrateado); comisiones de referidos del pedido no se revierten en wallet.
+**Verificación:** suite 5,476 tests / 12,554 assertions / 3 skipped (5,458 + 18: RefundReversalTest 11 + GatewayDisputesTest 7). `php -l` en 12 archivos. 2ª revisión in-process (módulo financiero): fallback clawback ante carrera con el cron + filtro de emails (solo vendors con dinero efectivamente revertido) + liberación de lock 500 para retry de Openpay añadidos durante la revisión.
 
 ---
 

@@ -30,9 +30,10 @@
  * Idempotencia: claves de wallet por (refund_id, vendor_id) — un re-disparo
  * del hook para el mismo refund es no-op.
  *
- * Limitación documentada (fase 2): reembolsos parciales NO revierten las
- * filas de comisión (solo el wallet prorrateado); comisiones de referidos
- * (type='referral') del mismo pedido no se revierten en wallet.
+ * Fase 3 (2026-11-27): reembolsos parciales ACUMULATIVOS marcan la comisión
+ * 'reversed' en el refund que cruza el umbral (get_total_refunded), y los
+ * créditos de referido del pedido se revierten con clawback. La nota de
+ * crédito de Alegra ya cubría la factura (M-201: la factura es de comisión).
  *
  * @package    LTMS
  * @subpackage LTMS/includes/business
@@ -100,7 +101,13 @@ final class LTMS_Business_Refund_Reversal {
 		if ( $ratio <= 0.0 ) {
 			return;
 		}
-		$is_full = $ratio >= 0.999;
+
+		// POST-01 fase 3 FIX (2026-11-27): ratio CUMULATIVO — varios reembolsos
+		// parciales que sumados completan el 100% marcan la comisión 'reversed'
+		// en el refund que cruza el umbral. get_total_refunded() YA incluye el
+		// refund actual (el hook dispara post-persistencia del refund WC).
+		$cumulative_ratio = min( 1.0, ( (float) $order->get_total_refunded() ) / $order_total );
+		$is_full          = $cumulative_ratio >= 0.999;
 
 		$vendors = self::resolve_vendors( $order );
 		if ( empty( $vendors ) ) {
@@ -151,6 +158,11 @@ final class LTMS_Business_Refund_Reversal {
 				'wallet'    => $wallet_handled,
 			];
 		}
+
+		// POST-01 fase 3: revertir también los créditos de REFERIDO del pedido
+		// (red MLM — distribute_commissions acredita vía Wallet::credit con
+		// metadata $.type='referral'), prorrateados al mismo ratio.
+		self::reverse_referral_credits( $order_id, $refund_id, $ratio );
 
 		if ( empty( $reversed ) ) {
 			return;
@@ -409,8 +421,8 @@ final class LTMS_Business_Refund_Reversal {
 		global $wpdb;
 
 		if ( ! $is_full ) {
-			// Limitación fase 1 (docblock de la clase): reembolsos parciales
-			// no tocan las filas de comisión — solo el wallet prorrateado.
+			// Reembolso parcial que NO completa el 100% acumulado (docblock de
+			// la clase): las filas de comisión siguen vigentes por ahora.
 			if ( class_exists( 'LTMS_Core_Logger' ) ) {
 				LTMS_Core_Logger::info(
 					'REFUND_PARTIAL_NO_COMMISSION_REVERSAL',
@@ -452,6 +464,97 @@ final class LTMS_Business_Refund_Reversal {
 				);
 			}
 		}
+	}
+
+	/**
+	 * POST-01 fase 3 FIX (2026-11-27): revierte los créditos de REFERIDO del
+	 * pedido (red MLM — distribute_commissions() acredita vía Wallet::credit
+	 * con metadata $.type='referral', M-105), prorrateados al monto
+	 * reembolsado. El referido puede haber retirado: el clawback permite
+	 * saldo negativo (se recupera de ventas futuras).
+	 *
+	 * @param int   $order_id  ID del pedido.
+	 * @param int   $refund_id ID del reembolso.
+	 * @param float $ratio     Fracción reembolsada (este refund).
+	 * @return float Total revertido.
+	 */
+	public static function reverse_referral_credits( int $order_id, int $refund_id, float $ratio ): float {
+		global $wpdb;
+
+		if ( ! class_exists( 'LTMS_Business_Wallet' ) || $ratio <= 0.0 ) {
+			return 0.0;
+		}
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$referral_txs = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT id, vendor_id, amount FROM `{$wpdb->prefix}lt_wallet_transactions`
+				 WHERE order_id = %d AND type = 'credit' AND status = 'completed'
+				   AND JSON_UNQUOTE( JSON_EXTRACT( metadata, '$.type' ) ) = 'referral'",
+				$order_id
+			)
+		);
+
+		if ( empty( $referral_txs ) ) {
+			return 0.0;
+		}
+
+		$total = 0.0;
+
+		foreach ( $referral_txs as $tx ) {
+			$rev = round( ( (float) $tx->amount ) * $ratio, 2 );
+			if ( $rev <= 0.0 ) {
+				continue;
+			}
+
+			try {
+				LTMS_Business_Wallet::debit_clawback(
+					(int) $tx->vendor_id,
+					$rev,
+					sprintf( 'Clawback referido reembolso #%d (pedido #%d)', $refund_id, $order_id ),
+					[
+						'type'           => 'refund_reversal',
+						'referral_tx_id' => (int) $tx->id,
+						'order_id'       => $order_id,
+						'refund_id'      => $refund_id,
+					],
+					$order_id,
+					'',
+					sprintf( 'referral_reversal_r%d_t%d', $refund_id, (int) $tx->id )
+				);
+				$total += $rev;
+			} catch ( \Throwable $e ) {
+				if ( class_exists( 'LTMS_Core_Logger' ) ) {
+					LTMS_Core_Logger::critical(
+						'REFERRAL_CLAWBACK_FAILED',
+						sprintf(
+							'Reembolso #%1$d pedido #%2$d: clawback de referido $%3$.2f (tx #%4$d, vendor #%5$d) falló: %6$s. Reconciliación manual requerida.',
+							$refund_id,
+							$order_id,
+							$rev,
+							(int) $tx->id,
+							(int) $tx->vendor_id,
+							$e->getMessage()
+						)
+					);
+				}
+			}
+		}
+
+		if ( $total > 0 && class_exists( 'LTMS_Core_Logger' ) ) {
+			LTMS_Core_Logger::info(
+				'REFERRAL_REVERSED',
+				sprintf(
+					'Reembolso #%1$d pedido #%2$d: $%3$.2f de referidos revertidos (ratio %4$.2f).',
+					$refund_id,
+					$order_id,
+					$total,
+					$ratio
+				)
+			);
+		}
+
+		return $total;
 	}
 
 	/**
