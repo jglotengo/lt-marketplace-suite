@@ -3,9 +3,24 @@
 **Version:** 2.9.436
 **Report Date:** 2026-11-24
 **Environment:** Ubuntu 22.04 · PHP 8.1+ · MySQL 8.0 · WordPress 6.3+ · WooCommerce 8.0+
-**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27)
+**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27)
 **Commits:** 1,500+ (HEAD@v2.9.436)
 **Audits completed:** 34+ (all 100% resolved for P0+P1+P2)
+
+---
+
+## 0.23. v2.9.439-dev — KYC-AUDIT3-2026-11-27 (gate de payouts por expiración de KYC — primer ciclo de la superficie KYC/SAGRILAFT)
+
+**Scope:** primer ciclo de auditoría de la superficie KYC/SAGRILAFT (sin ciclo dedicado previo en el historial). Inventario: Fintech_Compliance (1,305 líneas AML/PLD/screening/límites/Travel Rule/PCI), Compliance_Guardian (832), KYC_Guard (publicación de productos, vivo en producción vía lt-marketplace-suite.php:1154), flujo de aprobación admin, acople ZapSign.
+
+**Hallazgos verificados:**
+- Aprobación admin (ajax_approve_kyc) ya blindada: transiciones de estado (FASE3 P0), filter ltms_kyc_pre_approve (RB-9) con WP_Error, expires_at (P1-8), sync bancario cifrado (KYC-AUDIT2-01).
+- Quick-approve (A-5) ya blindado: corre el mismo screening (P1-13).
+- **KYC-EXP-01 (P1, SAGRILAFT Res. 314/2021):** `vendor_has_approved_kyc()` solo miraba el user_meta `ltms_kyc_status='approved'`, que nadie revoca (el cron de expiración solo envía recordatorios 30 días antes) — un KYC con `expires_at` vencido habilitaba retiros indefinidamente. Fix: el gate consulta `lt_vendor_kyc.expires_at` (DATE < hoy → bloquea + warning PAYOUT_KYC_EXPIRED); quick-aprobados sin fila siguen la decisión explícita del admin.
+
+**Verificación:** suite 5,481 tests / 12,559 assertions / 3 skipped (5,476 + 5: KycPayoutGateTest). `php -l` en 3 archivos. Mock de PayoutSchedulerTest actualizado (get_var respondía pending_count a la query nueva).
+
+**Alcance pendiente del ciclo (checkpoint):** screening FT-2 en profundidad (listas restrictivas), Compliance_Guardian, acople ZapSign (send_contract).
 
 ---
 

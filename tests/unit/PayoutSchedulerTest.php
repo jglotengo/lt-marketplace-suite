@@ -672,6 +672,13 @@ class PayoutSchedulerTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
             }
 
             public function get_var( mixed $q = null ): mixed {
+                // KYC-AUDIT3: la query de expiración de KYC (vendor_has_approved_kyc)
+                // debe responder "sin fila vencida" — antes get_var devolvía
+                // pending_count para TODO, y el nuevo gate leía un número truthy
+                // como "KYC vencido" rompiendo los flujos exitosos.
+                if ( is_string( $q ) && str_contains( $q, 'lt_vendor_kyc' ) ) {
+                    return null;
+                }
                 return $this->pending_count;
             }
 

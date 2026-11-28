@@ -1345,6 +1345,39 @@ Puedes enviar una nueva solicitud desde tu panel.
             return false;
         }
 
+        // KYC-AUDIT3 P1 FIX (2026-11-27): validar la EXPIRACIÓN del KYC — el
+        // meta 'approved' nunca se revoca (el cron de backfill-kyc solo envía
+        // recordatorios 30 días antes, no expira), así que un KYC con
+        // expires_at vencido habilitaba payouts indefinidamente: brecha de
+        // due-diligence periódica SAGRILAFT Res. 314/2021 / LB SFC. Vendors
+        // quick-aprobados sin fila lt_vendor_kyc siguen la decisión explícita
+        // del admin (sin expires_at no hay nada que expirar).
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        $expired_kyc = $wpdb->get_var(
+            $wpdb->prepare(
+                "SELECT id FROM `{$wpdb->prefix}lt_vendor_kyc`
+                 WHERE vendor_id = %d AND status = 'approved'
+                   AND expires_at IS NOT NULL AND expires_at < %s
+                 ORDER BY id DESC LIMIT 1",
+                $vendor_id,
+                gmdate( 'Y-m-d' )
+            )
+        );
+        if ( $expired_kyc ) {
+            if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                LTMS_Core_Logger::warning(
+                    'PAYOUT_KYC_EXPIRED',
+                    sprintf(
+                        'Payout bloqueado para vendedor #%d: KYC con expires_at vencido. Re-verificación de identidad requerida (SAGRILAFT due-diligence).',
+                        $vendor_id
+                    ),
+                    [ 'vendor_id' => $vendor_id, 'check' => 'kyc_expiry' ]
+                );
+            }
+            return false;
+        }
+
         // Validar que la certificación bancaria esté presente y corresponda al rep. legal.
         // Sin este archivo el desembolso queda bloqueado independientemente del estado KYC general.
         $file_banco     = get_user_meta( $vendor_id, 'ltms_kyc_file_banco', true );

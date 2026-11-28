@@ -62,6 +62,26 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 > fallback clawback + filtro de emails + liberación de lock 500 para retry
 > de Openpay.
 
+### Fixed - `KYC-AUDIT3-2026-11-27` (gate de payouts por expiración de KYC)
+
+> Suite 5,481 tests / 12,559 assertions / 3 skipped - cero regresiones (+5
+> tests). Primer ciclo de auditoría enfocado en KYC/SAGRILAFT (superficie sin
+> ciclo dedicado previo; aprobación admin ya estaba blindada por KYC-AUDIT
+> v2.9.114/316 y quick-approve por P1-13 — verificado en esta pasada).
+>
+> - **KYC-EXP-01 (P1, SAGRILAFT Res. 314/2021 due-diligence):** el gate de
+>   payouts `vendor_has_approved_kyc()` solo miraba el user_meta
+>   `ltms_kyc_status='approved'`, que NADIE revoca — el cron de expiración
+>   (backfill-kyc) solo envía recordatorios 30 días antes. Un KYC con
+>   `expires_at` vencido habilitaba retiros indefinidamente. Fix: el gate
+>   consulta `lt_vendor_kyc.expires_at` (DATE < hoy → bloquea + warning
+>   PAYOUT_KYC_EXPIRED). Vendors quick-aprobados sin fila siguen la decisión
+>   explícita del admin (sin expires_at no hay nada que expirar).
+>
+> Tests: `tests/unit/KycPayoutGateTest.php` (5: sin fila, vencido, vigente,
+> pending, bank-cert no-regresión). Alcance pendiente del ciclo (checkpoint):
+> screening FT-2 en profundidad, Compliance_Guardian, ZapSign.
+
 ## [Unreleased] — 2026-11-26
 
 ### Fixed - `TRIB-2026-11-26` (auditoría tributaria MX/CO + E2E fiscal del viaje de compra - 10 fixes)

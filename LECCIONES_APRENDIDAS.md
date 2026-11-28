@@ -4,7 +4,7 @@
 >
 > **Última actualización:** 2026-11-20
 > **Versión del plugin:** 2.9.436
-> **Total de lecciones:** 227 (… + 8 del ciclo OPENPAY-WEBHOOK/E2E-BUYER 2026-11-19/20, #208-215; + 3 del ciclo E2E-BUYER-QV-HARDEN 2026-11-24, #216-218; + 3 del ciclo E2E-BUYER-CHECKOUT-POLISH 2026-11-24, #219-221; + 5 del ciclo TRIB-2026-11-26, #222-226; + 1 del ciclo POST-2026-11-27, #227)
+> **Total de lecciones:** 228 (… + 8 del ciclo OPENPAY-WEBHOOK/E2E-BUYER 2026-11-19/20, #208-215; + 3 del ciclo E2E-BUYER-QV-HARDEN 2026-11-24, #216-218; + 3 del ciclo E2E-BUYER-CHECKOUT-POLISH 2026-11-24, #219-221; + 5 del ciclo TRIB-2026-11-26, #222-226; + 1 del ciclo POST-2026-11-27, #227; + 1 del ciclo KYC-AUDIT3-2026-11-27, #228)
 
 ---
 
@@ -5312,3 +5312,23 @@ deben ocultarse (con aviso), no mostrarse inertes. Validación client-side que e
    un motor debe considerar el estado del hold: debitar balance disponible
    cuando el dinero esta en balance_pending falla en silencio - el listener
    central debe ser hold-aware (cancel-hold o clawback segun el estado).
+
+### Leccion #228: un estado con fecha de vencimiento sin algo que lo expire es un estado permanente disfrazado
+
+1. **Caso real:** el gate de payouts validaba SOLO el user_meta
+   ltms_kyc_status='approved'. Ese meta NUNCA se revoca: el cron de expiracion
+   de KYC (backfill-kyc) solo envia recordatorios 30 dias antes, y expires_at
+   en lt_vendor_kyc era un dato decorativo. Un KYC vencido hacia +1 ano
+   habilitaba retiros indefinidamente (brecha SAGRILAFT due-diligence
+   periodica). Detectado en el primer ciclo de auditoria de la superficie
+   KYC (el historial de ciclos nunca habia cubierto KYC/SAGRILAFT/ZapSign).
+
+2. **Regla preventiva:** (1) Todo estado con expires_at/TTL necesita un
+   enforcedor: el gate que LEE el estado debe validar la fecha contra ahora,
+   no confiar en que otro proceso revoco el meta. (2) Al auditar gates de
+   dinero, trazar la FUENTE del valor (meta vs tabla): si hay dos fuentes
+   (user_meta + tabla con expires_at), el gate debe leer la fuente mas rica.
+   (3) Un cron de "recordatorios" NO es un enforcedor - recordar no es
+   revocar. (4) Mapear que modulos criticos nunca tuvieron ciclo propio
+   (grep de "## 0.x" de QA_REPORT contra los modulos de AGENTS.md) y agendar
+   ciclos para los huecos: KYC/SAGRILAFT, ZapSign y Backblaze llevaban cero.
