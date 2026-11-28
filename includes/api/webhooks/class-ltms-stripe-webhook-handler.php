@@ -194,6 +194,16 @@ class LTMS_Stripe_Webhook_Handler {
                 self::handle_transfer_created( $data );
                 break;
 
+            // POST-02 FIX (2026-11-27): disputas de gateway — auto-file en el
+            // flujo lt_consumer_disputes con hold congelado (memo POST-01/02/03,
+            // decisión de negocio). Resolución final humana (approve/reject).
+            // 'charge.dispute.created' es el evento canónico de Stripe;
+            // 'dispute.created' se mantiene como alias documentado.
+            case 'charge.dispute.created':
+            case 'dispute.created':
+                self::handle_dispute_created( $data );
+                break;
+
             default:
                 LTMS_Core_Logger::info(
                     'STRIPE_WEBHOOK_UNHANDLED',
@@ -330,6 +340,67 @@ class LTMS_Stripe_Webhook_Handler {
         LTMS_Core_Logger::info(
             'STRIPE_CHARGE_REFUNDED',
             sprintf( 'Reembolso registrado en pedido #%d. PI: %s', $order->get_id(), $pi_id )
+        );
+    }
+
+    /**
+     * POST-02 FIX (2026-11-27): disputa de gateway abierta por Stripe
+     * (charge.dispute.created). Auto-file en el flujo lt_consumer_disputes
+     * con hold congelado — resolución final humana (approve/reject).
+     *
+     * El objeto dispute de Stripe trae payment_intent (API actual); si viene
+     * sin él, la orden no se puede vincular automáticamente → warning para
+     * reconciliación manual (no se inventa lookup, lección #196).
+     *
+     * @param mixed $dispute Objeto Dispute de Stripe (stdClass o array).
+     * @return void
+     */
+    private static function handle_dispute_created( mixed $dispute ): void {
+        $pi_id      = is_array( $dispute ) ? ( $dispute['payment_intent'] ?? '' ) : ( $dispute->payment_intent ?? '' );
+        $dispute_id = is_array( $dispute ) ? ( $dispute['id'] ?? '' ) : ( $dispute->id ?? '' );
+        $reason     = is_array( $dispute ) ? ( $dispute['reason'] ?? '' ) : ( $dispute->reason ?? '' );
+        $amount     = is_array( $dispute ) ? ( $dispute['amount'] ?? 0 ) : ( $dispute->amount ?? 0 );
+
+        if ( empty( $pi_id ) ) {
+            LTMS_Core_Logger::warning(
+                'STRIPE_DISPUTE_NO_PAYMENT_INTENT',
+                sprintf(
+                    'Disputa %s sin payment_intent — no se puede vincular a una orden automáticamente. Reconciliar manualmente en el dashboard Stripe.',
+                    (string) $dispute_id
+                )
+            );
+            return;
+        }
+
+        $order = self::find_order_by_payment_intent( (string) $pi_id );
+        if ( ! $order ) {
+            LTMS_Core_Logger::warning(
+                'STRIPE_DISPUTE_ORPHAN',
+                sprintf(
+                    'Disputa %s (PI %s) sin orden vinculada — reconciliar manualmente.',
+                    (string) $dispute_id,
+                    (string) $pi_id
+                )
+            );
+            return;
+        }
+
+        if ( ! class_exists( 'LTMS_Business_Consumer_Protection' ) ) {
+            LTMS_Core_Logger::error(
+                'STRIPE_DISPUTE_CP_UNAVAILABLE',
+                'LTMS_Business_Consumer_Protection no disponible — disputa no auto-creada.'
+            );
+            return;
+        }
+
+        LTMS_Business_Consumer_Protection::file_gateway_dispute(
+            $order->get_id(),
+            'stripe',
+            [
+                'id'     => (string) $dispute_id,
+                'reason' => (string) $reason,
+                'amount' => (float) $amount,
+            ]
         );
     }
 

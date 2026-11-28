@@ -375,6 +375,15 @@ class LTMS_Openpay_Webhook_Handler {
         $openpay_id  = sanitize_text_field( $transaction['id'] ?? '' );
         $order_ref   = sanitize_text_field( $transaction['order_id'] ?? '' );
 
+        // POST-03 FIX (2026-11-27): eventos de contracargo (chargeback.*) —
+        // freeze del hold + auto-disputa (memo POST-01/02/03, decisión de
+        // negocio). Solo 'chargeback.created' dispara el flujo; las variantes
+        // de resolución (resolved/lost/won) se registran en la orden sin
+        // inventar comportamiento (lección #196: no inventar contratos).
+        if ( str_starts_with( $event_type, 'chargeback.' ) ) {
+            return self::handle_chargeback_event( $event_type, $transaction, $openpay_id );
+        }
+
         // ── F-06: Eventos de PAYOUT (desembolso a vendedor) ──────────────
         // Openpay envía 'payout.created', 'payout.succeeded', 'payout.failed'
         if ( str_starts_with( $event_type, 'payout.' ) ) {
@@ -698,6 +707,91 @@ class LTMS_Openpay_Webhook_Handler {
             );
         }
 
+        return new WP_REST_Response( [ 'ok' => true ], 200 );
+    }
+
+    /**
+     * POST-03 FIX (2026-11-27): contracargos de Openpay (chargeback.*).
+     *
+     * 'chargeback.created' → auto-file de disputa interna con hold congelado
+     * (decision de negocio del memo POST-01/02/03: la resolucion final sigue
+     * siendo humana via approve/reject). Variantes de resolucion (resolved/
+     * lost/won) solo registran nota en la orden — no se inventa comportamiento
+     * (leccion #196).
+     *
+     * @param string $event_type  Tipo de evento (chargeback.created, etc.).
+     * @param array  $transaction Payload transaction del evento.
+     * @param string $openpay_id  ID de la transaccion en Openpay.
+     * @return WP_REST_Response
+     */
+    private static function handle_chargeback_event( string $event_type, array $transaction, string $openpay_id ): WP_REST_Response {
+        $order_id = absint( $transaction['order_id'] ?? 0 );
+        if ( ! $order_id ) {
+            $order_id = (int) self::find_order_by_txn( $openpay_id );
+        }
+
+        if ( ! $order_id ) {
+            if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                LTMS_Core_Logger::warning(
+                    'OPENPAY_CHARGEBACK_ORPHAN',
+                    sprintf(
+                        'Evento %1$s (txn %2$s) sin orden vinculada (order_id ausente y meta no encontrada). Reconciliacion manual requerida.',
+                        $event_type,
+                        $openpay_id
+                    )
+                );
+            }
+            return new WP_REST_Response( [ 'ok' => true ], 200 );
+        }
+
+        $order = wc_get_order( $order_id );
+        if ( ! $order instanceof WC_Order ) {
+            return new WP_REST_Response( [ 'error' => 'Order not found' ], 404 );
+        }
+
+        if ( 'chargeback.created' === $event_type ) {
+            if ( ! class_exists( 'LTMS_Business_Consumer_Protection' ) ) {
+                return new WP_REST_Response( [ 'error' => 'Consumer Protection unavailable' ], 500 );
+            }
+
+            $result = LTMS_Business_Consumer_Protection::file_gateway_dispute(
+                $order_id,
+                'openpay',
+                [
+                    'id'     => $openpay_id,
+                    'reason' => (string) ( $transaction['chargeback']['reason'] ?? $transaction['reason'] ?? '' ),
+                    'amount' => isset( $transaction['amount'] ) ? (float) $transaction['amount'] : 0.0,
+                ]
+            );
+
+            if ( is_wp_error( $result ) && 'dispute_exists' !== $result->get_error_code() ) {
+                return new WP_REST_Response( [ 'error' => $result->get_error_message() ], 500 );
+            }
+
+            return new WP_REST_Response(
+                [
+                    'ok'         => true,
+                    'dispute_id' => is_wp_error( $result ) ? 0 : (int) $result,
+                ],
+                200
+            );
+        }
+
+        // Variantes de resolucion (chargeback.resolved|lost|won|...).
+        $order->add_order_note(
+            sprintf(
+                /* translators: 1: tipo de evento, 2: transaccion */
+                __( 'Webhook Openpay: evento de contracargo %1$s (txn %2$s).', 'ltms' ),
+                $event_type,
+                $openpay_id
+            )
+        );
+        if ( class_exists( 'LTMS_Core_Logger' ) ) {
+            LTMS_Core_Logger::info(
+                'OPENPAY_CHARGEBACK_EVENT',
+                sprintf( 'Evento %1$s registrado en orden #%2$d (txn %3$s).', $event_type, $order_id, $openpay_id )
+            );
+        }
         return new WP_REST_Response( [ 'ok' => true ], 200 );
     }
 

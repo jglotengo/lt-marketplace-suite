@@ -507,6 +507,7 @@ class ComposerStaticInit4bd2471b99294afae6a0bc10e11f7afc
         'LTMS\\Tests\\Unit\\ForensicLogTest' => __DIR__ . '/../..' . '/tests/unit/ForensicLogTest.php',
         'LTMS\\Tests\\Unit\\FrontendAssetsNonceRefreshTest' => __DIR__ . '/../..' . '/tests/unit/FrontendAssetsNonceRefreshTest.php',
         'LTMS\\Tests\\Unit\\FxRateProviderTest' => __DIR__ . '/../..' . '/tests/unit/FxRateProviderTest.php',
+        'LTMS\\Tests\\Unit\\GatewayDisputesTest' => __DIR__ . '/../..' . '/tests/unit/GatewayDisputesTest.php',
         'LTMS\\Tests\\Unit\\GatewayStripeTest' => __DIR__ . '/../..' . '/tests/unit/GatewayStripeTest.php',
         'LTMS\\Tests\\Unit\\GdprEraserTest' => __DIR__ . '/../..' . '/tests/unit/GdprEraserTest.php',
         'LTMS\\Tests\\Unit\\GeoDetectorTest' => __DIR__ . '/../..' . '/tests/unit/GeoDetectorTest.php',

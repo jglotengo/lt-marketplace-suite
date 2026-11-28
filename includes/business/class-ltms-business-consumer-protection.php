@@ -1138,7 +1138,7 @@ class LTMS_Business_Consumer_Protection {
      * @param array  $evidence    URLs/paths de evidencia adjunta.
      * @return int|WP_Error ID de la disputa creada, o WP_Error.
      */
-    public static function file_dispute( int $order_id, int $customer_id, string $reason, string $description = '', array $evidence = [] ) {
+    public static function file_dispute( int $order_id, int $customer_id, string $reason, string $description = '', array $evidence = [], array $options = [] ) {
         global $wpdb;
         $table = $wpdb->prefix . 'lt_consumer_disputes';
 
@@ -1211,8 +1211,13 @@ class LTMS_Business_Consumer_Protection {
         }
 
         // Verificar ventana legal de disputa (CP-BUG-3: country-aware).
+        // POST-02/03 FIX (2026-11-27): los eventos de gateway (contracargo del
+        // banco / disputa Stripe) pueden llegar FUERA de la ventana legal del
+        // consumidor — el plazo de Ley 1480/PROFECO no aplica a una disputa
+        // abierta por el procesador. Con $options['skip_window'] === true el
+        // check se omite (solo lo usa file_gateway_dispute()).
         $delivered_date = $order->get_meta( '_ltms_delivered_at' );
-        if ( $delivered_date ) {
+        if ( $delivered_date && empty( $options['skip_window'] ) ) {
             $window_days = self::get_dispute_window_days( $order_id );
             $days_since  = ( time() - strtotime( $delivered_date ) ) / DAY_IN_SECONDS;
             if ( $days_since > $window_days ) {
@@ -1263,6 +1268,135 @@ class LTMS_Business_Consumer_Protection {
                 'DISPUTE_FILED',
                 sprintf( 'Dispute #%d filed for order #%d (customer #%d, reason: %s)', $dispute_id, $order_id, $customer_id, $reason )
             );
+        }
+
+        return $dispute_id;
+    }
+
+    /**
+     * POST-02/03 FIX (2026-11-27): auto-file de disputas originadas por el
+     * gateway de pago (contracargo Openpay `chargeback.*`, disputa Stripe
+     * `charge.dispute.created`). Decisión de negocio del memo
+     * docs/DECISION-MEMO-POST-01-02-03.md: freeze + disputa automática — la
+     * resolución final sigue siendo humana (approve/reject existentes).
+     *
+     * - Bypass de la ventana legal (el plazo del consumidor no aplica a una
+     *   disputa abierta por el procesador/banco).
+     * - El freeze del hold lo hace file_dispute() internamente.
+     * - Idempotencia: file_dispute() rechaza una segunda disputa activa por
+     *   pedido ('dispute_exists').
+     * - Alerta al admin (email) + order note.
+     *
+     * @param int    $order_id ID del pedido.
+     * @param string $source   'openpay'|'stripe'|... (trazabilidad).
+     * @param array  $event    Datos del evento gateway (id, reason, amount).
+     * @return int|WP_Error ID de la disputa creada, o error.
+     */
+    public static function file_gateway_dispute( int $order_id, string $source, array $event = [] ) {
+        if ( ! function_exists( 'wc_get_order' ) ) {
+            return new \WP_Error( 'wc_missing', __( 'WooCommerce no disponible', 'ltms' ) );
+        }
+        $order = wc_get_order( $order_id );
+        if ( ! $order ) {
+            return new \WP_Error( 'invalid_order', __( 'Order not found', 'ltms' ) );
+        }
+
+        $customer_id = (int) $order->get_customer_id();
+        $gw_id       = sanitize_text_field( (string) ( $event['id'] ?? '' ) );
+        $gw_reason   = sanitize_text_field( (string) ( $event['reason'] ?? '' ) );
+        $gw_amount   = isset( $event['amount'] ) ? (float) $event['amount'] : 0.0;
+
+        $description = sprintf(
+            /* translators: 1: gateway, 2: referencia del evento */
+            __( 'Disputa abierta automáticamente por evento del gateway (%1$s). Referencia: %2$s. La resolución sigue el flujo manual existente (approve/reject).', 'ltms' ),
+            $source,
+            $gw_id ?: '(sin id)'
+        );
+
+        $evidence = array_filter(
+            [
+                'source'         => $source,
+                'gateway_event'  => $gw_id,
+                'gateway_reason' => $gw_reason,
+                'amount'         => $gw_amount,
+            ]
+        );
+
+        $result = self::file_dispute(
+            $order_id,
+            $customer_id,
+            'chargeback',
+            $description,
+            $evidence,
+            [ 'skip_window' => true ]
+        );
+
+        if ( is_wp_error( $result ) ) {
+            // 'dispute_exists' no es un fallo del pipeline: ya hay disputa activa.
+            if ( 'dispute_exists' !== $result->get_error_code() && class_exists( 'LTMS_Core_Logger' ) ) {
+                LTMS_Core_Logger::warning(
+                    'GATEWAY_DISPUTE_FILE_FAILED',
+                    sprintf(
+                        'Evento gateway %1$s (%2$s) para pedido #%3$d no generó disputa: %4$s',
+                        $source,
+                        $gw_id,
+                        $order_id,
+                        $result->get_error_message()
+                    ),
+                    [ 'event' => $event ]
+                );
+            }
+            return $result;
+        }
+
+        $dispute_id = (int) $result;
+
+        $order->add_order_note(
+            sprintf(
+                /* translators: 1: gateway, 2: disputa */
+                __( 'Contracargo/disputa reportada por %1$s — disputa interna #%2$d creada automáticamente (hold congelado). Requiere resolución manual.', 'ltms' ),
+                $source,
+                $dispute_id
+            )
+        );
+
+        if ( class_exists( 'LTMS_Core_Logger' ) ) {
+            LTMS_Core_Logger::warning(
+                'GATEWAY_DISPUTE_AUTOFILED',
+                sprintf(
+                    'Gateway %1$s evento %2$s: disputa #%3$d auto-creada para pedido #%4$d (hold congelado, resolución manual pendiente).',
+                    $source,
+                    $gw_id,
+                    $dispute_id,
+                    $order_id
+                ),
+                [ 'event' => $event ]
+            );
+        }
+
+        // POST-03: alerta al admin — el contracargo es una alerta de negocio.
+        if ( function_exists( 'wp_mail' ) ) {
+            $admin_email = (string) get_option( 'admin_email' );
+            if ( $admin_email ) {
+                wp_mail(
+                    $admin_email,
+                    sprintf(
+                        /* translators: 1: pedido, 2: gateway, 3: disputa */
+                        __( 'CONTRACARGO: pedido #%1$s (%2$s) — disputa #%3$d', 'ltms' ),
+                        $order_id,
+                        $source,
+                        $dispute_id
+                    ),
+                    sprintf(
+                        /* translators: 1: pedido, 2: disputa, 3: gateway, 4: motivo */
+                        __( 'El gateway %3$s reportó un contracargo para el pedido #%1$s. Se creó la disputa interna #%2$d con el hold congelado. Resuelve en el panel de disputas (approve/reject). Motivo reportado: %4$s', 'ltms' ),
+                        $order_id,
+                        $dispute_id,
+                        $source,
+                        $gw_reason ?: '(sin motivo)'
+                    )
+                );
+            }
         }
 
         return $dispute_id;

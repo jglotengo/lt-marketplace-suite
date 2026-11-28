@@ -8,11 +8,11 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed - `POST-2026-11-27` (post-pago: reversión de reembolsos en wallet/comisión/hold — memo POST-01/02/03)
 
-> Suite 5,467 tests / 12,521 assertions / 3 skipped - cero regresiones (+9
+> Suite 5,474 tests / 12,549 assertions / 3 skipped - cero regresiones (+16
 > tests vs 5,458). Decisión de negocio (memo
 > `docs/DECISION-MEMO-POST-01-02-03.md`, respuestas 2026-11-27): reversión
 > completa automática + saldo negativo para clawback + freeze/disputa
-> automática en chargebacks (fase 2) + integración de disputas gateway (fase 2).
+> automática en chargebacks + integración de disputas gateway.
 >
 > - **POST-01 (P1):** un reembolso (admin/gateway/webhook) NO revertía
 >   wallet/comisión/hold — el vendor cobraba por un pedido reembolsado y los
@@ -31,18 +31,30 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 > - `approve_dispute()` marca `_ltms_dispute_debited_vendors` antes de crear
 >   el refund WC — anti doble débito con el nuevo listener (los vendors
 >   saltados SÍ tienen la comisión revertida por el listener).
-> - **POST-02/03 (fase 2, no implementado aún):** chargebacks de gateway y
->   disputas Stripe/Openpay se integrarán a `lt_consumer_disputes` (los
->   estados frozen ya existen). Sin decisiones de negocio pendientes.
+> - **POST-03 (fase 2):** contracargos de Openpay — el webhook captura
+>   `chargeback.*` por prefijo: `chargeback.created` → auto-file de disputa
+>   interna con hold congelado + alerta CONTRACARGO al admin (la resolución
+>   sigue siendo humana vía approve/reject); variantes de resolución solo
+>   registran nota (lección #196: no inventar contratos). Evento sin orden
+>   vinculada → warning de reconciliación.
+> - **POST-02 (fase 2):** disputas de Stripe — `charge.dispute.created`
+>   (canónico) + `dispute.created` (alias) → auto-file vía
+>   `file_gateway_dispute()`; sin payment_intent → warning sin insertar.
+> - `file_gateway_dispute()`: bypass de la ventana legal (el plazo del
+>   consumidor no aplica a una disputa abierta por el banco/procesador),
+>   idempotente por pedido (guard dispute_exists de file_dispute), reason
+>   'chargeback' con evidencia del evento en JSON.
 > - Limitación fase 1 (documentada): reembolsos parciales no revierten filas
 >   de comisión (solo wallet prorrateado); comisiones de referidos del pedido
 >   no se revierten en wallet.
 >
 > Tests: `tests/unit/RefundReversalTest.php` (9: cancel-hold, clawback
 > negativo, tope floor, parcial, marcador disputa, idempotencia, fallo
-> congelado, reportes, kernel). `php -l` en 8 archivos. 2ª revisión
-> in-process (módulo financiero): fallback clawback + filtro de emails
-> añadidos en la revisión.
+> congelado, reportes, kernel) + `tests/unit/GatewayDisputesTest.php` (7:
+> bypass ventana, alerta admin, idempotencia, Openpay created/resolved,
+> Stripe con/sin payment_intent). `php -l` en 11 archivos. 2ª revisión
+> in-process (módulo financiero): fallback clawback + filtro de emails +
+> liberación de lock 500 para retry de Openpay.
 
 ## [Unreleased] — 2026-11-26
 

@@ -362,6 +362,7 @@ return array(
     'LTMS\\Tests\\Unit\\ForensicLogTest' => $baseDir . '/tests/unit/ForensicLogTest.php',
     'LTMS\\Tests\\Unit\\FrontendAssetsNonceRefreshTest' => $baseDir . '/tests/unit/FrontendAssetsNonceRefreshTest.php',
     'LTMS\\Tests\\Unit\\FxRateProviderTest' => $baseDir . '/tests/unit/FxRateProviderTest.php',
+    'LTMS\\Tests\\Unit\\GatewayDisputesTest' => $baseDir . '/tests/unit/GatewayDisputesTest.php',
     'LTMS\\Tests\\Unit\\GatewayStripeTest' => $baseDir . '/tests/unit/GatewayStripeTest.php',
     'LTMS\\Tests\\Unit\\GdprEraserTest' => $baseDir . '/tests/unit/GdprEraserTest.php',
     'LTMS\\Tests\\Unit\\GeoDetectorTest' => $baseDir . '/tests/unit/GeoDetectorTest.php',
