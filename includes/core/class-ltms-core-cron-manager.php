@@ -769,7 +769,12 @@ class LTMS_Core_Cron_Manager {
             $carrier    = 'aveonline';
             $tracking_n = $aveonline_track;
         } elseif ( 'heka' === $provider && class_exists( 'LTMS_Api_Factory' ) ) {
-            $tracking_number = $order->get_meta( '_ltms_heka_tracking_number' );
+            // LOG-F2 FIX (2026-11-27): la meta key tenía un sufijo "_number" que
+            // no coincidía con la que escribe el listener order-paid — la rama
+            // Heka leía SIEMPRE vacío y nunca consultaba la API: los pedidos Heka
+            // no confirmaban entrega (hold desde fecha de pago, ventana de
+            // disputas sin arrancar). Alineada con class-ltms-order-paid-listener.php.
+            $tracking_number = $order->get_meta( '_ltms_heka_tracking' );
             if ( $tracking_number ) {
                 /** @var \LTMS_Api_Heka $api */
                 $api        = LTMS_Api_Factory::get( 'heka' );

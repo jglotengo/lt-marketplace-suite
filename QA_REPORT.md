@@ -51,8 +51,8 @@
 - **Ledger de transportadores:** import AJAX con check_admin_referer + finfo mime + parser defensivo (fgetcsv, sin SQL interpolado).
 
 **Hallazgos:**
-- **LOG-DOC-01 (P3, corregido):** comentario en Consumer_Protection afirmaba que Heka dispara `ltms_shipping_delivered` — falso (solo Uber, Aveonline y Deprisa lo hacen). Comentario corregido.
-- **LOG-F2 (P2, decisión de negocio — NO asumido):** Heka NO tiene camino de confirmación de entrega (la API ofrece get_shipping_status sin consumidor). Consecuencia para pedidos Heka: el hold cuenta desde la fecha de pago (no desde entrega) y `_ltms_delivered_at` nunca se setea → la ventana de disputas (CP-BUG-3) nunca empieza a correr → disputas sin límite temporal. Opciones: (a) cron de tracking estilo Deprisa consultando api.hekaentrega.com, (b) marca manual del vendor, (c) aceptar comportamiento. Requiere decisión (costo de polling vs cobertura).
+- **LOG-DOC-01 (P3, corregido):** comentario en Consumer_Protection afirmaba que Heka dispara `ltms_shipping_delivered` — el camino real es el cron central `ltms_update_tracking` (Core_Cron_Manager), no un webhook. Comentario corregido con la topología real.
+- **LOG-F2 (P1, corregido — decisión de negocio: cron de tracking estilo Deprisa):** la rama Heka del cron central existía pero estaba MUERTA: leía la meta `_ltms_heka_tracking_number` mientras el listener order-paid guarda `_ltms_heka_tracking` (drift de meta key) → jamás consultaba la API → pedidos Heka sin confirmación de entrega: hold desde fecha de pago y `_ltms_delivered_at` nunca seteado (ventana de disputas sin arrancar). Fix: meta key alineada con el listener + comentario. Se descartó la clase duplicada propuesta (el handler existente ya cubre acciones delivered/returned/lost/failed + emails TS-BUG-4 + stuck detection TS-BUG-5 — duplicar sería doble API call, el mismo bug CR-2 del kernel).
 
 ---
 

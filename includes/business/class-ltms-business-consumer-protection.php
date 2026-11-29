@@ -48,8 +48,9 @@ class LTMS_Business_Consumer_Protection {
 
         // M-202: extender hold cuando shipping provider confirma entrega
         // (Uber Direct y Aveonline disparan ltms_shipping_delivered desde sus
-        // webhook handlers; Deprisa vía cron de tracking. Heka NO tiene camino
-        // de entrega — ver QA_REPORT §0.25, decisión de negocio pendiente).
+        // webhook handlers; Deprisa vía su cron de tracking; Heka vía el cron
+        // central ltms_update_tracking de Core_Cron_Manager — meta key
+        // alineada en LOG-F2, 2026-11-27).
         add_action( 'ltms_shipping_delivered', [ __CLASS__, 'on_shipping_delivered' ], 10, 1 );
         add_action( 'ltms_shipping_failed',    [ __CLASS__, 'on_shipping_failed' ],    10, 2 );
 
