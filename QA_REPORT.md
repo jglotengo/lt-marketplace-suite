@@ -29,6 +29,18 @@
 
 ---
 
+## 0.24. v2.9.439-dev — VERIFICACIÓN-STORAGE-PAYOUTS-2026-11-27 (pase de verificación: Backblaze + scheduler — sin hallazgos)
+
+**Scope:** segundo hueco del gap analysis de cobertura (tras KYC-AUDIT3). Backblaze (cliente 633 líneas + Media_Guard vault + backup de contratos) y caminos de dinero no muestreados del payout scheduler.
+
+**Verificado (sin hallazgos nuevos):**
+- **Backblaze:** cliente con 3 auditorías previas presentes (AUDIT-API-BACKBLAZE-002 path traversal en presigned URLs, INTEGRATIONS-AUDIT HTTPS+credenciales, B2-FIX alias de bucket), app key cifrada (LTMS_Core_Security), SigV4 correcto con TTL. KYC vault (Media_Guard): upload con nonce + ownership del current user (no POST), mime/ext match, 10MB, bucket privado con fallback local + .htaccess deny; acceso /ltms-vault/* con validate_access por capas (cap admin / uploader / dueño) + signed URL TTL 300s. Contratos ZapSign: bucket privado, SHA-256 de integridad pre-upload (ZS-1) + verificación anti-manipulación.
+- **Payout scheduler (caminos de alto riesgo):** fallo de gateway post-débito → release idempotente (`payout_release_fail_{id}`) + notas atómicas por CONCAT + reset a pending (FASE1-REAUDIT P0 + CICLO3 + P1-5); reject() con validación de motivo y release con try/catch (PO-BUG-C, B9); gate KYC con expiración (KYC-AUDIT3 de hoy). Aclaración de cobertura: el scheduler YA tenía auditoría propia (PAYOUT-AUDIT v2.9.115: P0-4, P1-5...) — el hueco era de registro en QA_REPORT, no de cobertura.
+
+**STOP CHECK:** los módulos críticos de AGENTS.md (wallet, comisiones, payouts, KYC/SAGRILAFT, ZapSign, Backblaze, gateways) tienen hoy cobertura de auditoría verificada y registrada. Sweep completo línea-a-línea del scheduler (~1,400 líneas) queda como trabajo opcional de profundización — los caminos de dinero ya tienen fixes + tests + auditoría previa.
+
+---
+
 ## 0.22. v2.9.438-dev — POST-2026-11-27 (post-pago: reversión de reembolsos en wallet/comisión/hold — decisión de negocio del memo POST-01/02/03)
 
 **Scope:** cerrar la brecha POST-01 del funnel (§0.15): los refunds NO revertían wallet/comisión/hold — el vendor cobraba por pedidos reembolsados y los reportes SAT/DIAN seguían contando la comisión. Memo con evidencia `archivo:línea` en `docs/DECISION-MEMO-POST-01-02-03.md`; 4 decisiones de negocio tomadas 2026-11-27 (reversión completa automática, saldo negativo con tope, freeze+disputa para chargebacks — fase 2, integración de disputas gateway — fase 2).
