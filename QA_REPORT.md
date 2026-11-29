@@ -41,6 +41,21 @@
 
 ---
 
+## 0.25. v2.9.439-dev — LOG-E2E-2026-11-27 (auditoría E2E de logística: webhooks de entrega, holds y ledger de transportadores)
+
+**Scope:** E2E logístico completo: cotización (parallel-quoter, 6 métodos de envío) → despacho (Uber Direct, Aveonline, Heka, Deprisa, propio, recogida) → confirmación de entrega → hold de protección al consumidor → conciliación con facturas de transportadores.
+
+**Verificado (sin hallazgos en los controles de dinero):**
+- **Auth de webhooks de entrega** (el vector de fraude: forjar entrega para tocar el hold): Uber Direct — HMAC fail-closed (C-02) + hash_equals con formatos hex/base64 (AUDIT-SHIPPING-ENGINE #23); Aveonline — token fail-closed + hash_equals (AO-BUG-1) + IP allowlist (AO-BUG-12) + rate limit (API-BUG-19) + idempotencia (AO-BUG-2); Deprisa — cron server-side de tracking (sin webhook público, disparo idempotente AUDIT-SHIPPING-ENGINE #2); own-delivery — nonce + ownership del vendor + guard de método + idempotencia (P1-2).
+- **Hold post-entrega:** on_shipping_delivered reposiciona release_at a +N días hábiles desde la entrega (Ley 1480/PROFECO) con verificación del UPDATE (CICLO8-P1-CP-011) y reconciliación Aveonline de holds atascados (RECONCILIATION FIX P0).
+- **Ledger de transportadores:** import AJAX con check_admin_referer + finfo mime + parser defensivo (fgetcsv, sin SQL interpolado).
+
+**Hallazgos:**
+- **LOG-DOC-01 (P3, corregido):** comentario en Consumer_Protection afirmaba que Heka dispara `ltms_shipping_delivered` — falso (solo Uber, Aveonline y Deprisa lo hacen). Comentario corregido.
+- **LOG-F2 (P2, decisión de negocio — NO asumido):** Heka NO tiene camino de confirmación de entrega (la API ofrece get_shipping_status sin consumidor). Consecuencia para pedidos Heka: el hold cuenta desde la fecha de pago (no desde entrega) y `_ltms_delivered_at` nunca se setea → la ventana de disputas (CP-BUG-3) nunca empieza a correr → disputas sin límite temporal. Opciones: (a) cron de tracking estilo Deprisa consultando api.hekaentrega.com, (b) marca manual del vendor, (c) aceptar comportamiento. Requiere decisión (costo de polling vs cobertura).
+
+---
+
 ## 0.22. v2.9.438-dev — POST-2026-11-27 (post-pago: reversión de reembolsos en wallet/comisión/hold — decisión de negocio del memo POST-01/02/03)
 
 **Scope:** cerrar la brecha POST-01 del funnel (§0.15): los refunds NO revertían wallet/comisión/hold — el vendor cobraba por pedidos reembolsados y los reportes SAT/DIAN seguían contando la comisión. Memo con evidencia `archivo:línea` en `docs/DECISION-MEMO-POST-01-02-03.md`; 4 decisiones de negocio tomadas 2026-11-27 (reversión completa automática, saldo negativo con tope, freeze+disputa para chargebacks — fase 2, integración de disputas gateway — fase 2).
