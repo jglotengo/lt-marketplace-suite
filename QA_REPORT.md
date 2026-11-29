@@ -20,7 +20,12 @@
 
 **Verificación:** suite 5,481 tests / 12,559 assertions / 3 skipped (5,476 + 5: KycPayoutGateTest). `php -l` en 3 archivos. Mock de PayoutSchedulerTest actualizado (get_var respondía pending_count a la query nueva).
 
-**Alcance pendiente del ciclo (checkpoint):** screening FT-2 en profundidad (listas restrictivas), Compliance_Guardian, acople ZapSign (send_contract).
+**Alcance restante del ciclo — auditado y CERRADO (2026-11-27):**
+- **FT-2 screening (Fintech_Compliance):** sin hallazgos. Fail-closed cuando la lista no descarga (FASE4 P0), SSL verificado (CICLO33), EU deshabilitada con motivo documentado (ECAS), re-screen mensual paginado (FASE4 P1), guard de nombres cortos (P0-3). Observación menor: el docblock dice "nombre + documento" pero el match es solo por nombre — estándar OFAC, se deja como está.
+- **Compliance_Guardian:** dominio privacidad/marketing (consentimiento Pixel/ARCO/PLD MX), no toca dinero; endurecido por su propia auditoría de 14 incumplimientos. Sin ciclo adicional requerido.
+- **ZapSign:** webhook fail-closed (FU1), rate limit, idempotencia, hash_equals, re-verificación de estado (ZS-2), backup B2 no-bloqueante. Sin hallazgos.
+
+**STOP CHECK:** cobertura del alcance declarado completa, cero hallazgos nuevos en re-escaneo, suite verde → ciclo cerrado con 1 P1 corregido (KYC-EXP-01). Siguiente superficie sin ciclo propio: Backblaze y payouts scheduler en profundidad (agendado en checkpoint).
 
 ---
 
