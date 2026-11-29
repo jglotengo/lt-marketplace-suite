@@ -192,8 +192,12 @@ final class PanelAuditE2ETest extends LTMS_Unit_Test_Case {
 
 	public function test_apis_mantienen_patron_live_sandbox(): void {
 		$src = $this->src( 'includes/api/class-ltms-api-aveonline.php' );
-		$this->assertStringContainsString( "LTMS_ENVIRONMENT === 'production' ? self::API_BASE_LIVE : self::API_BASE_SANDBOX", $src,
-			'Las integraciones siguen resolviendo LIVE/SANDBOX por LTMS_ENVIRONMENT (el fix de assets no debe tocarlas).' );
+		// AVE-ENV-01 (AVE-AUDIT 2026-11-27): la resolución LIVE/SANDBOX ahora pasa
+		// por LTMS_Core_Config::is_production() (patrón canónico AUDIT-API-ADDI-001,
+		// mismo invariante de entorno, acceso uniforme a config). El comportamiento
+		// es idéntico: is_production() lee LTMS_ENVIRONMENT vía Core_Config.
+		$this->assertStringContainsString( 'LTMS_Core_Config::is_production() ? self::API_BASE_LIVE : self::API_BASE_SANDBOX', $src,
+			'Las integraciones siguen resolviendo LIVE/SANDBOX por entorno (vía is_production; el fix de assets no debe tocarlas).' );
 	}
 
 	// ─────────────────────────────────────────────────────────────────────────

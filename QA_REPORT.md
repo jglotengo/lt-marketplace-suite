@@ -56,6 +56,23 @@
 
 ---
 
+## 0.26. v2.9.439-dev — AVE-AUDIT-2026-11-27 (revisión integral de la integración Aveonline — 1 P3 corregido, sin hallazgos de seguridad)
+
+**Scope:** revisión integral de la integración Aveonline (~8,600 líneas): API client (1,438), webhook handler (513), guías (714), shipment-relations (563), cities (530), onboarding (AJAX+API+trigger, 1,176), hub (API+listener+log, 681), orden-compra (386), agents (372), sandbox (180), checkout-office (416), shipping method (150).
+
+**Verificado (sin hallazgos de seguridad):**
+- **Webhook de estados** (ya cubierto en LOG-E2E): token fail-closed (AO-BUG-1) + hash_equals + IP allowlist (AO-BUG-12) + rate limit + idempotencia (AO-BUG-2) + disparo idempotente de ltms_shipping_delivered (AO-BUG-13).
+- **API client:** credenciales descifradas (LTMS_Core_Security), JWT en transient con TTL 11h, sslverify explícito (INTEGRATIONS-AUDIT), Idempotency-Key con fix de header-injection CRLF (AO-BUG-10 + INTEGRATIONS P0), validación de forma de respuesta (guia.codigo === '0').
+- **36 handlers AJAX:** todos con nonce + caps vía helpers centrales (SEC-3/7/9, AO-BUG-6/7); ownership de guías (AO-BUG-5); TOCTOU locks (FASE5 P0); XSS-fix en excepciones (EXCMSG); sandbox con whitelist de IDs de empresa (AVE-017); office público de checkout con nonce + whitelist de carrier + caché 6h.
+- **Hub listener:** hook genérico con logging completo en lt_aveonline_hub_log; requiere idtransportadora configurada (no-op seguro si falta).
+
+**Hallazgo corregido:**
+- **AVE-ENV-01 (P3, consistencia):** el cliente resolvía LIVE/SANDBOX con la constante global `LTMS_ENVIRONMENT` directa — fatal latente para loaders externos sin la constante (Addi ya estaba endurecido con el patrón canónico AUDIT-API-ADDI-001). Fix: `LTMS_Core_Config::is_production()` (comportamiento idéntico: is_production lee la misma constante vía Core_Config). PanelAuditE2ETest actualizado al nuevo contrato en el mismo commit. TPTC y XCover conservan el patrón viejo — mismo hardening recomendado aparte (fuera del alcance Aveonline, sin impacto actual: el plugin define la constante incondicionalmente en lt-marketplace-suite.php:160).
+
+**Verificación:** suite 5,488 tests / 12,576 assertions / 3 skipped (5,485 + 3: AveOnlineHardeningTest). `php -l` en 4 archivos. 2ª revisión in-process.
+
+---
+
 ## 0.22. v2.9.438-dev — POST-2026-11-27 (post-pago: reversión de reembolsos en wallet/comisión/hold — decisión de negocio del memo POST-01/02/03)
 
 **Scope:** cerrar la brecha POST-01 del funnel (§0.15): los refunds NO revertían wallet/comisión/hold — el vendor cobraba por pedidos reembolsados y los reportes SAT/DIAN seguían contando la comisión. Memo con evidencia `archivo:línea` en `docs/DECISION-MEMO-POST-01-02-03.md`; 4 decisiones de negocio tomadas 2026-11-27 (reversión completa automática, saldo negativo con tope, freeze+disputa para chargebacks — fase 2, integración de disputas gateway — fase 2).

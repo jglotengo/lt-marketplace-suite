@@ -92,7 +92,11 @@ class LTMS_Api_Aveonline extends LTMS_Abstract_API_Client {
     // ── Constructor ───────────────────────────────────────────────────────────
 
     public function __construct() {
-        $this->api_url         = LTMS_ENVIRONMENT === 'production' ? self::API_BASE_LIVE : self::API_BASE_SANDBOX;
+        // AVE-ENV-01 FIX (AVE-AUDIT 2026-11-27): usar LTMS_Core_Config::is_production()
+        // (patrón canónico AUDIT-API-ADDI-001) en lugar de la constante global
+        // directa — la constante vive en wp-config con fallback en el plugin
+        // principal, pero un loader externo del cliente sin la constante fataría.
+        $this->api_url         = LTMS_Core_Config::is_production() ? self::API_BASE_LIVE : self::API_BASE_SANDBOX;
         $this->usuario         = LTMS_Core_Config::get( 'ltms_aveonline_usuario', '' );
         $this->clave           = LTMS_Core_Security::decrypt( LTMS_Core_Config::get( 'ltms_aveonline_clave', '' ) );
         $this->idempresa       = (int) LTMS_Core_Config::get( 'ltms_aveonline_idempresa', 0 );
