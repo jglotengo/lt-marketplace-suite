@@ -39,7 +39,11 @@ class LTMS_Api_XCover extends LTMS_Abstract_API_Client {
      * Constructor.
      */
     public function __construct() {
-        $this->api_url     = LTMS_ENVIRONMENT === 'production' ? self::API_BASE_LIVE : self::API_BASE_SANDBOX;
+        // AVE-ENV-01 (AVE-AUDIT 2026-11-27): mismo hardening que Aveonline —
+        // entorno vía LTMS_Core_Config::is_production() (patrón canónico
+        // AUDIT-API-ADDI-001; constante global directa = fatal latente para
+        // loaders externos sin la constante).
+        $this->api_url     = LTMS_Core_Config::is_production() ? self::API_BASE_LIVE : self::API_BASE_SANDBOX;
         $this->partner_code = LTMS_Core_Config::get( 'ltms_xcover_partner_code', '' );
         $this->api_key      = LTMS_Core_Security::decrypt( LTMS_Core_Config::get( 'ltms_xcover_api_key', '' ) );
         // INTEGRATIONS-AUDIT P1 FIX: set provider_slug so log_api_call() writes

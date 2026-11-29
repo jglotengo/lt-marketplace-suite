@@ -198,6 +198,13 @@ final class PanelAuditE2ETest extends LTMS_Unit_Test_Case {
 		// es idéntico: is_production() lee LTMS_ENVIRONMENT vía Core_Config.
 		$this->assertStringContainsString( 'LTMS_Core_Config::is_production() ? self::API_BASE_LIVE : self::API_BASE_SANDBOX', $src,
 			'Las integraciones siguen resolviendo LIVE/SANDBOX por entorno (vía is_production; el fix de assets no debe tocarlas).' );
+
+		// AVE-ENV-01 (AVE-AUDIT 2026-11-27): TPTC y XCover con el mismo hardening.
+		foreach ( [ 'includes/api/class-ltms-api-tptc.php', 'includes/api/class-ltms-api-xcover.php' ] as $rel ) {
+			$other = $this->src( $rel );
+			$this->assertStringContainsString( 'LTMS_Core_Config::is_production() ? self::API_BASE_LIVE : self::API_BASE_SANDBOX', $other,
+				"AVE-ENV-01: $rel resuelve entorno vía is_production (sin constante global directa)." );
+		}
 	}
 
 	// ─────────────────────────────────────────────────────────────────────────
