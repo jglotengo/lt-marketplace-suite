@@ -132,13 +132,13 @@ class LTMS_Frontend_Live_Search {
         $orders = wc_get_orders( [
             'limit'      => $limit,
             'search'     => $q,
-            'meta_query' => [ // phpcs:ignore WordPress.DB.SlowDBQuery
-                [
-                    'key'   => '_ltms_vendor_id',
-                    'value' => $vendor_id,
-                    'type'  => 'NUMERIC',
-                ],
-            ],
+            // LOG-MQ FIX (2026-11-27): wc_get_orders en WC 11.3.1 IGNORA meta_query
+            // (verificado en producción: un EXISTS de meta inexistente devolvía
+            // todas las órdenes). El filtro por vendor se perdía silenciosamente
+            // y un vendor veía pedidos de OTROS vendors en el live-search.
+            // Args planos: sí filtran (sondeado).
+            'meta_key'   => '_ltms_vendor_id',
+            'meta_value' => (string) $vendor_id,
         ] );
 
         return array_map( fn( $o ) => [

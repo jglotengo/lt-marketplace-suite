@@ -91,12 +91,9 @@ class LTMS_Deprisa_Tracking_Cron {
                     'status'     => [ 'processing', 'on-hold', 'wc-shipped' ],
                     'limit'      => $batch_size,
                     'offset'     => $offset,
-                    'meta_query' => [
-                        [
-                            'key'     => LTMS_Deprisa_Order_Split::META_GUIAS,
-                            'compare' => 'EXISTS',
-                        ],
-                    ],
+                    // LOG-MQ FIX (2026-11-27): wc_get_orders en WC 11.3.1 ignora
+                    // meta_query (verificado en producción) — arg plano sí filtra.
+                    'meta_key'   => LTMS_Deprisa_Order_Split::META_GUIAS,
                 ] );
 
                 if ( empty( $orders ) ) break;

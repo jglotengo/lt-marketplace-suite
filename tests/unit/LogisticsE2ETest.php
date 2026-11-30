@@ -115,4 +115,61 @@ class LogisticsE2ETest extends LTMS_Unit_Test_Case {
 			'LOG-DOC-01: el comentario documenta la topología real (Heka vía cron central).'
 		);
 	}
+
+	// ── 5. LOG-MQ: wc_get_orders ignora meta_query en WC 11.3.1 ──────────
+
+	public function test_cron_tracking_uses_flat_meta_args(): void {
+		$cron = $this->src( 'includes/core/class-ltms-core-cron-manager.php' );
+
+		$this->assertStringContainsString(
+			"'meta_key' => '_ltms_aveonline_tracking'",
+			$cron,
+			'LOG-MQ: la query de tracking usa args planos (meta_query es ignorada por wc_get_orders en WC 11.3.1).'
+		);
+		$this->assertStringNotContainsString(
+			"'meta_query' =>",
+			$cron,
+			'LOG-MQ: ninguna meta_query puede quedar en el cron (se ignora silenciosamente = loop sobre TODAS las órdenes).'
+		);
+	}
+
+	public function test_deprisa_cron_uses_flat_meta_key(): void {
+		$deprisa = $this->src( 'includes/deprisa/class-ltms-deprisa-tracking-cron.php' );
+
+		$this->assertStringContainsString(
+			"'meta_key'   => LTMS_Deprisa_Order_Split::META_GUIAS",
+			$deprisa,
+			'LOG-MQ: el cron Deprisa usa arg plano (meta_query ignorada).'
+		);
+	}
+
+	public function test_live_search_vendor_filter_uses_flat_args(): void {
+		$live = $this->src( 'includes/frontend/class-ltms-frontend-live-search.php' );
+
+		$this->assertStringContainsString(
+			"'meta_key'   => '_ltms_vendor_id'",
+			$live,
+			'LOG-MQ (P1): sin el filtro plano, un vendor veía pedidos de OTROS vendors en el live-search.'
+		);
+		$this->assertStringNotContainsString(
+			"'meta_query' =>",
+			$live,
+			'LOG-MQ: el live-search no puede depender de meta_query (ignorada).'
+		);
+	}
+
+	public function test_admin_orders_vendor_filter_uses_flat_args(): void {
+		$orders = $this->src( 'includes/admin/views/html-admin-orders.php' );
+
+		$this->assertStringContainsString(
+			"$" . "count_args['meta_key'] = '_ltms_vendor_id'",
+			$orders,
+			'LOG-MQ: el conteo paginado del admin respeta el filtro de vendor (args planos).'
+		);
+		$this->assertStringNotContainsString(
+			"'meta_query' =>",
+			$orders,
+			'LOG-MQ: el admin de órdenes no depende de meta_query (ignorada).'
+		);
+	}
 }

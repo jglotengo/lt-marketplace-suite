@@ -24,7 +24,8 @@ $count_args = [
     'type'    => 'shop_order',
 ];
 if ( $status_filter ) $count_args['status'] = 'wc-' . $status_filter;
-if ( $vendor_filter ) $count_args['meta_query'] = [[ 'key' => '_ltms_vendor_id', 'value' => $vendor_filter ]]; // phpcs:ignore
+if ( $vendor_filter ) $count_args['meta_key'] = '_ltms_vendor_id'; // LOG-MQ FIX: meta_query ignorada por wc_get_orders en WC 11.3.1
+if ( $vendor_filter ) $count_args['meta_value'] = (string) $vendor_filter;
 if ( $search ) $count_args['customer'] = $search;
 $total_ids   = wc_get_orders( $count_args );
 $total       = count( $total_ids );
@@ -39,7 +40,8 @@ $wc_args = [
     'type'    => 'shop_order',
 ];
 if ( $status_filter ) $wc_args['status'] = 'wc-' . $status_filter;
-if ( $vendor_filter ) $wc_args['meta_query'] = [[ 'key' => '_ltms_vendor_id', 'value' => $vendor_filter ]]; // phpcs:ignore
+if ( $vendor_filter ) $wc_args['meta_key'] = '_ltms_vendor_id'; // LOG-MQ FIX: meta_query ignorada por wc_get_orders en WC 11.3.1
+if ( $vendor_filter ) $wc_args['meta_value'] = (string) $vendor_filter;
 if ( $search )        $wc_args['customer']   = $search;
 if ( $date_from && $date_to ) $wc_args['date_created'] = $date_from . '...' . $date_to;
 elseif ( $date_from ) $wc_args['date_created'] = '>=' . $date_from;

@@ -692,43 +692,53 @@ class LTMS_Core_Cron_Manager {
             // TS-BUG-3: Process in batches of 50 with pagination so orders
             // beyond the first page are not silently ignored.
             $page_size = 50;
-            $offset    = 0;
 
-            while ( true ) {
-                $orders = wc_get_orders( [
-                    'status'     => [ 'processing', 'wc-shipped' ],
-                    'limit'      => $page_size,
-                    'offset'     => $offset,
-                    'meta_query' => [
-                        'relation' => 'OR',
+            // LOG-MQ FIX (2026-11-27): wc_get_orders en WC 11.3.1 IGNORA
+            // meta_query (verificado en producción: un EXISTS de meta inexistente
+            // devolvía TODAS las órdenes del status). La query OR se divide en 2
+            // consultas con args planos (que SÍ filtran — sondeado) + dedup por
+            // ID, recolectando IDs primero y procesando después.
+            $statuses        = [ 'processing', 'wc-shipped' ];
+            $candidate_ids   = [];
+            $meta_conditions = [
+                [ 'meta_key' => '_ltms_aveonline_tracking' ],
+                [ 'meta_key' => '_ltms_absorbed_shipping_provider', 'meta_value' => 'heka' ],
+            ];
+
+            foreach ( $meta_conditions as $condition ) {
+                $offset = 0;
+                while ( true ) {
+                    $batch = wc_get_orders( array_merge(
                         [
-                            'key'     => '_ltms_aveonline_tracking',
-                            'compare' => 'EXISTS',
+                            'status' => $statuses,
+                            'limit'  => $page_size,
+                            'offset' => $offset,
+                            'return' => 'ids',
                         ],
-                        [
-                            'key'     => '_ltms_absorbed_shipping_provider',
-                            'value'   => 'heka',
-                        ],
-                    ],
-                ] );
+                        $condition
+                    ) );
 
-                if ( empty( $orders ) ) {
-                    break;
-                }
-
-                foreach ( $orders as $order ) {
-                    try {
-                        self::process_tracking_for_order( $order );
-                    } catch ( \Throwable $inner ) {
-                        error_log( 'LTMS Cron: update_tracking order #' . $order->get_id() . ' — ' . $inner->getMessage() );
+                    foreach ( $batch as $oid ) {
+                        $candidate_ids[ (int) $oid ] = true;
                     }
-                }
 
-                // If we received fewer than the page size, we've reached the end.
-                if ( count( $orders ) < $page_size ) {
-                    break;
+                    if ( count( $batch ) < $page_size ) {
+                        break;
+                    }
+                    $offset += $page_size;
                 }
-                $offset += $page_size;
+            }
+
+            foreach ( array_keys( $candidate_ids ) as $order_id ) {
+                $order = wc_get_order( $order_id );
+                if ( ! $order ) {
+                    continue;
+                }
+                try {
+                    self::process_tracking_for_order( $order );
+                } catch ( \Throwable $inner ) {
+                    error_log( 'LTMS Cron: update_tracking order #' . $order->get_id() . ' — ' . $inner->getMessage() );
+                }
             }
 
             // TS-BUG-5: Detect shipments stuck >30 days in transit and log critical alert.
