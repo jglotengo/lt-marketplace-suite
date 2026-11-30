@@ -62,6 +62,37 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 > fallback clawback + filtro de emails + liberación de lock 500 para retry
 > de Openpay.
 
+### Fixed — `FIN-E2E-2026-11-27` (auditoría de la lógica financiera E2E — costuras entre módulos: 2 P1 latentes corregidos)
+
+> Auditoría de la lógica financiera end-to-end con foco en las COSTURAS entre
+> módulos individualmente auditados (Order_Split orquestador verificado: fases
+> separadas, TOCTOU, OS-5 partial-failure, heal; wallet engine verificado).
+> Empírico en SG: 0 payouts completados aún → ambos hallazgos son latentes y
+> morderán en el primer payout real. lt_commissions solo 'paid' (integrity_check
+> de 'pending' es no-op para datos nuevos — observación documentada).
+>
+> - **FIN-ACC-01 (P1, contabilidad):** el approve del scheduler grababa el
+>   débito de payout con COLUMNA type='debit' + type='payout' solo en metadata
+>   JSON — accounting-compliance consulta la COLUMNA (`WHERE type='payout'`)
+>   para gastos (reporte siempre 0) y total_withdrawn solo incrementa con ella
+>   (nunca incrementaba). Fix: `Wallet::payout_debit()` escribe la columna
+>   canónica + incrementa total_withdrawn.
+> - **FIN-SEAM-01 (P2, costura clawback × payout pendiente):** payout
+>   solicitado (hold 80 en pending) + refund después (clawback deja balance
+>   insuficiente) + approve: release(80) OK pero `Wallet::debit(80)` LANZABA
+>   "Saldo insuficiente" → payout eternamente en 'processing' pese a que el
+>   gateway YA envió el dinero (PO-CRASH-3 evita doble cobro pero los libros
+>   quedaban inconsistentes). Fix: payout_debit permite saldo negativo (el
+>   dinero ya salió al banco; se recupera con ventas futuras — decisión
+>   POST-01). Wallet congelada sigue bloqueando.
+> - Robustez: el tope `ltms_wallet_clawback_floor` vacío/no-numérico ya no se
+>   interpreta como 0 (bloquearía TODOS los clawbacks y rompería POST-01).
+>
+> Tests: PayoutSchedulerTest +2 (approve completa con saldo insuficiente
+> post-clawback → -60 + completed; payout_debit escribe type='payout'/
+> total_withdrawn/negativo). `php -l` en 3 archivos. 2ª revisión in-process
+> (módulo financiero).
+
 ### Fixed - `KYC-AUDIT3-2026-11-27` (gate de payouts por expiración de KYC)
 
 > Suite 5,481 tests / 12,559 assertions / 3 skipped - cero regresiones (+5

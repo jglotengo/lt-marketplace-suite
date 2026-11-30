@@ -4,7 +4,7 @@
 >
 > **Última actualización:** 2026-11-20
 > **Versión del plugin:** 2.9.436
-> **Total de lecciones:** 229 (… + 8 del ciclo OPENPAY-WEBHOOK/E2E-BUYER 2026-11-19/20, #208-215; + 3 del ciclo E2E-BUYER-QV-HARDEN 2026-11-24, #216-218; + 3 del ciclo E2E-BUYER-CHECKOUT-POLISH 2026-11-24, #219-221; + 5 del ciclo TRIB-2026-11-26, #222-226; + 1 del ciclo POST-2026-11-27, #227; + 1 del ciclo KYC-AUDIT3-2026-11-27, #228; + 1 del ciclo LOG-MQ-2026-11-27, #229)
+> **Total de lecciones:** 230 (… + 8 del ciclo OPENPAY-WEBHOOK/E2E-BUYER 2026-11-19/20, #208-215; + 3 del ciclo E2E-BUYER-QV-HARDEN 2026-11-24, #216-218; + 3 del ciclo E2E-BUYER-CHECKOUT-POLISH 2026-11-24, #219-221; + 5 del ciclo TRIB-2026-11-26, #222-226; + 1 del ciclo POST-2026-11-27, #227; + 1 del ciclo KYC-AUDIT3-2026-11-27, #228; + 1 del ciclo LOG-MQ-2026-11-27, #229; + 1 del ciclo FIN-E2E-2026-11-27, #230)
 
 ---
 
@@ -5350,3 +5350,24 @@ deben ocultarse (con aviso), no mostrarse inertes. Validación client-side que e
    (3) Un filtro que "se ignora silenciosamente" es peor que uno que falla: los
    datos fluyen sin que nadie note. Test de invariante source-based por sitio
    (NotContains de la forma funcional "'meta_query' =>") previene la regresion.
+
+### Leccion #230: en el ledger financiero, la COLUMNA type es el contrato - metadata JSON no sustituye la columna que los reportes consultan
+
+1. **Caso real:** el approve de payouts grababa el debito con Wallet::debit()
+   (COLUMNA type='debit') y el type='payout' SOLO en metadata JSON. El schema
+   ENUM contempla 'payout', accounting-compliance consulta la COLUMNA para los
+   gastos (reporte siempre 0) y total_withdrawn solo incrementa con type='payout'
+   (nunca incrementaba). Latente hasta el primer payout real: SG tenia 0 payouts
+   completados, asi que nadie lo habia notado.
+
+2. **Regla preventiva:** (1) El tipo de movimiento se escribe en la COLUMNA -
+   un hint en metadata JSON no alimenta queries de reporte; al agregar un tipo
+   al ENUM, migrar el WRITER no solo el lector. (2) Los campos derivados
+   (total_withdrawn, total_earned) se calculan por tipo de columna - verificar
+   que el writer use el tipo que los dispara. (3) Las costuras entre modulos
+   auditados individualmente son la superficie ciega: cada pieza pasaba su
+   audit y la interaccion (clawback deja saldo negativo + payout pendiente
+   intenta debitar) producia un atasco de 'processing' eterno. (4) Cuando el
+   gateway YA envio el dinero, el debito del ledger DEBE completarse (permitir
+   saldo negativo) - bloquear deja los libros inconsistentes con la realidad
+   y obliga a reconciliacion manual en cada caso.

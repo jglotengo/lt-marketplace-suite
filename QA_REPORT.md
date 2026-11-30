@@ -9,6 +9,23 @@
 
 ---
 
+## 0.29. v2.9.439-dev — FIN-E2E-2026-11-27 (auditoría de la lógica financiera E2E — costuras entre módulos: 2 P1 latentes corregidos)
+
+**Scope:** auditoría de la lógica financiera end-to-end con foco en las COSTURAS entre módulos individualmente auditados — el riesgo real está en las interacciones nuevas (clawback POST-01 × payout pendiente, reversión × disputas, integridad del ledger). Orquestador Order_Split::process verificado completo (fases separadas por transacciones, TOCTOU FOR UPDATE, OS-5 partial-failure guard, heal, metas post-COMMIT).
+
+**Empírico en SG:** 0 payouts completados aún → los 2 hallazgos son LATENTES (morderán en el primer payout real). lt_wallet_transactions: solo credit (12) y hold (10). lt_commissions: solo 'paid' (2) — el integrity_check de 'pending' es no-op para datos nuevos (observación documentada; legacy-only).
+
+**Hallazgos corregidos:**
+- **FIN-ACC-01 (P1, contabilidad):** el débito de payout se grababa con COLUMNA type='debit' + type='payout' solo en metadata JSON — accounting-compliance consulta la COLUMNA para gastos (siempre 0) y total_withdrawn solo incrementa con ella. Fix: `Wallet::payout_debit()` escribe la columna canónica + incrementa total_withdrawn + permite saldo negativo.
+- **FIN-SEAM-01 (P2, costura):** payout pendiente (hold en balance_pending) + clawback de refund posterior → approve: release OK pero `Wallet::debit` lanzaba "Saldo insuficiente" → payout eternamente en 'processing' pese a que el gateway YA envió el dinero. Fix: payout_debit permite negativo (el dinero ya salió al banco; los libros deben reflejar la realidad). Wallet congelada sigue bloqueando.
+- Robustez: `ltms_wallet_clawback_floor` vacío/no-numérico ya no se interpreta como 0 (bloquearía TODOS los clawbacks).
+
+**Verificación:** suite 5,496 tests / 12,597 assertions / 3 skipped (5,494 + 2: PayoutSchedulerTest). `php -l` en 3 archivos. 2ª revisión in-process (módulo financiero).
+
+**Observaciones (sin fix — documentadas):** integrity_check de comisiones huérfanas consulta status='pending' que TRIB-003 ya no escribe (legacy-only); el docblock de FT-2 dice "nombre + documento" pero el match es solo por nombre (estándar OFAC); 3 clientes usaban la constante LTMS_ENVIRONMENT directa (corregido en AVE-ENV-01/04560ea7).
+
+---
+
 ## 0.28. v2.9.439-dev — PAY-SWEEP-2026-11-27 (sweep línea-a-línea del payout scheduler — 1,428 líneas — 1 P3 corregido)
 
 **Scope:** cierre del último ítem opcional: sweep completo del payout scheduler (create_request con 9 guards en cadena, approve con atomic claim M-117 y anti-doble-cobro PO-CRASH-3, gateway-fail con release idempotente, reject PO-BUG-C/B9, process_pending B5/B6/B7 con batch cap 20 y admin audit trail, execute_payout_payment P0-2/P0-3, fee por config M-QA-04). Veredicto: excepcionalmente blindado — 1 hallazgo en 1,428 líneas.
