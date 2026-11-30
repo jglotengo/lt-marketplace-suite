@@ -3,9 +3,79 @@
 **Version:** 2.9.436
 **Report Date:** 2026-11-24
 **Environment:** Ubuntu 22.04 · PHP 8.1+ · MySQL 8.0 · WordPress 6.3+ · WooCommerce 8.0+
-**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27)
+**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27)
 **Commits:** 1,500+ (HEAD@v2.9.436)
 **Audits completed:** 34+ (all 100% resolved for P0+P1+P2)
+
+---
+
+## 0.28. v2.9.439-dev — PAY-SWEEP-2026-11-27 (sweep línea-a-línea del payout scheduler — 1,428 líneas — 1 P3 corregido)
+
+**Scope:** cierre del último ítem opcional: sweep completo del payout scheduler (create_request con 9 guards en cadena, approve con atomic claim M-117 y anti-doble-cobro PO-CRASH-3, gateway-fail con release idempotente, reject PO-BUG-C/B9, process_pending B5/B6/B7 con batch cap 20 y admin audit trail, execute_payout_payment P0-2/P0-3, fee por config M-QA-04). Veredicto: excepcionalmente blindado — 1 hallazgo en 1,428 líneas.
+
+**Hallazgo corregido:**
+- **PAY-FEE-01 (P3, dinero):** `execute_payout_payment` hacía `net_amount ?: amount` — un fee mal configurado ≥ al monto dejaba `net_amount = 0` y el fallback desembolsaba el MONTO COMPLETO (la plataforma absorbía el fee y pagaba de más). Fix: fee/net calculados ANTES del hold + guard `net_amount <= 0` rechaza (sin fondos que revertir); cálculo duplicado post-hold eliminado; compensación M-9 intacta.
+
+**Interacción con clawback (POST-01) verificada:** balances negativos → create_request rechaza (`amount > balance`) y `hold()` falla atómicamente — correcto por diseño.
+
+**Verificación:** suite 5,494 tests / 12,588 assertions / 3 skipped (5,492 + 2: PayoutSchedulerTest). `php -l` en 2 archivos. 2ª revisión in-process.
+
+---
+
+## 0.27. v2.9.439-dev — LOG-MQ-2026-11-27 (wc_get_orders ignora meta_query en WC 11.3.1 — 5 sitios con args planos, 1 P1 de exposición)
+
+**Causa raíz (empírica, 7 sondas wp eval-file en producción):** wc_get_orders en WC 11.3.1 IGNORA el arg array meta_query — un EXISTS de meta inexistente devolvía TODAS las órdenes del status (Q1=2/Q2=2/Q3=4), mientras el arg plano meta_key/meta_value SÍ filtra (Q4=0). No era el status custom ni HPOS.
+
+**Sitios corregidos (args planos):**
+- **LOG-MQ-01 (P1, exposición):** live-search del frontend — un vendor veía números de pedido + nombres de clientes de OTROS vendors en la búsqueda del header.
+- **LOG-MQ-02 (P2):** cron central de tracking (Core_Cron_Manager::update_tracking) iteraba TODAS las órdenes en vuelo por tick — query OR dividida en 2 consultas planas paginadas + dedup por IDs (return ids).
+- **LOG-MQ-03/04 (P2):** cron Deprisa (META_GUIAS) y admin de órdenes (filtro vendor del conteo paginado y de la lista).
+
+**Verificación:** suite 5,492 tests / 12,585 assertions / 3 skipped (5,488 + 4: LogisticsE2ETest). `php -l` en 5 archivos. 2ª revisión in-process. Invariantes source-based (NotContains de la forma funcional) por sitio.
+
+---
+
+## 0.26. v2.9.439-dev — AVE-AUDIT-2026-11-27 (revisión integral de la integración Aveonline — 1 P3 corregido, sin hallazgos de seguridad)
+
+**Scope:** revisión integral de la integración Aveonline (~8,600 líneas): API client (1,438), webhook handler (513), guías (714), shipment-relations (563), cities (530), onboarding (AJAX+API+trigger, 1,176), hub (API+listener+log, 681), orden-compra (386), agents (372), sandbox (180), checkout-office (416), shipping method (150).
+
+**Verificado (sin hallazgos de seguridad):**
+- **Webhook de estados** (ya cubierto en LOG-E2E): token fail-closed (AO-BUG-1) + hash_equals + IP allowlist (AO-BUG-12) + rate limit + idempotencia (AO-BUG-2) + disparo idempotente de ltms_shipping_delivered (AO-BUG-13).
+- **API client:** credenciales descifradas (LTMS_Core_Security), JWT en transient con TTL 11h, sslverify explícito (INTEGRATIONS-AUDIT), Idempotency-Key con fix de header-injection CRLF (AO-BUG-10 + INTEGRATIONS P0), validación de forma de respuesta (guia.codigo === '0').
+- **36 handlers AJAX:** todos con nonce + caps vía helpers centrales (SEC-3/7/9, AO-BUG-6/7); ownership de guías (AO-BUG-5); TOCTOU locks (FASE5 P0); XSS-fix en excepciones (EXCMSG); sandbox con whitelist de IDs de empresa (AVE-017); office público de checkout con nonce + whitelist de carrier + caché 6h.
+- **Hub listener:** hook genérico con logging completo en lt_aveonline_hub_log; requiere idtransportadora configurada (no-op seguro si falta).
+
+**Hallazgo corregido:**
+- **AVE-ENV-01 (P3, consistencia):** el cliente resolvía LIVE/SANDBOX con la constante global `LTMS_ENVIRONMENT` directa — fatal latente para loaders externos sin la constante (Addi ya estaba endurecido con el patrón canónico AUDIT-API-ADDI-001). Fix: `LTMS_Core_Config::is_production()` (comportamiento idéntico: is_production lee la misma constante vía Core_Config). PanelAuditE2ETest actualizado al nuevo contrato en el mismo commit. **Extensión (04560ea7):** TPTC y XCover también migrados el mismo día — los 3 clientes con el invariante blindado.
+
+**Verificación:** suite 5,488 tests / 12,576 assertions / 3 skipped (5,485 + 3: AveOnlineHardeningTest). `php -l` en 4 archivos. 2ª revisión in-process.
+
+---
+
+## 0.25. v2.9.439-dev — LOG-E2E-2026-11-27 (auditoría E2E de logística: webhooks de entrega, holds y ledger de transportadores)
+
+**Scope:** E2E logístico completo: cotización (parallel-quoter, 6 métodos de envío) → despacho (Uber Direct, Aveonline, Heka, Deprisa, propio, recogida) → confirmación de entrega → hold de protección al consumidor → conciliación con facturas de transportadores.
+
+**Verificado (sin hallazgos en los controles de dinero):**
+- **Auth de webhooks de entrega** (el vector de fraude: forjar entrega para tocar el hold): Uber Direct — HMAC fail-closed (C-02) + hash_equals con formatos hex/base64 (AUDIT-SHIPPING-ENGINE #23); Aveonline — token fail-closed + hash_equals (AO-BUG-1) + IP allowlist (AO-BUG-12) + rate limit (API-BUG-19) + idempotencia (AO-BUG-2); Deprisa — cron server-side de tracking (sin webhook público, disparo idempotente AUDIT-SHIPPING-ENGINE #2); own-delivery — nonce + ownership del vendor + guard de método + idempotencia (P1-2).
+- **Hold post-entrega:** on_shipping_delivered reposiciona release_at a +N días hábiles desde la entrega (Ley 1480/PROFECO) con verificación del UPDATE (CICLO8-P1-CP-011) y reconciliación Aveonline de holds atascados (RECONCILIATION FIX P0).
+- **Ledger de transportadores:** import AJAX con check_admin_referer + finfo mime + parser defensivo (fgetcsv, sin SQL interpolado).
+
+**Hallazgos:**
+- **LOG-DOC-01 (P3, corregido):** comentario en Consumer_Protection afirmaba que Heka dispara `ltms_shipping_delivered` — el camino real es el cron central `ltms_update_tracking` (Core_Cron_Manager), no un webhook. Comentario corregido con la topología real.
+- **LOG-F2 (P1, corregido — decisión de negocio: cron de tracking estilo Deprisa):** la rama Heka del cron central existía pero estaba MUERTA: leía la meta `_ltms_heka_tracking_number` mientras el listener order-paid guarda `_ltms_heka_tracking` (drift de meta key) → jamás consultaba la API → pedidos Heka sin confirmación de entrega: hold desde fecha de pago y `_ltms_delivered_at` nunca seteado (ventana de disputas sin arrancar). Fix: meta key alineada con el listener + comentario. Se descartó la clase duplicada propuesta (el handler existente ya cubre acciones delivered/returned/lost/failed + emails TS-BUG-4 + stuck detection TS-BUG-5 — duplicar sería doble API call, el mismo bug CR-2 del kernel).
+
+---
+
+## 0.24. v2.9.439-dev — VERIFICACIÓN-STORAGE-PAYOUTS-2026-11-27 (pase de verificación: Backblaze + scheduler — sin hallazgos)
+
+**Scope:** segundo hueco del gap analysis de cobertura (tras KYC-AUDIT3). Backblaze (cliente 633 líneas + Media_Guard vault + backup de contratos) y caminos de dinero no muestreados del payout scheduler.
+
+**Verificado (sin hallazgos nuevos):**
+- **Backblaze:** cliente con 3 auditorías previas presentes (AUDIT-API-BACKBLAZE-002 path traversal en presigned URLs, INTEGRATIONS-AUDIT HTTPS+credenciales, B2-FIX alias de bucket), app key cifrada (LTMS_Core_Security), SigV4 correcto con TTL. KYC vault (Media_Guard): upload con nonce + ownership del current user (no POST), mime/ext match, 10MB, bucket privado con fallback local + .htaccess deny; acceso /ltms-vault/* con validate_access por capas (cap admin / uploader / dueño) + signed URL TTL 300s. Contratos ZapSign: bucket privado, SHA-256 de integridad pre-upload (ZS-1) + verificación anti-manipulación.
+- **Payout scheduler (caminos de alto riesgo):** fallo de gateway post-débito → release idempotente (`payout_release_fail_{id}`) + notas atómicas por CONCAT + reset a pending (FASE1-REAUDIT P0 + CICLO3 + P1-5); reject() con validación de motivo y release con try/catch (PO-BUG-C, B9); gate KYC con expiración (KYC-AUDIT3 de hoy). Aclaración de cobertura: el scheduler YA tenía auditoría propia (PAYOUT-AUDIT v2.9.115: P0-4, P1-5...) — el hueco era de registro en QA_REPORT, no de cobertura.
+
+**STOP CHECK:** los módulos críticos de AGENTS.md (wallet, comisiones, payouts, KYC/SAGRILAFT, ZapSign, Backblaze, gateways) tienen hoy cobertura de auditoría verificada y registrada. Sweep completo línea-a-línea del scheduler (~1,400 líneas) queda como trabajo opcional de profundización — los caminos de dinero ya tienen fixes + tests + auditoría previa.
 
 ---
 
@@ -26,50 +96,6 @@
 - **ZapSign:** webhook fail-closed (FU1), rate limit, idempotencia, hash_equals, re-verificación de estado (ZS-2), backup B2 no-bloqueante. Sin hallazgos.
 
 **STOP CHECK:** cobertura del alcance declarado completa, cero hallazgos nuevos en re-escaneo, suite verde → ciclo cerrado con 1 P1 corregido (KYC-EXP-01). Siguiente superficie sin ciclo propio: Backblaze y payouts scheduler en profundidad (agendado en checkpoint).
-
----
-
-## 0.24. v2.9.439-dev — VERIFICACIÓN-STORAGE-PAYOUTS-2026-11-27 (pase de verificación: Backblaze + scheduler — sin hallazgos)
-
-**Scope:** segundo hueco del gap analysis de cobertura (tras KYC-AUDIT3). Backblaze (cliente 633 líneas + Media_Guard vault + backup de contratos) y caminos de dinero no muestreados del payout scheduler.
-
-**Verificado (sin hallazgos nuevos):**
-- **Backblaze:** cliente con 3 auditorías previas presentes (AUDIT-API-BACKBLAZE-002 path traversal en presigned URLs, INTEGRATIONS-AUDIT HTTPS+credenciales, B2-FIX alias de bucket), app key cifrada (LTMS_Core_Security), SigV4 correcto con TTL. KYC vault (Media_Guard): upload con nonce + ownership del current user (no POST), mime/ext match, 10MB, bucket privado con fallback local + .htaccess deny; acceso /ltms-vault/* con validate_access por capas (cap admin / uploader / dueño) + signed URL TTL 300s. Contratos ZapSign: bucket privado, SHA-256 de integridad pre-upload (ZS-1) + verificación anti-manipulación.
-- **Payout scheduler (caminos de alto riesgo):** fallo de gateway post-débito → release idempotente (`payout_release_fail_{id}`) + notas atómicas por CONCAT + reset a pending (FASE1-REAUDIT P0 + CICLO3 + P1-5); reject() con validación de motivo y release con try/catch (PO-BUG-C, B9); gate KYC con expiración (KYC-AUDIT3 de hoy). Aclaración de cobertura: el scheduler YA tenía auditoría propia (PAYOUT-AUDIT v2.9.115: P0-4, P1-5...) — el hueco era de registro en QA_REPORT, no de cobertura.
-
-**STOP CHECK:** los módulos críticos de AGENTS.md (wallet, comisiones, payouts, KYC/SAGRILAFT, ZapSign, Backblaze, gateways) tienen hoy cobertura de auditoría verificada y registrada. Sweep completo línea-a-línea del scheduler (~1,400 líneas) queda como trabajo opcional de profundización — los caminos de dinero ya tienen fixes + tests + auditoría previa.
-
----
-
-## 0.25. v2.9.439-dev — LOG-E2E-2026-11-27 (auditoría E2E de logística: webhooks de entrega, holds y ledger de transportadores)
-
-**Scope:** E2E logístico completo: cotización (parallel-quoter, 6 métodos de envío) → despacho (Uber Direct, Aveonline, Heka, Deprisa, propio, recogida) → confirmación de entrega → hold de protección al consumidor → conciliación con facturas de transportadores.
-
-**Verificado (sin hallazgos en los controles de dinero):**
-- **Auth de webhooks de entrega** (el vector de fraude: forjar entrega para tocar el hold): Uber Direct — HMAC fail-closed (C-02) + hash_equals con formatos hex/base64 (AUDIT-SHIPPING-ENGINE #23); Aveonline — token fail-closed + hash_equals (AO-BUG-1) + IP allowlist (AO-BUG-12) + rate limit (API-BUG-19) + idempotencia (AO-BUG-2); Deprisa — cron server-side de tracking (sin webhook público, disparo idempotente AUDIT-SHIPPING-ENGINE #2); own-delivery — nonce + ownership del vendor + guard de método + idempotencia (P1-2).
-- **Hold post-entrega:** on_shipping_delivered reposiciona release_at a +N días hábiles desde la entrega (Ley 1480/PROFECO) con verificación del UPDATE (CICLO8-P1-CP-011) y reconciliación Aveonline de holds atascados (RECONCILIATION FIX P0).
-- **Ledger de transportadores:** import AJAX con check_admin_referer + finfo mime + parser defensivo (fgetcsv, sin SQL interpolado).
-
-**Hallazgos:**
-- **LOG-DOC-01 (P3, corregido):** comentario en Consumer_Protection afirmaba que Heka dispara `ltms_shipping_delivered` — el camino real es el cron central `ltms_update_tracking` (Core_Cron_Manager), no un webhook. Comentario corregido con la topología real.
-- **LOG-F2 (P1, corregido — decisión de negocio: cron de tracking estilo Deprisa):** la rama Heka del cron central existía pero estaba MUERTA: leía la meta `_ltms_heka_tracking_number` mientras el listener order-paid guarda `_ltms_heka_tracking` (drift de meta key) → jamás consultaba la API → pedidos Heka sin confirmación de entrega: hold desde fecha de pago y `_ltms_delivered_at` nunca seteado (ventana de disputas sin arrancar). Fix: meta key alineada con el listener + comentario. Se descartó la clase duplicada propuesta (el handler existente ya cubre acciones delivered/returned/lost/failed + emails TS-BUG-4 + stuck detection TS-BUG-5 — duplicar sería doble API call, el mismo bug CR-2 del kernel).
-
----
-
-## 0.26. v2.9.439-dev — AVE-AUDIT-2026-11-27 (revisión integral de la integración Aveonline — 1 P3 corregido, sin hallazgos de seguridad)
-
-**Scope:** revisión integral de la integración Aveonline (~8,600 líneas): API client (1,438), webhook handler (513), guías (714), shipment-relations (563), cities (530), onboarding (AJAX+API+trigger, 1,176), hub (API+listener+log, 681), orden-compra (386), agents (372), sandbox (180), checkout-office (416), shipping method (150).
-
-**Verificado (sin hallazgos de seguridad):**
-- **Webhook de estados** (ya cubierto en LOG-E2E): token fail-closed (AO-BUG-1) + hash_equals + IP allowlist (AO-BUG-12) + rate limit + idempotencia (AO-BUG-2) + disparo idempotente de ltms_shipping_delivered (AO-BUG-13).
-- **API client:** credenciales descifradas (LTMS_Core_Security), JWT en transient con TTL 11h, sslverify explícito (INTEGRATIONS-AUDIT), Idempotency-Key con fix de header-injection CRLF (AO-BUG-10 + INTEGRATIONS P0), validación de forma de respuesta (guia.codigo === '0').
-- **36 handlers AJAX:** todos con nonce + caps vía helpers centrales (SEC-3/7/9, AO-BUG-6/7); ownership de guías (AO-BUG-5); TOCTOU locks (FASE5 P0); XSS-fix en excepciones (EXCMSG); sandbox con whitelist de IDs de empresa (AVE-017); office público de checkout con nonce + whitelist de carrier + caché 6h.
-- **Hub listener:** hook genérico con logging completo en lt_aveonline_hub_log; requiere idtransportadora configurada (no-op seguro si falta).
-
-**Hallazgo corregido:**
-- **AVE-ENV-01 (P3, consistencia):** el cliente resolvía LIVE/SANDBOX con la constante global `LTMS_ENVIRONMENT` directa — fatal latente para loaders externos sin la constante (Addi ya estaba endurecido con el patrón canónico AUDIT-API-ADDI-001). Fix: `LTMS_Core_Config::is_production()` (comportamiento idéntico: is_production lee la misma constante vía Core_Config). PanelAuditE2ETest actualizado al nuevo contrato en el mismo commit. TPTC y XCover conservan el patrón viejo — mismo hardening recomendado aparte (fuera del alcance Aveonline, sin impacto actual: el plugin define la constante incondicionalmente en lt-marketplace-suite.php:160).
-
-**Verificación:** suite 5,488 tests / 12,576 assertions / 3 skipped (5,485 + 3: AveOnlineHardeningTest). `php -l` en 4 archivos. 2ª revisión in-process.
 
 ---
 

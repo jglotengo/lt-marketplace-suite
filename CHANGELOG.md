@@ -79,8 +79,75 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 >   explícita del admin (sin expires_at no hay nada que expirar).
 >
 > Tests: `tests/unit/KycPayoutGateTest.php` (5: sin fila, vencido, vigente,
-> pending, bank-cert no-regresión). Alcance pendiente del ciclo (checkpoint):
-> screening FT-2 en profundidad, Compliance_Guardian, ZapSign.
+> pending, bank-cert no-regresión). Alcance restante del ciclo CERRADO (2026-11-27):
+> FT-2 screening en profundidad, Compliance_Guardian y acople ZapSign — sin hallazgos.
+
+### Fixed — `LOG-E2E-2026-11-27` (auditoría E2E de logística: webhooks de entrega, holds y ledger)
+
+> Auditoría E2E logística: cotización (6 métodos) → despacho (Uber/Aveonline/Heka/
+> Deprisa/propio/recogida) → confirmación de entrega → hold → conciliación.
+> Webhooks de entrega fail-closed verificados (Uber C-02 HMAC, Aveonline AO-BUG-1/12),
+> Deprisa cron idempotente, own-delivery nonce+ownership (P1-2), hold post-entrega
+> (CICLO8-P1-CP-011), ledger CSV defensivo.
+>
+> - **LOG-F2 (P1):** la rama Heka del cron central leía `_ltms_heka_tracking_number`
+>   mientras el listener guarda `_ltms_heka_tracking` (drift de meta key) — rama
+>   muerta: pedidos Heka sin confirmación de entrega (hold desde pago, ventana de
+>   disputas sin arrancar). Fix: meta key alineada; clase duplicada propuesta
+>   DESCARTADA (el handler existente ya cubre acciones/emails/stuck — duplicar =
+>   doble API call, bug CR-2). Invariantes blindados en LogisticsE2ETest.
+> - **LOG-DOC-01 (P3):** comentario con la topología real de proveedores corregido.
+>
+> Tests: `tests/unit/LogisticsE2ETest.php` (8: meta key Heka, disparo de
+> ltms_shipping_delivered, webhooks fail-closed, reposición de hold, LOG-MQ).
+
+### Fixed — `AVE-AUDIT-2026-11-27` (revisión integral Aveonline + hardening TPTC/XCover)
+
+> Revisión de ~8,600 líneas (API client 1,438, webhook 513, guías 714, onboarding
+> 1,176, hub 681, sandbox, checkout-office…): SIN hallazgos de seguridad. 36 handlers
+> AJAX con nonce+caps, ownership de guías (AO-BUG-5), TOCTOU locks (FASE5 P0),
+> sandbox con whitelist (AVE-017), idempotencia con anti header-injection (AO-BUG-10).
+>
+> - **AVE-ENV-01 (P3):** los 3 clientes API (Aveonline/TPTC/XCover) resolvían
+>   LIVE/SANDBOX con la constante global `LTMS_ENVIRONMENT` directa (fatal latente
+>   para loaders externos). Fix: `LTMS_Core_Config::is_production()` — patrón
+>   canónico AUDIT-API-ADDI-001, comportamiento idéntico. Invariante blindado en
+>   PanelAuditE2ETest + AveOnlineHardeningTest.
+>
+> Tests: `tests/unit/AveOnlineHardeningTest.php` (3) + PanelAuditE2ETest extendido.
+
+### Fixed — `LOG-MQ-2026-11-27` (wc_get_orders ignora meta_query en WC 11.3.1 — 5 sitios)
+
+> Causa raíz verificada empíricamente en producción (7 sondas wp eval-file):
+> wc_get_orders IGNORA el arg array meta_query — un EXISTS de meta inexistente
+> devolvía TODAS las órdenes del status; el arg plano meta_key/meta_value SÍ filtra.
+>
+> - **LOG-MQ-01 (P1, exposición):** live-search del frontend sin filtro de vendor
+>   efectivo — un vendor veía números de pedido + nombres de clientes de OTROS
+>   vendors. Fix: args planos.
+> - **LOG-MQ-02 (P2):** cron central de tracking iteraba TODAS las órdenes en
+>   vuelo por tick — query OR dividida en 2 consultas planas paginadas + dedup
+>   por IDs (return ids).
+> - **LOG-MQ-03/04 (P2):** cron Deprisa y admin de órdenes (conteo + lista) con
+>   args planos.
+>
+> Tests: LogisticsE2ETest +4 (args planos por sitio + NotContains de la forma
+> funcional).
+
+### Fixed — `PAY-SWEEP-2026-11-27` (sweep línea-a-línea del payout scheduler — 1,428 líneas)
+
+> Sweep completo del scheduler: create_request (9 guards), approve (atomic claim
+> M-117, PO-CRASH-3, verificación de todos los UPDATEs), gateway-fail, reject,
+> process_pending, execute_payout_payment. EXCEPCIONALMENTE blindado — 1 hallazgo.
+>
+> - **PAY-FEE-01 (P3, dinero):** `execute_payout_payment` hacía
+>   `net_amount ?: amount` — un fee mal configurado ≥ monto dejaba net_amount = 0
+>   y desembolsaba el MONTO COMPLETO (la plataforma absorbía el fee y pagaba de
+>   más). Fix: fee/net calculados ANTES del hold + guard net_amount <= 0 (sin
+>   fondos que revertir). Interacción con balances negativos del clawback
+>   verificada: correcta por diseño.
+>
+> Tests: PayoutSchedulerTest +2 (fee ≥ monto rechaza; fee < monto no-regresión).
 
 ## [Unreleased] — 2026-11-26
 
