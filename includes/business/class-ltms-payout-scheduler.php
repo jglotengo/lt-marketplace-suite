@@ -221,6 +221,34 @@ final class LTMS_Payout_Scheduler {
             }
         }
 
+        // PAY-FEE-01 FIX (2026-11-27): calcular fee/net ANTES del hold y rechazar
+        // si el fee consume (o supera) el monto — execute_payout_payment() hace
+        // `$amount = net_amount ?: amount`, así que un net_amount = 0 (fee mal
+        // configurado ≥ monto) desembolsaba el MONTO COMPLETO (la plataforma
+        // absorbía el fee y pagaba de más). Validación pre-hold: sin fondos
+        // retenidos que revertir.
+        $payout_fee = self::calculate_payout_fee( $amount, $method );
+        $net_amount = round( $amount - $payout_fee, 2 );
+        if ( $net_amount <= 0 ) {
+            if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                LTMS_Core_Logger::warning(
+                    'PAYOUT_FEE_EXCEEDS_AMOUNT',
+                    sprintf(
+                        'Vendor #%d: retiro de %s con fee de %s (%s) deja net_amount <= 0 — solicitud rechazada.',
+                        $vendor_id,
+                        LTMS_Utils::format_money( $amount ),
+                        LTMS_Utils::format_money( $payout_fee ),
+                        $method
+                    )
+                );
+            }
+            return [
+                'success'   => false,
+                'message'   => __( 'El costo de procesamiento de este método supera el monto del retiro. Aumenta el monto o elige otro método.', 'ltms' ),
+                'payout_id' => 0,
+            ];
+        }
+
         // Poner en hold el monto en la billetera
         try {
             LTMS_Business_Wallet::hold( $vendor_id, $amount, 'Retiro solicitado en procesamiento' );
@@ -235,10 +263,6 @@ final class LTMS_Payout_Scheduler {
         // Registrar solicitud en la BD
         global $wpdb;
         $table = $wpdb->prefix . 'lt_payout_requests';
-
-        // Calcular fee una sola vez para garantizar consistencia entre fee y net_amount
-        $payout_fee = self::calculate_payout_fee( $amount, $method );
-        $net_amount = round( $amount - $payout_fee, 2 );
 
         // M-9 FIX: Wrap Wallet::hold() + $wpdb->insert() in a compensating
         // transaction. If the BD insert fails AFTER the hold succeeded, the

@@ -347,6 +347,49 @@ class PayoutSchedulerTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
         $this->assertNotEmpty( $result['message'] );
     }
 
+    // -----------------------------------------------------------------------
+    // PAY-FEE-01: fee >= monto rechaza ANTES del hold (net_amount <= 0)
+    // -----------------------------------------------------------------------
+
+    public function test_create_request_rejects_when_fee_exceeds_amount(): void {
+        Functions\when( '__' )->returnArg();
+        Functions\when( 'sanitize_text_field' )->returnArg();
+        Functions\when( 'get_user_meta' )->justReturn( 'approved' );
+        Functions\when( 'current_time' )->justReturn( '2026-01-01 00:00:00' );
+
+        // Fee openpay default = 4,000 COP; monto igual al fee → net_amount = 0.
+        // PAY-FEE-01: sin el guard, execute_payout_payment hacía
+        // "net_amount ?: amount" → desembolsaba el MONTO COMPLETO.
+        $GLOBALS['wpdb'] = $this->make_payout_wpdb(
+            balance: 100000.0,
+            pending_count: 0,
+            insert_id: 42
+        );
+
+        $result = LTMS_Payout_Scheduler::create_request( 10, 4000.0, 'acct_ok', 'openpay' );
+
+        $this->assertFalse( $result['success'], 'PAY-FEE-01: fee >= monto debe rechazarse antes del hold.' );
+        $this->assertSame( 0, $result['payout_id'] );
+    }
+
+    public function test_create_request_fee_below_amount_still_succeeds(): void {
+        Functions\when( '__' )->returnArg();
+        Functions\when( 'sanitize_text_field' )->returnArg();
+        Functions\when( 'get_user_meta' )->justReturn( 'approved' );
+        Functions\when( 'current_time' )->justReturn( '2026-01-01 00:00:00' );
+
+        // No-regresión: fee 4,000 < monto 100,000 → net 96,000 → éxito.
+        $GLOBALS['wpdb'] = $this->make_payout_wpdb(
+            balance: 500000.0,
+            pending_count: 0,
+            insert_id: 43
+        );
+
+        $result = LTMS_Payout_Scheduler::create_request( 10, 100000.0, 'acct_ok', 'openpay' );
+
+        $this->assertTrue( $result['success'], 'PAY-FEE-01: fee < monto debe seguir funcionando.' );
+    }
+
     public function test_create_request_returns_array_with_required_keys(): void {
         Functions\when( '__' )->returnArg();
         Functions\when( 'sanitize_text_field' )->returnArg();
