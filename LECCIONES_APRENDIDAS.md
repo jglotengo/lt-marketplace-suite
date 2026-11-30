@@ -4,7 +4,7 @@
 >
 > **Última actualización:** 2026-11-20
 > **Versión del plugin:** 2.9.436
-> **Total de lecciones:** 228 (… + 8 del ciclo OPENPAY-WEBHOOK/E2E-BUYER 2026-11-19/20, #208-215; + 3 del ciclo E2E-BUYER-QV-HARDEN 2026-11-24, #216-218; + 3 del ciclo E2E-BUYER-CHECKOUT-POLISH 2026-11-24, #219-221; + 5 del ciclo TRIB-2026-11-26, #222-226; + 1 del ciclo POST-2026-11-27, #227; + 1 del ciclo KYC-AUDIT3-2026-11-27, #228)
+> **Total de lecciones:** 229 (… + 8 del ciclo OPENPAY-WEBHOOK/E2E-BUYER 2026-11-19/20, #208-215; + 3 del ciclo E2E-BUYER-QV-HARDEN 2026-11-24, #216-218; + 3 del ciclo E2E-BUYER-CHECKOUT-POLISH 2026-11-24, #219-221; + 5 del ciclo TRIB-2026-11-26, #222-226; + 1 del ciclo POST-2026-11-27, #227; + 1 del ciclo KYC-AUDIT3-2026-11-27, #228; + 1 del ciclo LOG-MQ-2026-11-27, #229)
 
 ---
 
@@ -5332,3 +5332,21 @@ deben ocultarse (con aviso), no mostrarse inertes. Validación client-side que e
    revocar. (4) Mapear que modulos criticos nunca tuvieron ciclo propio
    (grep de "## 0.x" de QA_REPORT contra los modulos de AGENTS.md) y agendar
    ciclos para los huecos: KYC/SAGRILAFT, ZapSign y Backblaze llevaban cero.
+
+### Leccion #229: wc_get_orders en WC 11 ignora meta_query - args planos o consulta directa
+
+1. **Caso real:** 5 sitios del codebase usaban wc_get_orders con meta_query (cron
+   central de tracking, cron Deprisa, live-search del frontend, admin de ordenes x2).
+   Verificacion empirica en produccion (7 sondas wp eval-file): un EXISTS de meta
+   INEXISTENTE devolvia TODAS las ordenes del status - el filtro no se aplicaba.
+   El arg plano meta_key/meta_value SI filtra. Consecuencias reales: el live-search
+   exponia pedidos de otros vendors (P1), el cron de tracking iteraba TODAS las
+   ordenes en vuelo por tick, el admin de ordenes contaba paginacion mal.
+
+2. **Regla preventiva:** (1) En WC 9+ NO confiar en meta_query de wc_get_orders -
+   usar args planos (meta_key/meta_value/meta_compare) o $wpdb directo con prepare.
+   (2) Verificar empiricamente las asunciones de query con sondas wp eval-file en
+   produccion: un probe de 7 queries tomo 2 minutos y cambio el diseno del fix.
+   (3) Un filtro que "se ignora silenciosamente" es peor que uno que falla: los
+   datos fluyen sin que nadie note. Test de invariante source-based por sitio
+   (NotContains de la forma funcional "'meta_query' =>") previene la regresion.
