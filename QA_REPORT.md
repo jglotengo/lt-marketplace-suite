@@ -23,6 +23,7 @@
 **Verificación:** suite 5,496 tests / 12,597 assertions / 3 skipped (5,494 + 2: PayoutSchedulerTest). `php -l` en 3 archivos. 2ª revisión in-process (módulo financiero).
 
 **Observaciones (sin fix — documentadas):** integrity_check de comisiones huérfanas consulta status='pending' que TRIB-003 ya no escribe (legacy-only); el docblock de FT-2 dice "nombre + documento" pero el match es solo por nombre (estándar OFAC); 3 clientes usaban la constante LTMS_ENVIRONMENT directa (corregido en AVE-ENV-01/04560ea7).
+- **Multimoneda (P3, gap de diseño para escenario futuro):** las comisiones se acreditan en la moneda de la orden (OS-BUG-2) y el motor cross-border las convierte a la moneda de settlement del vendor (Currency_Manager + FX_Rate_Provider + convert_balance) — PERO el payout (create_request/hold y execute_payout_payment) opera siempre sobre la wallet de la moneda de CONFIG. Con datos de producción: 35 wallets COP + 1 MXN vacía, 0 conversiones, 0 comisiones no-COP → sin impacto hoy. Si se activan pagos a vendors cross-border (settlement ≠ base), el paso de payout necesitará ser currency-aware (decisión de negocio + feature).
 
 ---
 
