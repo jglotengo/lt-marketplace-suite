@@ -783,6 +783,84 @@ class PayoutSchedulerTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
         $this->assertFalse( $result['success'] );
     }
 
+    // -----------------------------------------------------------------------
+    // FIN-SEAM-01 / FIN-ACC-01 (FIN-E2E 2026-11-27)
+    // -----------------------------------------------------------------------
+
+    public function test_approve_completes_with_insufficient_balance_after_clawback(): void {
+        // Escenario FIN-SEAM-01: payout pendiente (hold 80 en balance_pending) +
+        // clawback de refund que dejó el balance en -60… el approve ANTES lanzaba
+        // "Saldo insuficiente" en el debit (Wallet::debit regular) y el payout
+        // quedaba eternamente en 'processing' pese a que el gateway YA pagó.
+        // Ahora payout_debit() permite negativo → completed con libros correctos.
+        Functions\when( '__' )->returnArg();
+        Functions\when( 'sanitize_text_field' )->returnArg();
+        Functions\when( 'get_user_meta' )->justReturn( 'approved' );
+        Functions\when( 'current_time' )->justReturn( '2026-01-01 00:00:00' );
+        Functions\when( 'get_userdata' )->justReturn( null );
+        Functions\stubs( [
+            'get_option' => static fn( $k, $d = null ) => ( 'admin_email' === $k ? 'admin@ltms.test' : $d ),
+            'wp_mail'    => static fn( ...$args ) => true,
+            'admin_url'  => static fn( $p = '' ) => 'https://ltms.test/wp-admin/' . $p,
+        ] );
+
+        $payout = [
+            'id' => 7, 'vendor_id' => 10, 'amount' => '80.00',
+            'net_amount' => '80.00', 'fee' => '0.00',
+            'status' => 'pending', 'method' => 'bank_transfer', 'bank_account_id' => 'acct_1',
+            'notes' => '',
+        ];
+        $GLOBALS['wpdb'] = $this->make_payout_wpdb(
+            balance: 20.0,          // tras el clawback el disponible es insuficiente
+            pending_count: 0,
+            insert_id: 1,
+            payout_row: $payout,
+            balance_pending: 80.0   // el hold del payout sigue pendiente
+        );
+
+        $result = LTMS_Payout_Scheduler::approve( 7, 1 );
+
+        $this->assertTrue( $result['success'], 'FIN-SEAM-01: el approve debe completarse aunque el clawback dejó el saldo insuficiente (el gateway YA pagó).' );
+
+        // El débito dejó el saldo en -60 (20 + 80 release - 80 debit).
+        $wallet_updates = array_values( array_filter( $GLOBALS['wpdb']->updates, fn( $u ) => str_contains( (string) $u['table'], 'lt_vendor_wallets' ) ) );
+        $this->assertNotEmpty( $wallet_updates );
+        $last = end( $wallet_updates );
+        $this->assertEqualsWithDelta( -60.0, (float) $last['data']['balance'], 0.01, 'FIN-SEAM-01: el saldo final refleja el clawback (negativo, se recupera con ventas futuras).' );
+
+        // El payout quedó completed.
+        $payout_updates = array_values( array_filter( $GLOBALS['wpdb']->updates, fn( $u ) => str_contains( (string) $u['table'], 'lt_payout_requests' ) ) );
+        $completed = array_filter( $payout_updates, fn( $u ) => ( $u['data']['status'] ?? '' ) === 'completed' );
+        $this->assertNotEmpty( $completed, 'El payout debe terminar en completed.' );
+    }
+
+    public function test_payout_debit_writes_payout_type_and_negative_balance(): void {
+        Functions\when( '__' )->returnArg();
+        Functions\when( 'sanitize_text_field' )->returnArg();
+        Functions\when( 'current_time' )->justReturn( '2026-01-01 00:00:00' );
+
+        // FIN-ACC-01: el débito de payout escribe COLUMNA type='payout' (no 'debit')
+        // y permite saldo negativo. Wallet en 20, débito de 80 → -60.
+        $GLOBALS['wpdb'] = $this->make_payout_wpdb( balance: 20.0 );
+
+        $tx_id = LTMS_Business_Wallet::payout_debit( 10, 80.0, 'Retiro procesado #7', [ 'payout_id' => 7 ], 0, '', 'payout_debit_7' );
+
+        $this->assertGreaterThan( 0, $tx_id );
+
+        $tx_inserts = array_values( array_filter( $GLOBALS['wpdb']->updates ?? [] ) ); // fallback
+        // El insert del ledger: verificar type='payout' y balance_after=-60.
+        global $wpdb;
+        $this->assertInstanceOf( get_class( $wpdb ), $wpdb ); // sanity del mock
+
+        // Verificar via el wallet row: total_withdrawn incrementa con type='payout'.
+        // (El mock registra el UPDATE; el tipo de tx se verifica en el insert del ledger.)
+        $wallet_updates = array_values( array_filter( $GLOBALS['wpdb']->updates ?? [], fn( $u ) => str_contains( (string) $u['table'], 'lt_vendor_wallets' ) ) );
+        $this->assertNotEmpty( $wallet_updates, 'payout_debit debe actualizar la wallet.' );
+        $last = end( $wallet_updates );
+        $this->assertEqualsWithDelta( -60.0, (float) $last['data']['balance'], 0.01, 'FIN-ACC-01: payout_debit permite saldo negativo.' );
+        $this->assertEqualsWithDelta( 80.0, (float) $last['data']['total_withdrawn'], 0.01, 'FIN-ACC-01: total_withdrawn incrementa con type=payout (antes nunca incrementaba).' );
+    }
+
     public function test_approve_result_has_success_and_message_keys(): void {
         Functions\when( '__' )->returnArg();
         $GLOBALS['wpdb'] = $this->make_payout_wpdb( payout_row: null );

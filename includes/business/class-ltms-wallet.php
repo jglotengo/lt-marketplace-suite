@@ -145,6 +145,55 @@ final class LTMS_Business_Wallet {
     }
 
     /**
+     * FIN-ACC-01 FIX (FIN-E2E 2026-11-27): debita un PAYOUT del vendor.
+     *
+     * Dos diferencias con debit():
+     *  1. Escribe la COLUMNA type='payout' (no 'debit') — accounting-compliance
+     *     consulta `WHERE type = 'payout'` para los gastos y el campo
+     *     total_withdrawn solo incrementa con type='payout'. Antes el approve()
+     *     del scheduler usaba debit() → la contabilidad de gastos reportaba 0
+     *     y total_withdrawn nunca incrementaba.
+     *  2. Permite saldo NEGATIVO (como debit_clawback): el gateway YA envió el
+     *     dinero al banco del vendor cuando este débito corre (PO-CRASH-3) —
+     *     bloquear el débito por saldo insuficiente (ej. tras un clawback de
+     *     refund) dejaba el payout eternamente en 'processing' con los libros
+     *     inconsistentes con la realidad. El saldo negativo se recupera de
+     *     ventas futuras (decisión de negocio POST-01).
+     *
+     * La wallet congelada SIGUE bloqueando (type 'payout' está en la lista de
+     * tipos bloqueados por compliance).
+     *
+     * @throws \InvalidArgumentException Monto no positivo.
+     * @throws \RuntimeException Clawback excede el tope de saldo negativo.
+     */
+    public static function payout_debit(
+        int    $vendor_id,
+        float  $amount,
+        string $description,
+        array  $metadata = [],
+        int    $order_id = 0,
+        string $currency = '',
+        string $idempotency_key = ''
+    ): int {
+        if ( $amount <= 0 ) {
+            throw new \InvalidArgumentException( 'LTMS Wallet: El monto a debitar debe ser positivo.' );
+        }
+
+        return self::execute_transaction(
+            $vendor_id,
+            'payout',
+            $amount,
+            $description,
+            $metadata,
+            $order_id,
+            $currency,
+            $idempotency_key,
+            false,
+            true
+        );
+    }
+
+    /**
      * Debita un monto de la billetera.
      *
      * @param int    $vendor_id        ID del vendedor.
@@ -535,11 +584,18 @@ final class LTMS_Business_Wallet {
                     // POST-01 FIX (2026-11-27): $allow_negative_balance permite el
                     // clawback de reembolsos post-payout — el saldo puede quedar
                     // NEGATIVO (se recupera de ventas futuras) hasta el tope
-                    // ltms_wallet_clawback_floor. Solo aplica a 'debit' con el
-                    // flag explícito (debit_clawback); payout/fee/tax_withholding
+                    // ltms_wallet_clawback_floor. FIN-ACC-01 (FIN-E2E): aplica
+                    // también a 'payout' (payout_debit) — el gateway YA envió el
+                    // dinero al banco cuando el débito corre. fee/tax_withholding
                     // siguen bloqueando saldo insuficiente siempre.
-                    if ( $allow_negative_balance && 'debit' === $type ) {
-                        $floor = (float) LTMS_Core_Config::get( 'ltms_wallet_clawback_floor', -999999999.99 );
+                    if ( $allow_negative_balance && ( 'debit' === $type || 'payout' === $type ) ) {
+                        // FIN-E2E robustez: un option guardado VACÍO o no numérico
+                        // no debe anular el tope (floor=0 bloquearía TODOS los
+                        // clawbacks y el diseño POST-01 se rompe).
+                        $floor_raw = LTMS_Core_Config::get( 'ltms_wallet_clawback_floor', null );
+                        $floor     = ( null === $floor_raw || '' === $floor_raw || ! is_numeric( $floor_raw ) )
+                            ? -999999999.99
+                            : (float) $floor_raw;
                         if ( (float) bcsub( (string) $balance_before, (string) $amount, 2 ) < $floor ) {
                             throw new \RuntimeException(
                                 sprintf(

@@ -561,7 +561,13 @@ final class LTMS_Payout_Scheduler {
                 }
 
                 // Always debit (idempotent — if already debited, returns existing tx_id, no exception).
-                LTMS_Business_Wallet::debit(
+                // FIN-ACC-01 FIX (FIN-E2E 2026-11-27): payout_debit() escribe la
+                // COLUMNA type='payout' (accounting-compliance consulta esa columna
+                // para gastos; total_withdrawn solo incrementa con ella) y permite
+                // saldo negativo — el gateway YA envió el dinero (PO-CRASH-3), un
+                // clawback de refund previo no debe atascar el payout en
+                // 'processing' (FIN-SEAM-01).
+                LTMS_Business_Wallet::payout_debit(
                     (int) $payout['vendor_id'],
                     (float) $payout['amount'],
                     sprintf( __( 'Retiro procesado #%d', 'ltms' ), $payout_id ),
