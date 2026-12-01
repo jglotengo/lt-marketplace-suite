@@ -544,6 +544,7 @@ class ComposerStaticInit4bd2471b99294afae6a0bc10e11f7afc
         'LTMS\\Tests\\Unit\\LoggerTest' => __DIR__ . '/../..' . '/tests/unit/LoggerTest.php',
         'LTMS\\Tests\\Unit\\LoginErrorClarityTest' => __DIR__ . '/../..' . '/tests/unit/LoginErrorClarityTest.php',
         'LTMS\\Tests\\Unit\\LogisticsE2ETest' => __DIR__ . '/../..' . '/tests/unit/LogisticsE2ETest.php',
+        'LTMS\\Tests\\Unit\\MailAuditTest' => __DIR__ . '/../..' . '/tests/unit/MailAuditTest.php',
         'LTMS\\Tests\\Unit\\MediaGuardTest' => __DIR__ . '/../..' . '/tests/unit/MediaGuardTest.php',
         'LTMS\\Tests\\Unit\\MyAccountDesignSystemAuditTest' => __DIR__ . '/../..' . '/tests/unit/MyAccountDesignSystemAuditTest.php',
         'LTMS\\Tests\\Unit\\OpenpayApiTest' => __DIR__ . '/../..' . '/tests/unit/OpenpayApiTest.php',

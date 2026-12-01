@@ -399,6 +399,7 @@ return array(
     'LTMS\\Tests\\Unit\\LoggerTest' => $baseDir . '/tests/unit/LoggerTest.php',
     'LTMS\\Tests\\Unit\\LoginErrorClarityTest' => $baseDir . '/tests/unit/LoginErrorClarityTest.php',
     'LTMS\\Tests\\Unit\\LogisticsE2ETest' => $baseDir . '/tests/unit/LogisticsE2ETest.php',
+    'LTMS\\Tests\\Unit\\MailAuditTest' => $baseDir . '/tests/unit/MailAuditTest.php',
     'LTMS\\Tests\\Unit\\MediaGuardTest' => $baseDir . '/tests/unit/MediaGuardTest.php',
     'LTMS\\Tests\\Unit\\MyAccountDesignSystemAuditTest' => $baseDir . '/tests/unit/MyAccountDesignSystemAuditTest.php',
     'LTMS\\Tests\\Unit\\OpenpayApiTest' => $baseDir . '/tests/unit/OpenpayApiTest.php',
