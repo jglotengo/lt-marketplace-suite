@@ -252,26 +252,50 @@ class LTMS_Redi_Order_Listener {
                 // permite retry seguro — el wallet dedup por referencia.
                 $origin_id   = (int) $commission->origin_vendor_id;
                 $reseller_id = (int) $commission->reseller_vendor_id;
-                $order_currency = strtolower( $order->get_currency() ?: 'COP' );
 
-                LTMS_Business_Wallet::debit(
-                    $origin_id,
-                    (float) $commission->origin_vendor_net,
-                    sprintf( __( 'Reversión ReDi pedido #%s', 'ltms' ), $order->get_order_number() ),
-                    [ 'type' => 'reversal', 'order_id' => $order_id, 'redi_commission_id' => $commission->id ],
-                    $order_id,
-                    $order_currency,
-                    sprintf( 'redi_reversal_origin_o%d_c%d', $order_id, $commission->id )
-                );
-                LTMS_Business_Wallet::debit(
-                    $reseller_id,
-                    (float) $commission->reseller_commission,
-                    sprintf( __( 'Reversión ReDi pedido #%s (revendedor)', 'ltms' ), $order->get_order_number() ),
-                    [ 'type' => 'reversal', 'order_id' => $order_id, 'redi_commission_id' => $commission->id ],
-                    $order_id,
-                    $order_currency,
-                    sprintf( 'redi_reversal_reseller_o%d_c%d', $order_id, $commission->id )
-                );
+                // FIN-REDI-01 FIX (2026-12-01): la reversión usaba Wallet::debit
+                // regular sobre el balance DISPONIBLE con moneda en minúsculas
+                // ('cop' vs 'COP' de la wallet → Currency mismatch) — se rompía
+                // SIEMPRE: las comisiones ReDi están RETENIDAS en lt_wallet_holds
+                // (hold_commission) y el disponible no las incluye → "Saldo
+                // insuficiente" → status 'paid' atascado para siempre + el hold
+                // se liberaba después por el cron de vesting (vendor cobraba por
+                // pedido reembolsado). Ahora: cancel-hold atómico o clawback con
+                // saldo negativo vía RefundReversal (decisión POST-01), moneda
+                // por defecto de config, idempotencia por comisión+vendor.
+                if ( ! class_exists( 'LTMS_Business_Refund_Reversal' ) ) {
+                    LTMS_Core_Logger::error( 'REDI_REVERSAL_CLASS_MISSING', 'LTMS_Business_Refund_Reversal no disponible — reversión imposible.' );
+                    continue;
+                }
+
+                $reversed_origin = (float) $commission->origin_vendor_net > 0
+                    ? LTMS_Business_Refund_Reversal::reverse_wallet_for_vendor(
+                        $origin_id, $order_id, (int) $commission->id, (float) $commission->origin_vendor_net
+                    )
+                    : true; // net 0: nada que revertir.
+                $reversed_reseller = (float) $commission->reseller_commission > 0
+                    ? LTMS_Business_Refund_Reversal::reverse_wallet_for_vendor(
+                        $reseller_id, $order_id, (int) $commission->id, (float) $commission->reseller_commission
+                    )
+                    : true; // self-purchase: sin comisión de reseller.
+
+                if ( ! $reversed_origin || ! $reversed_reseller ) {
+                    // Reversión fallida/parcial: NO marcar 'reversed' — el
+                    // reintento re-intenta solo lo fallido (keys idempotentes
+                    // por comisión+vendor). Los críticos ya fueron logueados
+                    // dentro de reverse_wallet_for_vendor.
+                    LTMS_Core_Logger::error(
+                        'REDI_REVERSAL_INCOMPLETE',
+                        sprintf(
+                            'Comisión #%d (order #%d): origin=%s reseller=%s — reversión incompleta, permanece "paid" para retry.',
+                            (int) $commission->id,
+                            $order_id,
+                            $reversed_origin ? 'ok' : 'FALLO',
+                            $reversed_reseller ? 'ok' : 'FALLO'
+                        )
+                    );
+                    continue;
+                }
 
                 // Mover el UPDATE dentro del try: solo marcar 'reversed' si
                 // AMBOS debits exitosos. Si cualquiera lanza, el status

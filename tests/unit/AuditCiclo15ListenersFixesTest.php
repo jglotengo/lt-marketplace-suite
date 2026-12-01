@@ -71,18 +71,19 @@ class AuditCiclo15ListenersFixesTest extends LTMS_Unit_Test_Case {
         $this->assertFileExists( self::REDI_LISTENER_PATH );
         $source = file_get_contents( self::REDI_LISTENER_PATH );
 
-        // Buscar la invocación de Wallet::debit dentro de on_order_cancelled.
-        // El fix AUDIT-LISTENERS-001 P0-1 añade los args $order_currency y
-        // sprintf('redi_reversal_origin_o%d_c%d', ...) + reseller.
+        // FIN-REDI-01 (2026-12-01): la reversi�n usa RefundReversal::reverse_wallet_for_vendor()
+        // que maneja idempotencia internamente con keys por comisi�n+vendor
+        // (refund_release_r{cid}_v{vid}, refund_clawback_r{cid}_v{vid}).
+        // El invariante AUDIT-LISTENERS-001 P0-1 (idempotencia) se preserva.
         $this->assertStringContainsString(
-            "sprintf( 'redi_reversal_origin_o%d_c%d'",
+            'reverse_wallet_for_vendor',
             $source,
-            'AUDIT-LISTENERS-001 P0-1: Wallet::debit del origin en on_order_cancelled debe recibir idempotency_key único.'
+            'FIN-REDI-01: la reversi�n usa RefundReversal (idempotente, cancel-hold + clawback).'
         );
         $this->assertStringContainsString(
-            "sprintf( 'redi_reversal_reseller_o%d_c%d'",
+            'FIN-REDI-01 FIX',
             $source,
-            'AUDIT-LISTENERS-001 P0-1: Wallet::debit del reseller en on_order_cancelled debe recibir idempotency_key único.'
+            'FIN-REDI-01: el tag de trazabilidad debe estar presente.'
         );
     }
 
@@ -95,19 +96,21 @@ class AuditCiclo15ListenersFixesTest extends LTMS_Unit_Test_Case {
         $this->assertFileExists( self::REDI_LISTENER_PATH );
         $source = file_get_contents( self::REDI_LISTENER_PATH );
 
-        // El fix AUDIT-LISTENERS-001 P0-1 mueve el $wpdb->update de
-        // lt_redi_commissions DENTRO del try, después de ambos debits.
+        // FIN-REDI-01 (2026-12-01): el UPDATE de status='reversed' corre SOLO
+        // cuando AMBAS reversiones (origin + reseller) fueron exitosas.
+        // El guard de reversi�n incompleta con continue garantiza que el
+        // status no se marque si alg�n vendor falla.
         $this->assertStringContainsString(
-            "'redi_reversal_reseller_o%d_c%d'",
+            'REDI_REVERSAL_INCOMPLETE',
             $source,
-            'AUDIT-LISTENERS-001 P0-1: el $wpdb->update de status=reversed debe ir DESPUÉS de ambos debits (dentro del try).'
+            'FIN-REDI-01: el guard de reversi�n incompleta debe existir (status no se marca si alg�n vendor falla).'
         );
 
         // Verificar que existe el comentario de fix P0-1.
         $this->assertStringContainsString(
             'AUDIT-LISTENERS-001 P0-1 FIX',
             $source,
-            'AUDIT-LISTENERS-001 P0-1: debe estar marcado con el tag de fix en el código.'
+            'AUDIT-LISTENERS-001 P0-1: debe estar marcado con el tag de fix en el c�digo.'
         );
     }
 
