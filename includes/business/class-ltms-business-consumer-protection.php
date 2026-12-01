@@ -1381,7 +1381,10 @@ class LTMS_Business_Consumer_Protection {
         if ( function_exists( 'wp_mail' ) ) {
             $admin_email = (string) get_option( 'admin_email' );
             if ( $admin_email ) {
-                wp_mail(
+                // MAIL-F2 FIX (2026-11-27): email CRÍTICO de cumplimiento — el
+                // fallo de envío se registra (patrón v2.9.134 ERROR-AUDIT P1-1):
+                // un contracargo sin alerta al admin = disputa sin resolver.
+                $sent = wp_mail(
                     $admin_email,
                     sprintf(
                         /* translators: 1: pedido, 2: gateway, 3: disputa */
@@ -1399,6 +1402,18 @@ class LTMS_Business_Consumer_Protection {
                         $gw_reason ?: '(sin motivo)'
                     )
                 );
+                if ( ! $sent && class_exists( 'LTMS_Core_Logger' ) ) {
+                    LTMS_Core_Logger::critical(
+                        'GATEWAY_DISPUTE_EMAIL_FAILED',
+                        sprintf(
+                            'No se pudo enviar la alerta de contracargo al admin (%s) por la disputa #%d del pedido #%d — resolver manualmente.',
+                            $admin_email,
+                            $dispute_id,
+                            $order_id
+                        ),
+                        [ 'dispute_id' => $dispute_id, 'order_id' => $order_id, 'source' => $source ]
+                    );
+                }
             }
         }
 

@@ -1349,9 +1349,14 @@ class LTMS_Core_Cron_Manager {
             ) ) );
         }
 
-        add_filter( 'wp_mail_content_type', fn() => 'text/html' );
+        // MAIL-F1 FIX (2026-11-27): closures en add/remove — remove_filter con una
+        // closure DIFERENTE no elimina nada (IDs distintos) → el filtro de
+        // text/html quedaba pegado y TODOS los emails posteriores del mismo
+        // request salían como HTML (mismo bug que booking v2.9.119 P1-1).
+        // Método estático con referencia estable, patrón booking-notifications.
+        add_filter( 'wp_mail_content_type', [ __CLASS__, 'set_html_content_type' ] );
         wp_mail( $user->user_email, __( 'Recordatorio: Tu reserva está próxima', 'ltms' ), $email_body );
-        remove_filter( 'wp_mail_content_type', fn() => 'text/html' );
+        remove_filter( 'wp_mail_content_type', [ __CLASS__, 'set_html_content_type' ] );
 
         LTMS_Core_Logger::info( 'CHECKIN_REMINDER_SENT', "Recordatorio check-in enviado para reserva #{$booking['id']} (template: " . ( $email_body ? 'HTML' : 'plain' ) . ')' );
     }
@@ -1389,11 +1394,23 @@ class LTMS_Core_Cron_Manager {
             ) ) );
         }
 
-        add_filter( 'wp_mail_content_type', fn() => 'text/html' );
+        // MAIL-F1 FIX (2026-11-27): método estático con referencia estable (ver arriba).
+        add_filter( 'wp_mail_content_type', [ __CLASS__, 'set_html_content_type' ] );
         wp_mail( $user->user_email, __( 'Saldo pendiente en tu reserva', 'ltms' ), $email_body );
-        remove_filter( 'wp_mail_content_type', fn() => 'text/html' );
+        remove_filter( 'wp_mail_content_type', [ __CLASS__, 'set_html_content_type' ] );
 
         LTMS_Core_Logger::info( 'BALANCE_REMINDER_SENT', "Recordatorio saldo enviado para reserva #{$booking['id']} (template: " . ( $email_body ? 'HTML' : 'plain' ) . ')' );
+    }
+
+    /**
+     * MAIL-F1 FIX (2026-11-27): callback estable para wp_mail_content_type —
+     * add/remove con la MISMA referencia (closures distintas hacen el remove
+     * no-op y filtran text/html al resto de emails del request).
+     *
+     * @return string
+     */
+    public static function set_html_content_type(): string {
+        return 'text/html';
     }
 
     /**
