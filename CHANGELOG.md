@@ -93,6 +93,29 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 > total_withdrawn/negativo). `php -l` en 3 archivos. 2ª revisión in-process
 > (módulo financiero).
 
+### Fixed — `MAIL-AUDIT-2026-11-27` (auditoría de notificaciones transaccionales — 80 llamadas wp_mail)
+
+> Inventario completo: 80 llamadas wp_mail en ~30 archivos. Verificado sin
+> hallazgos: inyección de headers cubierta (sanitize_text_field elimina saltos
+> en subjects/recipients), emails hardcodeados consistentes con la migración
+> CONTACT-EMAILS (dircomercialcol/sellerscolombia/pqrscolombia), from vía
+> filtros wp_mail_from (E-03/E-04).
+>
+> - **MAIL-F1 (P2):** Core_Cron_Manager usaba CLOSURES para add/remove del
+>   filtro wp_mail_content_type — remove_filter con una closure DIFERENTE no
+>   elimina nada (IDs distintos) → tras el primer email HTML del cron, TODOS
+>   los emails posteriores del mismo request salían como text/html (cuerpos
+>   planos con saltos colapsados). Mismo bug que booking v2.9.119 P1-1,
+>   re-introducido en los 2 handlers de bookings del cron. Fix: método estático
+>   set_html_content_type con referencia estable (patrón booking-notifications).
+> - **MAIL-F2 (P3):** la alerta de CONTRACARGO (POST-03) no registraba el fallo
+>   de envío — email crítico de cumplimiento: un contracargo sin alerta al admin
+>   = disputa sin resolver. Fix: capturar retorno + critical
+>   GATEWAY_DISPUTE_EMAIL_FAILED (patrón v2.9.134 ERROR-AUDIT P1-1).
+>
+> Tests: `tests/unit/MailAuditTest.php` (3: callback estable sin closures,
+> logging de contracargo, no-regresión de logging crítico existente).
+
 ### Fixed - `KYC-AUDIT3-2026-11-27` (gate de payouts por expiración de KYC)
 
 > Suite 5,481 tests / 12,559 assertions / 3 skipped - cero regresiones (+5

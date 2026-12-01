@@ -4,7 +4,7 @@
 >
 > **Última actualización:** 2026-11-20
 > **Versión del plugin:** 2.9.436
-> **Total de lecciones:** 230 (… + 8 del ciclo OPENPAY-WEBHOOK/E2E-BUYER 2026-11-19/20, #208-215; + 3 del ciclo E2E-BUYER-QV-HARDEN 2026-11-24, #216-218; + 3 del ciclo E2E-BUYER-CHECKOUT-POLISH 2026-11-24, #219-221; + 5 del ciclo TRIB-2026-11-26, #222-226; + 1 del ciclo POST-2026-11-27, #227; + 1 del ciclo KYC-AUDIT3-2026-11-27, #228; + 1 del ciclo LOG-MQ-2026-11-27, #229; + 1 del ciclo FIN-E2E-2026-11-27, #230)
+> **Total de lecciones:** 231 (… + 8 del ciclo OPENPAY-WEBHOOK/E2E-BUYER 2026-11-19/20, #208-215; + 3 del ciclo E2E-BUYER-QV-HARDEN 2026-11-24, #216-218; + 3 del ciclo E2E-BUYER-CHECKOUT-POLISH 2026-11-24, #219-221; + 5 del ciclo TRIB-2026-11-26, #222-226; + 1 del ciclo POST-2026-11-27, #227; + 1 del ciclo KYC-AUDIT3-2026-11-27, #228; + 1 del ciclo LOG-MQ-2026-11-27, #229; + 1 del ciclo FIN-E2E-2026-11-27, #230; + 1 del ciclo MAIL-AUDIT-2026-11-27, #231)
 
 ---
 
@@ -5371,3 +5371,24 @@ deben ocultarse (con aviso), no mostrarse inertes. Validación client-side que e
    gateway YA envio el dinero, el debito del ledger DEBE completarse (permitir
    saldo negativo) - bloquear deja los libros inconsistentes con la realidad
    y obliga a reconciliacion manual en cada caso.
+
+### Leccion #231: remove_filter con closure anonima es un no-op - los callbacks de filtros WP necesitan referencia estable
+
+1. **Caso real:** Core_Cron_Manager usaba `add_filter('wp_mail_content_type',
+   fn() => 'text/html')` y luego `remove_filter('wp_mail_content_type',
+   fn() => 'text/html')` - DOS closures distintas con el mismo cuerpo. WP
+   identifica cada callback por un hash del objeto closure: el remove apuntaba
+   a OTRO callback y no eliminaba nada. Resultado: tras el primer email HTML
+   del cron, TODOS los emails posteriores del mismo request salian con
+   Content-Type text/html (cuerpos planos colapsados). SEGUNDA vez que el bug
+   aparece: booking-notifications lo tuvo y lo corrigio en v2.9.119 P1-1, y el
+   patron fue re-introducido en otro archivo.
+
+2. **Regla preventiva:** (1) Todo add_filter/add_action que se elimine despues
+   usa una REFERENCIA ESTABLE: metodo estatico nombrado de la clase
+   ([ __CLASS__, 'metodo' ]) - nunca closures inline. (2) Al ver un par
+   add/remove con callbacks anonimos, tratarlo como bug: verificar con la
+   clase canonica del mismo patron (booking-notifications es la referencia
+   para emails). (3) El grep de regresion de clases de bug conocidas es
+   barato: `grep -rn "fn() =>" -- includes | grep -i filter` al cerrar cada
+   ciclo de auditoria transversal.

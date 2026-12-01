@@ -3,7 +3,7 @@
 **Version:** 2.9.436
 **Report Date:** 2026-11-24
 **Environment:** Ubuntu 22.04 · PHP 8.1+ · MySQL 8.0 · WordPress 6.3+ · WooCommerce 8.0+
-**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27)
+**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27)
 **Commits:** 1,500+ (HEAD@v2.9.436)
 **Audits completed:** 34+ (all 100% resolved for P0+P1+P2)
 
@@ -24,6 +24,20 @@
 
 **Observaciones (sin fix — documentadas):** integrity_check de comisiones huérfanas consulta status='pending' que TRIB-003 ya no escribe (legacy-only); el docblock de FT-2 dice "nombre + documento" pero el match es solo por nombre (estándar OFAC); 3 clientes usaban la constante LTMS_ENVIRONMENT directa (corregido en AVE-ENV-01/04560ea7).
 - **Multimoneda (P3, gap de diseño para escenario futuro):** las comisiones se acreditan en la moneda de la orden (OS-BUG-2) y el motor cross-border las convierte a la moneda de settlement del vendor (Currency_Manager + FX_Rate_Provider + convert_balance) — PERO el payout (create_request/hold y execute_payout_payment) opera siempre sobre la wallet de la moneda de CONFIG. Con datos de producción: 35 wallets COP + 1 MXN vacía, 0 conversiones, 0 comisiones no-COP → sin impacto hoy. Si se activan pagos a vendors cross-border (settlement ≠ base), el paso de payout necesitará ser currency-aware (decisión de negocio + feature).
+
+---
+
+## 0.30. v2.9.439-dev — MAIL-AUDIT-2026-11-27 (auditoría de notificaciones transaccionales — 80 llamadas wp_mail — 1 P2 + 1 P3)
+
+**Scope:** inventario completo de las 80 llamadas wp_mail en ~30 archivos + los 4 vectores: inyección de headers (subject/recipient con input de usuario), leak de content-type HTML, destinatarios post-migración CONTACT-EMAILS, logging de fallos en emails críticos.
+
+**Verificado (sin hallazgos):** inyección de headers cubierta (sanitize_text_field elimina saltos en todos los inputs que llegan a subjects/recipients — store_name, display_name, emails); emails hardcodeados consistentes con CONTACT-EMAILS (dircomercialcol/sellerscolombia/pqrscolombia); from vía filtros wp_mail_from/wp_mail_from_name globales (E-03/E-04); booking-notifications con patrón estable (v2.9.119 P1-1).
+
+**Hallazgos corregidos:**
+- **MAIL-F1 (P2):** Core_Cron_Manager usaba CLOSURES para add/remove del filtro wp_mail_content_type — `remove_filter` con una closure DIFERENTE no elimina nada (IDs distintos) → tras el primer email HTML del cron (recordatorios de booking), TODOS los emails posteriores del mismo request salían como text/html (bug de la clase v2.9.119 P1-1, re-introducido). Fix: método estático `set_html_content_type` con referencia estable.
+- **MAIL-F2 (P3):** la alerta de CONTRACARGO (POST-03) no registraba el fallo de envío — email crítico de cumplimiento. Fix: capturar retorno + critical `GATEWAY_DISPUTE_EMAIL_FAILED`.
+
+**Verificación:** suite 5,499 tests / 12,603 assertions / 3 skipped (5,496 + 3: MailAuditTest). `php -l` en 3 archivos. 2ª revisión in-process.
 
 ---
 
