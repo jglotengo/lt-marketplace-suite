@@ -4,7 +4,7 @@
 >
 > **Última actualización:** 2026-11-20
 > **Versión del plugin:** 2.9.436
-> **Total de lecciones:** 231 (… + 8 del ciclo OPENPAY-WEBHOOK/E2E-BUYER 2026-11-19/20, #208-215; + 3 del ciclo E2E-BUYER-QV-HARDEN 2026-11-24, #216-218; + 3 del ciclo E2E-BUYER-CHECKOUT-POLISH 2026-11-24, #219-221; + 5 del ciclo TRIB-2026-11-26, #222-226; + 1 del ciclo POST-2026-11-27, #227; + 1 del ciclo KYC-AUDIT3-2026-11-27, #228; + 1 del ciclo LOG-MQ-2026-11-27, #229; + 1 del ciclo FIN-E2E-2026-11-27, #230; + 1 del ciclo MAIL-AUDIT-2026-11-27, #231)
+> **Total de lecciones:** 232 (… + 8 del ciclo OPENPAY-WEBHOOK/E2E-BUYER 2026-11-19/20, #208-215; + 3 del ciclo E2E-BUYER-QV-HARDEN 2026-11-24, #216-218; + 3 del ciclo E2E-BUYER-CHECKOUT-POLISH 2026-11-24, #219-221; + 5 del ciclo TRIB-2026-11-26, #222-226; + 1 del ciclo POST-2026-11-27, #227; + 1 del ciclo KYC-AUDIT3-2026-11-27, #228; + 1 del ciclo LOG-MQ-2026-11-27, #229; + 1 del ciclo FIN-E2E-2026-11-27, #230; + 1 del ciclo MAIL-AUDIT-2026-11-27, #231; + 1 del ciclo CRON-AUDIT-2026-12-01, #232)
 
 ---
 
@@ -5392,3 +5392,22 @@ deben ocultarse (con aviso), no mostrarse inertes. Validación client-side que e
    para emails). (3) El grep de regresion de clases de bug conocidas es
    barato: `grep -rn "fn() =>" -- includes | grep -i filter` al cerrar cada
    ciclo de auditoria transversal.
+
+### Leccion #232: DISABLE_WP_CRON sin trigger verificado = toda la automatizacion congelada silenciosamente
+
+1. **Caso real:** wp-config tenia DISABLE_WP_CRON=true con comentario "// 14. CRON
+   REAL" (un cron de servidor fue configurado alguna vez), pero el crontab de
+   usuario estaba vacio y los eventos LTMS de dinero estaban VENCIDOS "now":
+   vesting de holds (11+ horas), process_payouts, monthly compliance, tracking.
+   Nadie lo noto porque el volumen era casi cero (plataforma pre-lanzamiento) y
+   los reloads del plugin re-agendaban eventos con timestamps frescos que
+   enmascaraban el congelamiento.
+
+2. **Regla preventiva:** (1) Deshabilitar WP-Cron OBLIGA a configurar y VERIFICAR
+   un trigger real (curl wp-cron.php cada 10-15 min en Site Tools) - el comentario
+   "CRON REAL" no es un trigger. (2) Verificar `wp cron event list` en cada
+   auditoria: eventos con next_run en el PASADO = trigger muerto. (3) El fix es
+   operativo (configurar el cron del servidor), no de codigo: los callbacks
+   funcionan (forzarlos con `wp cron event run <hook>` lo prueba en segundos).
+   (4) Un lote --due-now grande puede fatalear por memoria - con un trigger real
+   de 10-15 min cada tick procesa pocos eventos y el problema desaparece.

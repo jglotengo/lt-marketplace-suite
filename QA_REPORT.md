@@ -41,6 +41,24 @@
 
 ---
 
+## 0.31. v2.9.439-dev — CRON-AUDIT-2026-12-01 (el trigger de WP-Cron está MUERTO en producción — toda la automatización congelada)
+
+**Causa raíz (empírica):** `DISABLE_WP_CRON=true` en wp-config ("// 14. CRON REAL") + `crontab` de usuario vacío (SiteGround usa Site Tools, no crontab) → **ningún proceso dispara wp-cron.php**. Los 5 eventos LTMS de dinero estaban vencidos "now": ltms_daily_cron (vesting de holds, 11+ horas), ltms_process_payouts (11+ horas), ltms_monthly_cron (9 horas), ltms_update_tracking, más ~100 eventos del ecosistema (jetpack/sitekit/SG) acumulados como "now".
+
+**Impacto:** vesting de holds no se libera automáticamente, payouts no se procesan, tracking no corre, compliance mensual vencido. La plataforma ha operado con la automatización congelada desde que se activó DISABLE_WP_CRON.
+
+**Acciones ejecutadas:** (1) verificación individual de TODOS los eventos (LTMS: 32/32 OK; terceros: 23 OK) — los callbacks funcionan; (2) drenaje del backlog con `wp cron event run --due-now` (2 lotes); (3) limpieza de 33 eventos duplicados sin args de `ltms_aveonline_retry_create_agent` (basura histórica de una versión sin dedup).
+
+**Hallazgos:**
+- **CRON-F2 (P1, ACCIÓN DEL OWNER):** configurar en SiteGround Site Tools → Cron un job cada 10-15 min: `curl -s https://lo-tengo.com.co/wp-cron.php?doing_wp_cron >/dev/null` — sin esto, el fix del trigger no existe y la automatización sigue congelada. Tras configurarlo, verificar con `wp cron event list` (fechas futuras).
+- **CRON-F1 (falsa alarma):** el intervalo 'monthly' SÍ está registrado por el activator (RB-1/RB-2) — el probe buscaba la key equivocada.
+- **CRON-F3 (P2, limpiado):** 33 eventos duplicados sin args del retry de onboarding (scheduling sin dedup en una versión vieja; el código actual dedupea por [vendor_id]).
+- Nota: el lote --due-now fatalea por memoria tras ~100 eventos — benigno con un trigger real de 10-15 min (cada tick procesa pocos eventos).
+
+**Verificación:** evento RNT forzado ejecutó en 0.006s y se re-agendó (+11h); todos los hooks corren OK individualmente; drenaje de backlog ejecutado. Sin cambios de código (ciclo de operación + limpieza).
+
+---
+
 ## 0.28. v2.9.439-dev — PAY-SWEEP-2026-11-27 (sweep línea-a-línea del payout scheduler — 1,428 líneas — 1 P3 corregido)
 
 **Scope:** cierre del último ítem opcional: sweep completo del payout scheduler (create_request con 9 guards en cadena, approve con atomic claim M-117 y anti-doble-cobro PO-CRASH-3, gateway-fail con release idempotente, reject PO-BUG-C/B9, process_pending B5/B6/B7 con batch cap 20 y admin audit trail, execute_payout_payment P0-2/P0-3, fee por config M-QA-04). Veredicto: excepcionalmente blindado — 1 hallazgo en 1,428 líneas.
