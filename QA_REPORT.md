@@ -59,6 +59,21 @@
 
 ---
 
+## 0.32. v2.9.439-dev — PERF-AUDIT-2026-12-01 (auditoría de performance de queries — 3 P3 documentados, sin cambios de código)
+
+**Scope:** caminos de mayor tráfico/frecuencia: live-search público (cada teclado del comprador), storefront de vendors (mayor tráfico público), dashboards admin (auditor/fiscal), y los crons corregidos en LOG-MQ.
+
+**Verificado (estructura correcta):** storefront con WP_Query estándar paginado (autor + tax/meta query + search) y lazy-loading de imágenes; live-search con límites (máx 20) + gate de visibilidad de productos; crons corregidos con args planos (LOG-MQ); índices BD completos (INDEX-AUDIT).
+
+**Observaciones P3 (documentadas, sin fix — no tocar con 2 filas):**
+1. **Live-search:** N+1 de get_user_meta (hasta 20 queries por teclado, acotado) + escaneo LIKE con wildcard inicial en users (sin índice utilizable) en endpoint público sin rate-limit dedicado — con miles de vendors considerar caché de resultados o rate-limit por IP.
+2. **Dashboard del auditor:** la query fiscal filtra `created_at BETWEEN` sin índice propio en lt_commissions (solo idx_paid_at/idx_status) — full-scan creciente por vista de cumplimiento. Índice en created_at recomendable cuando el volumen lo justifique (ALTER aditivo, patrón TRIB-007).
+3. **search_vendors:** key duplicada `'number'` en el array (20 y $limit) — inofensivo (última gana = $limit ≤ 20), limpiar en próxima pasada.
+
+**Verificación:** revisión de código + sondeos previos. Sin cambios de código (regla de convergencia: no optimizar especulativamente con el volumen actual).
+
+---
+
 ## 0.28. v2.9.439-dev — PAY-SWEEP-2026-11-27 (sweep línea-a-línea del payout scheduler — 1,428 líneas — 1 P3 corregido)
 
 **Scope:** cierre del último ítem opcional: sweep completo del payout scheduler (create_request con 9 guards en cadena, approve con atomic claim M-117 y anti-doble-cobro PO-CRASH-3, gateway-fail con release idempotente, reject PO-BUG-C/B9, process_pending B5/B6/B7 con batch cap 20 y admin audit trail, execute_payout_payment P0-2/P0-3, fee por config M-QA-04). Veredicto: excepcionalmente blindado — 1 hallazgo en 1,428 líneas.
