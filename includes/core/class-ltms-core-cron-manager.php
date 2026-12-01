@@ -1106,19 +1106,24 @@ class LTMS_Core_Cron_Manager {
                         continue;
                     }
 
-                    // CR-3: NOW credit the wallet. If this throws, ROLLBACK
-                    // will undo the status update above so the next tick can
-                    // retry safely (no double payout).
+                    // CR-3 + DEP-01 FIX (2026-12-01): usar credit_within_transaction()
+                    // (NO Wallet::credit() que abre su propia tx y hace COMMIT implícito
+                    // de la tx externa — OS-BUG-B). Con credit_within_transaction(),
+                    // el status update Y el crédito se commitean/revierten JUNTOS:
+                    // si el crédito falla, el ROLLBACK deshace AMBOS y el próximo
+                    // tick reintenta (sin depósito perdido).
                     if ( class_exists( 'LTMS_Business_Wallet' ) && (float) $booking['deposit_amount'] > 0 ) {
-                        // M-109: firma correcta = credit(vendor, amount, description:string, metadata:array)
-                        LTMS_Business_Wallet::credit(
+                        LTMS_Business_Wallet::credit_within_transaction(
                             (int) $booking['vendor_id'],
                             (float) $booking['deposit_amount'],
-                            sprintf( __( 'Depósito liberado — Reserva #%d', 'ltms' ), $booking_id ),
+                            sprintf( __( 'Depósito liberado - Reserva #%d', 'ltms' ), $booking_id ),
                             [
                                 'type'       => 'booking_deposit_release',
                                 'booking_id' => $booking_id,
-                            ]
+                            ],
+                            0,
+                            '',
+                            sprintf( 'booking_deposit_release_%d', $booking_id )
                         );
                     }
 
