@@ -207,7 +207,11 @@ class LTMS_Api_Dropi extends LTMS_Abstract_API_Client {
 			$decoded = $decoded['DASH_DATA'];
 		}
 
-		$productos = $decoded['productos'] ?? $decoded['products'] ?? $decoded['ranking_total'] ?? ( isset( $decoded[0] ) ? $decoded : [] );
+		// Fusionar productos + rankings (los rankings aportan tier/vendidas_dia,
+		// imprescindibles para R4; usar solo `productos` dejaba todo rechazado).
+		$productos = class_exists( 'LTMS_Business_Dropi_Rules' )
+			? LTMS_Business_Dropi_Rules::merge_feed_products( $decoded )
+			: ( $decoded['productos'] ?? $decoded['products'] ?? $decoded['ranking_total'] ?? ( isset( $decoded[0] ) ? $decoded : [] ) );
 		$provs     = $decoded['proveedores'] ?? $decoded['suppliers'] ?? [];
 
 		return [

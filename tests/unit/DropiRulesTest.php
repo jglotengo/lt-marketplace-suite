@@ -647,4 +647,66 @@ class DropiRulesTest extends TestCase
         $this->assertFalse(\LTMS_Business_Dropi_Rules::looks_like_image('javascript:alert(1)'));
         $this->assertFalse(\LTMS_Business_Dropi_Rules::looks_like_image(''));
     }
+
+    // ── Section 9: merge_feed_products() ─────────────────────────────────────
+
+    /** @test */
+    public function test_merge_feed_products_enriches_with_tier_from_rankings(): void
+    {
+        $decoded = [
+            'productos' => [
+                ['id' => 1, 'nombre' => 'A', 'precio_proveedor' => 100, 'serie' => [['d' => '2026-12-02', 's' => 10]]],
+                ['id' => 2, 'nombre' => 'B'],
+            ],
+            'ranking_total' => [
+                ['id' => 1, 'tier' => 'B', 'vendidas_dia' => 159, 'imagenes' => ['https://dropi.s3.amazonaws.com/x.jpg']],
+            ],
+        ];
+
+        $merged = \LTMS_Business_Dropi_Rules::merge_feed_products($decoded);
+
+        $this->assertCount(2, $merged);
+        $this->assertSame('B', $merged[0]['tier']);
+        $this->assertSame(159, $merged[0]['vendidas_dia']);
+        $this->assertSame('A', $merged[0]['nombre']);          // conserva campos del catálogo
+        $this->assertArrayHasKey('serie', $merged[0]);          // y la serie del catálogo
+        $this->assertSame('B', $merged[1]['nombre']);
+        $this->assertArrayNotHasKey('tier', $merged[1]);        // sin ranking: sin tier (R4 lo trata C)
+    }
+
+    /** @test */
+    public function test_merge_feed_products_dedup_by_id_and_counts(): void
+    {
+        $decoded = [
+            'productos'     => [['id' => 1], ['id' => 2]],
+            'ranking_hoy'   => [['id' => 1]],
+            'ranking_total' => [['id' => 1], ['id' => 3]],
+        ];
+
+        $merged = \LTMS_Business_Dropi_Rules::merge_feed_products($decoded);
+
+        $this->assertCount(3, $merged);
+        $this->assertSame([1, 2, 3], array_map('intval', array_column($merged, 'id')));
+    }
+
+    /** @test */
+    public function test_merge_feed_products_flat_list_fallback(): void
+    {
+        $merged = \LTMS_Business_Dropi_Rules::merge_feed_products([
+            ['id' => 10, 'nombre' => 'X'],
+            ['id' => 11, 'nombre' => 'Y'],
+        ]);
+
+        $this->assertCount(2, $merged);
+    }
+
+    /** @test */
+    public function test_merge_feed_products_ignores_invalid_rows(): void
+    {
+        $merged = \LTMS_Business_Dropi_Rules::merge_feed_products([
+            'productos' => [['id' => 1], 'basura', ['sin_id' => true], ['id' => 2]],
+        ]);
+
+        $this->assertCount(2, $merged);
+    }
 }

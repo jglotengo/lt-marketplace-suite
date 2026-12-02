@@ -587,6 +587,51 @@ class LTMS_Business_Dropi_Rules {
 	}
 
 	/**
+	 * Fusiona las listas de productos de un feed DropAnalytics en una sola,
+	 * deduplicada por ID.
+	 *
+	 * El feed trae `productos` (catálogo, sin tier) y `ranking_hoy` /
+	 * `ranking_total` (con `tier` y `vendidas_dia`). Si solo se usa
+	 * `productos`, la regla R4 rechaza todo por falta de tier. Las entradas
+	 * de los rankings se fusionan encima de las del catálogo (mismo ID), de
+	 * modo que aportan tier/velocidad sin perder el resto de campos.
+	 *
+	 * @param array $decoded Feed decodificado (ya sin envoltorio DASH_DATA).
+	 * @return array Lista única de productos.
+	 */
+	public static function merge_feed_products( array $decoded ): array {
+		$por_id = [];
+
+		foreach ( [ 'productos', 'products', 'ranking_hoy', 'ranking_total' ] as $lista ) {
+			if ( empty( $decoded[ $lista ] ) || ! is_array( $decoded[ $lista ] ) ) {
+				continue;
+			}
+
+			foreach ( $decoded[ $lista ] as $p ) {
+				if ( ! is_array( $p ) ) {
+					continue;
+				}
+
+				$id = (string) ( $p['id'] ?? $p['producto_id'] ?? '' );
+				if ( '' === $id ) {
+					continue;
+				}
+
+				$por_id[ $id ] = isset( $por_id[ $id ] )
+					? array_merge( $por_id[ $id ], $p )
+					: $p;
+			}
+		}
+
+		// Feed plano como lista directa [{...},{...}] sin claves conocidas.
+		if ( empty( $por_id ) && isset( $decoded[0] ) && is_array( $decoded[0] ) ) {
+			return array_values( array_filter( $decoded, 'is_array' ) );
+		}
+
+		return array_values( $por_id );
+	}
+
+	/**
 	 * Calcula el tier de un producto a partir de la velocidad de venta y el
 	 * margen bruto (misma semántica del informe: S = p85+ y margen ≥40%,
 	 * A = p60+ y ≥30%, B = vende, C = sin ventas, D = sospechoso).
