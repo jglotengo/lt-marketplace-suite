@@ -260,6 +260,25 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   autoconfigura con la ruta del archivo si estaba vacía. Registrado en el Kernel
   (`boot_rest_api`). Tests: `tests/unit/DropiFeedIngestTest.php` (16 tests).
   Script de empuje: `bin/push-dropi-feed.ps1`. Guía: `docs/dropi/FEED-INGESTA.md`.
+- `LTMS_Business_Dropi_Rules::merge_feed_products()` + `LTMS_Api_Dropi::get_feed()`:
+  fusiona `productos` + `ranking_hoy` + `ranking_total` del feed (los rankings
+  aportan `tier`/`vendidas_dia`, imprescindibles para R4). Sin esto el discovery
+  en producción evaluaba 100 candidatos y aprobaba 0 (todo sin tier); ahora
+  171 candidatos → 20 aprobados, idéntico al dry-run local. +4 tests (38 total).
+- `LTMS_Business_Dropi_Brand`: la ficha pública ya no revela el nombre del
+  proveedor Dropi (solo "proveedor aliado verificado"); el nombre queda solo en
+  metas internas. +1 test (13 total).
+- `LTMS_Admin_Dropi_Order`: metabox **"Despacho Dropi (KACHÉ)"** en pedidos
+  (clásico + HPOS): por cada ítem Dropi muestra ID Dropi, proveedor (ID + nombre +
+  enlace), costo unitario y margen neto; y caja **"Origen Dropi"** en la edición
+  del producto (ID, proveedor, costo, margen, markup, tier, fecha de sync).
+- **Go-live 2026-12-02**: 3 productos publicados en producción verificados en la
+  web pública (precio .900, foto real, ficha KACHÉ sin proveedor, SKU `KCH-`):
+  PROTECTOR OFERTA ($104.900), Vitaldrops ($84.900), cobija PINA WI ($83.900).
+  Pipeline completo operativo: push diario del feed (tarea Windows 07:00/19:00),
+  endpoint de ingesta con token, crons Dropi programados, ping HTTP a wp-cron.php
+  cada 5 min. Config: dry_run=0, portafolio, tiers S,A,B, whitelist 205895/2498,
+  max_publish_per_run=3 (lote de validación).
 
 ## [Unreleased] — 2026-11-26
 

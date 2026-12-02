@@ -89,25 +89,28 @@
 - [x] Orquestador de publicación Woo idempotente.
 - [x] Cron: descubrimiento 2×/día + sincronización cada 30 min.
 
-### Fase 1 — Datos (semana 1)
+### Fase 1 — Datos (semana 1) — ✅ HECHA (2026-12-02)
 - [x] Ampliar `local-snapshot.js` (proyecto IKI) para guardar `urlImage`/`gallery`
       y fotos por producto en cada snapshot (**✅ HECHO** — campo `imagenes[]` en todo el pipeline).
-- [ ] Exportar daily un feed JSON con: id, nombre, costo, PVP, stock, fotos, tier,
-      proveedor (id, pedidos_mes, verified). Ese feed alimenta `LTMS_Api_Dropi`
-      en modo `feed` (más robusto que llamar BFF desde el servidor). *El feed ya
-      puede ser el propio `dashboard/data.js` (el cliente lo tolera).*
-- [ ] Cargar whitelist de proveedores verificados (R6) con datos reales.
+- [x] Exportar daily un feed JSON: id, nombre, costo, PVP, stock, fotos, tier,
+      proveedor. **✅ HECHO vía endpoint propio** `POST /wp-json/ltms/v1/dropi/feed`
+      (`LTMS_Business_Dropi_Feed_Ingest`): el PC empuja `dashboard/data.js` con
+      token; el servidor lo guarda en `{uploads}/ltms-dropi/feed.json` y
+      `ltms_dropi_feed_url` se autoconfigura. Script `bin/push-dropi-feed.ps1` +
+      `IKI/dropi-analytics/scripts/push-kache-feed.ps1`. Guía: `FEED-INGESTA.md`.
+- [x] Cargar whitelist de proveedores verificados (R6): `205895,2498` en el servidor.
+- [x] `get_feed()` fusiona productos + rankings (tier). Sin esto: 0 aprobados.
 
-### Fase 2 — Publicación controlada (semana 2)
+### Fase 2 — Publicación controlada (semana 2) — ✅ INICIADA EN PRODUCCIÓN (2026-12-02)
 - [x] Dry-run local del motor sobre el feed real con `bin/dropi-dryrun.php`
-      (diario del 2026-11-11: `DIARIO-DRYRUN-2026-11-11.md`). Hallazgo: con
-      `allowed_tiers = S,A` hay **0 publicables** en los 3 modos; con `S,A,B` en
-      modo `reprecio` hay **10 publicables** con margen ≥ 20.000 a precio de
-      mercado (decisión de negocio pendiente: permitir tier B con margen alto).
-- [ ] Activar con `ltms_dropi_dry_run = 1` durante 3–5 días; revisar log de veredictos.
-- [ ] Publicar primero los 2 productos con margen ≥ 20k (EDREDON + pista alta) y
-      los 5 S de alta velocidad en modo `portafolio`.
-- [ ] Validar en KACHE: foto, precio, stock, ficha, tiempo de sideload de imágenes.
+      (diarios `DIARIO-DRYRUN-2026-11-11.md` y dry-run real 2026-12-02: 20 aprobados).
+- [x] Activar con `ltms_dropi_dry_run = 1` durante 3–5 días; revisar log de veredictos.
+- [x] Publicar el primer lote de validación: **3 productos en vivo** (`dry_run=0`,
+      `max_publish_per_run=3`): PROTECTOR OFERTA $104.900, Vitaldrops $84.900,
+      cobija PINA WI $83.900 — ficha KACHÉ, SKU `KCH-`, foto real, sin proveedor.
+- [x] Validar en KACHE: foto, precio, stock, ficha, tiempo de sideload de imágenes.
+- [ ] Escalar a `max_publish_per_run = 10` para publicar el resto de los aprobados.
+- [ ] Recalibrar R5 con CPA real (Meta/TikTok) y flete real por cotizador.
 
 ### Fase 3 — Medición y calibración (semanas 3–6)
 - [ ] Conectar Meta/TikTok Ads: CPA real por producto (hoy 10.000 es promedio global).

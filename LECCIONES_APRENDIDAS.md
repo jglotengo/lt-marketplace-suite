@@ -1,9 +1,9 @@
-﻿# Lecciones Aprendidas — LT Marketplace Suite
+# Lecciones Aprendidas — LT Marketplace Suite
 
-> **Propósito:** Registro de TODOS los errores encontrados durante el desarrollo para que la IA (y los desarrolladores) NO vuelvan a cometer los mismos errores. Cada entrada documenta: el error, la causa raíz, el fix, y la regla preventiva.
+> **Última actualización:** 2026-12-02 (ciclo Dropi → KACHÉ go-live)
 >
 > **Última actualización:** 2026-11-20
-> **Versión del plugin:** 2.9.436
+> **Total de lecciones:** 237 (+ 5 del ciclo Dropi → KACHÉ go-live 2026-12-02, #233-237)
 > **Total de lecciones:** 232 (… + 8 del ciclo OPENPAY-WEBHOOK/E2E-BUYER 2026-11-19/20, #208-215; + 3 del ciclo E2E-BUYER-QV-HARDEN 2026-11-24, #216-218; + 3 del ciclo E2E-BUYER-CHECKOUT-POLISH 2026-11-24, #219-221; + 5 del ciclo TRIB-2026-11-26, #222-226; + 1 del ciclo POST-2026-11-27, #227; + 1 del ciclo KYC-AUDIT3-2026-11-27, #228; + 1 del ciclo LOG-MQ-2026-11-27, #229; + 1 del ciclo FIN-E2E-2026-11-27, #230; + 1 del ciclo MAIL-AUDIT-2026-11-27, #231; + 1 del ciclo CRON-AUDIT-2026-12-01, #232)
 
 ---
@@ -5411,3 +5411,90 @@ deben ocultarse (con aviso), no mostrarse inertes. Validación client-side que e
    funcionan (forzarlos con `wp cron event run <hook>` lo prueba en segundos).
    (4) Un lote --due-now grande puede fatalear por memoria - con un trigger real
    de 10-15 min cada tick procesa pocos eventos y el problema desaparece.
+
+---
+
+## 15. Ciclo Dropi → KACHÉ (2026-12-02) — Go-live
+
+### Leccion #233: add_action dentro de un callback del mismo hook = endpoint REST que nunca se registra
+
+1. **Caso real:** el kernel registraba las rutas del core dentro de un callback de
+   `rest_api_init` y, dentro de ese mismo callback, el nuevo modulo Dropi hacia
+   `init()` que a su vez anadia OTRO `add_action('rest_api_init', ...)`. Resultado:
+   el endpoint `/wp-json/ltms/v1/dropi/feed` devolvia 404 `rest_no_route` en
+   produccion aunque el archivo existia y el deploy era correcto. La accion anidada
+   quedaba fuera de la iteracion del hook y nunca se ejecutaba.
+
+2. **Regla preventiva:** (1) Dentro de un callback de un hook, NUNCA registrar otra
+   accion sobre el mismo hook: llamar directamente al metodo que hace el trabajo
+   (`register_routes()`), no al `init()` que agenda acciones. (2) Al registrar rutas
+   REST desde el kernel, la llamada a `register_rest_route()` debe quedar en el
+   cuerpo del callback de `rest_api_init`, no un nivel mas abajo. (3) Sondear el
+   endpoint real tras cada deploy: 404 `rest_no_route` = ruta no registrada (codigo
+   no desplegado o hook mal encadenado), no un problema de permisos.
+
+### Leccion #234: la fuente de verdad de un campo puede estar en OTRA lista del feed — fusionar o la regla falla en silencio
+
+1. **Caso real:** `LTMS_Api_Dropi::get_feed()` leia solo la lista `productos` del
+   feed DropAnalytics, pero el campo `tier` (exigido por la regla R4) solo existe
+   en `ranking_hoy`/`ranking_total`. Resultado: el discovery en el servidor evaluaba
+   100 candidatos y aprobaba **0** porque TODOS fallaban R4 por tier vacio, mientras
+   el dry-run local (que fusionaba las tres listas) aprobaba 20. El motor de reglas
+   no estaba roto: estaba mal alimentado.
+
+2. **Regla preventiva:** (1) Antes de culpar al motor de reglas, comparar la
+   ENTRADA real que recibe en cada entorno (candidatos, campos por item) — un
+   "0 aprobados" con reglas correctas es casi siempre un problema de datos, no de
+   logica. (2) Cuando una fuente tiene varias listas complementarias, fusionarlas
+   por ID con las que aportan campos faltantes (`merge_feed_products`). (3) El
+   dry-run local y el cron en servidor deben consumir la MISMA lista fusionada, o
+   los resultados divergen sin explicacion.
+
+### Leccion #235: un workflow de deploy con `exit 0` en el else reporta exito aunque el deploy falle
+
+1. **Caso real:** `.github/workflows/deploy.yml` imprime "Webhook failed..." y hace
+   `exit 0` cuando el webhook NO devuelve 200/202. GitHub Actions mostraba "Deploy
+   LTMS to Production: success" aunque el endpoint del servidor podia no existir.
+   Ademas el token del archivo `deploy/ltms-deploy-webhook.php` local estaba
+   desactualizado respecto al del servidor (la llamada manual devolvia Forbidden).
+
+2. **Regla preventiva:** (1) NUNCA dar por desplegado algo por el estado verde del
+   workflow: verificar el RESULTADO real (sonda HTTP al endpoint nuevo, `git log`
+   en el servidor por SSH, presencia del archivo). (2) Los tokens de deploy viven
+   en el servidor y en GitHub Secrets, no en el repo: si la llamada manual con el
+   token del repo da Forbidden, el del servidor es otro (correcto, no un bug).
+   (3) Un workflow que siempre pasa no es un canal de deploy confiable: la sonda
+   es la unica prueba valida.
+
+### Leccion #236: inyectar el nombre del proveedor en la ficha publica rompe la marca propia
+
+1. **Caso real:** la primera version de la ficha KACHE incluia la linea
+   "…proveedor aliado verificado (NOMBRE-DEL-PROVEEDOR-DROPI)". Para el cliente
+   final, la tienda es KACHE y no debe ver quien despacha realmente. Se corrigio
+   para que la ficha publica solo diga "proveedor aliado verificado" y el nombre
+   quede exclusivamente en metas internas de trazabilidad.
+
+2. **Regla preventiva:** (1) Antes de publicar contenido generado automaticamente,
+   revisar la salida HTML REAL en la web publica con un producto de ejemplo: los
+   datos del proveedor, costos y margenes son INTERNOS por defecto y solo se
+   exponen si se decide lo contrario. (2) La ficha de marca es un contrato de
+   presentacion publica: nombre de marca, envio, garantia y retracto; cualquier
+   dato de la cadena de suministro queda fuera. (3) Test de regresion: la ficha
+   nunca debe contener el nombre del proveedor (`assertStringNotContainsString`).
+
+### Leccion #237: Git Credential Manager con multiples cuentas GitHub = prompt que cuelga el push en shell no interactivo
+
+1. **Caso real:** con 9 cuentas GitHub almacenadas en Windows, `git push` abria el
+   selector de cuentas de GCM y se colgaba indefinidamente en el shell no
+   interactivo (el fetch SI funcionaba). Ninguna de las 9 tenia permiso de push al
+   repo destino (todas devolvian 403 al probarlas con
+   `git push https://USUARIO@github.com/owner/repo.git`). La unica via fue aprobar
+   el dialogo GCM con la cuenta duena del repo (`jglotengo`).
+
+2. **Regla preventiva:** (1) Un push que cuelga sin salida en este entorno casi
+   siempre es un prompt de credenciales, no red: diagnosticar con `GIT_TRACE=1` y
+   `GIT_TERMINAL_PROMPT=0` (el error real es "User cancelled dialog"). (2) Probar
+   cada cuenta almacenada con la URL con usuario explicito evita el selector y da
+   el 403 real en segundos. (3) La cuenta correcta es la duena del repo o un
+   colaborador con push: pedir al usuario que apruebe el dialogo GCM con esa cuenta
+   una vez deja la credencial almacenada para los pushes siguientes.

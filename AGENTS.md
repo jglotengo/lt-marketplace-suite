@@ -293,6 +293,28 @@ Reglas del flujo:
   haber cambiado en SG).
 
 ---
-Regla madre: generar código ya no es el cuello de botella — verificar que hace lo que
+
+## Módulo Dropi → KACHÉ (robot de publicación)
+- Componentes: `includes/api/class-ltms-api-dropi.php` (BFF + FEED),
+  `includes/business/class-ltms-business-dropi-{rules,sync,cron,brand,feed-ingest}.php`,
+  `includes/admin/class-ltms-admin-dropi-order.php` (metabox despacho),
+  `includes/admin/views/settings/section-dropi.php` (pestaña config).
+- Docs: `docs/dropi/` (REGLAS-DURAS, PLAN, INFORME, FEED-INGESTA, DIARIO dry-run).
+- Tests del módulo (clases puras, SIN WP test suite — usar bootstrap mínimo):
+  ```bash
+  # bootstrap: vendor/autoload + includes/core/class-ltms-config.php +
+  #   includes/business/class-ltms-business-dropi-{brand,rules,feed-ingest}.php
+  ./vendor/bin/phpunit --bootstrap <bootstrap-minimo.php> tests/unit/DropiRulesTest.php
+  ./vendor/bin/phpunit --bootstrap <bootstrap-minimo.php> tests/unit/DropiBrandTest.php
+  ./vendor/bin/phpunit --bootstrap <bootstrap-minimo.php> tests/unit/DropiFeedIngestTest.php
+  ```
+  (DropiRulesTest 38, DropiBrandTest 13, DropiFeedIngestTest 16 — ver `LECCIONES_APRENDIDAS.md` #233-237.)
+- Verificación de deploy del módulo: NO fiarse del estado del workflow (deploy.yml
+  sale 0 siempre). Sonda real: `POST /wp-json/ltms/v1/dropi/feed` debe responder
+  401 (no 404) si el endpoint está desplegado; `wp option get ltms_dropi_last_run`
+  para ver el último discovery.
+
+---
+Regla madre: generar código ya no es el cuello de botella - verificar que hace lo que
 dice hacer sí lo es. Cada regla de este documento mueve esa verificación al momento en
 que el cambio se propone, no a cuando alguien lo descubre roto en producción.
