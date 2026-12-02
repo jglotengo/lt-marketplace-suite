@@ -4,6 +4,41 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-01
+
+### Fixed — `VENDOR-PANEL-AUDIT-2026-12-01` (auditoría del panel de vendedor submenu por submenu)
+
+> 21 submenus auditados en 5 secciones (Vender/Logística/Finanzas/Herramientas/Cuenta).
+> Sin hallazgos P0/P1 de seguridad. Order status payment guard (AUDIT-FUNNEL-POST-05 P0)
+> verificado. Bank account masking (HI-6) verificado. Sin cambios de código.
+
+### Fixed — `PRODUCTS-E2E-2026-12-01` (auditoría E2E del flujo de productos)
+
+> Creación → publicación → visibilidad → stock → sincronización → storefront.
+> KYC con 4 capas de defensa (create AJAX + transition_post_status + REST filter +
+> expire cron). Sync_Visibility_Gate + PosGold/VTEX verificados. Sin hallazgos P0/P1.
+
+### Fixed — `INFRA-AUDIT-2026-12-01` (infraestructura cross-cutting: Abstract API Client + Core Security + Api Factory)
+
+> Abstract_API_Client (774 líneas): exponential backoff, SSL always-verify, non-JSON
+> detection, 429 Retry-After, PII redaction en logs (API-BUG-14), classify_wp_error,
+> DELETE con body. Core_Security (524 líneas): AES-256-GCM auth encryption + CBC
+> legacy fallback, PBKDF2 600k iteraciones (NIST), site salt per-installation, GCM
+> tag tamper detection. Api_Factory: cached instances, class_exists validation.
+> Sin vulnerabilidades de seguridad ni bugs de lógica.
+
+### Fixed — `PERF-AUDIT-2026-12-01` (performance de queries — 3 P3 documentados)
+
+> Live-search: N+1 get_user_meta + LIKE sin índice en endpoint público. Dashboard
+> auditor: created_at BETWEEN sin índice en lt_commissions. search_vendors: key
+> duplicada 'number'. Sin cambios de código (no tocar con 2 filas — regla convergencia).
+
+### Fixed — `CRON-AUDIT-2026-12-01` (trigger de WP-Cron muerto en producción — P1 operativo)
+
+> DISABLE_WP_CRON=true + crontab vacío → wp-cron.php NUNCA se dispara. Los 5 eventos
+> LTMS de dinero vencidos "now". Backlog drenado vía CLI + 33 duplicados limpiados.
+> **Acción del owner**: configurar cron en SiteGround Site Tools (texto enviado).
+
 ## [Unreleased] — 2026-11-27
 
 ### Fixed - `POST-2026-11-27` (post-pago: reversión de reembolsos en wallet/comisión/hold — memo POST-01/02/03)
