@@ -145,7 +145,15 @@ class DropiBrandTest extends TestCase
         $this->assertStringContainsString('garantía KACHÉ', $html);
         $this->assertStringContainsString('5 días hábiles', $html);
         $this->assertStringContainsString('Ley 1480 de 2011', $html);
-        $this->assertStringContainsString('LAS VEGAS HOME', $html);
+    }
+
+    /** @test */
+    public function test_description_never_reveals_supplier_name(): void
+    {
+        $html = LTMS_Business_Dropi_Brand::description_html($this->producto());
+
+        $this->assertStringNotContainsString('LAS VEGAS HOME', $html);
+        $this->assertStringContainsString('proveedor aliado verificado.', $html);
     }
 
     /** @test */

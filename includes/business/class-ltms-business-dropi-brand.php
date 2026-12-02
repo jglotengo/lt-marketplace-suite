@@ -116,8 +116,8 @@ class LTMS_Business_Dropi_Brand {
 		$nombre = (string) ( $producto['nombre'] ?? $producto['name'] ?? '' );
 		$cats   = (array) ( $producto['categorias'] ?? $producto['categories'] ?? [] );
 		$cats   = array_values( array_filter( array_map( 'trim', array_map( 'strval', $cats ) ) ) );
-		$prov   = trim( (string) ( $producto['proveedor_nombre'] ?? $producto['supplier'] ?? '' ) );
-
+		// Nota: el nombre del proveedor Dropi NUNCA aparece en la ficha pública
+		// (marca KACHÉ). Solo se usa internamente para trazabilidad en metas.
 		$e = static fn( string $s ): string => htmlspecialchars( $s, ENT_QUOTES, 'UTF-8' );
 
 		$html = '<p><strong>' . $e( '¡' . $cfg['brand_name'] . '!' ) . '</strong> '
@@ -141,11 +141,7 @@ class LTMS_Business_Dropi_Brand {
 			. '<p>' . $e( 'Compra protegida: soporte y garantía ' . $cfg['brand_name'] . '.' ) . ' '
 			. $e( 'Tienes derecho de retracto dentro de los 5 días hábiles siguientes a la compra (Ley 1480 de 2011), siempre que el producto esté sin uso y con su empaque original.' ) . '</p>';
 
-		if ( '' !== $prov ) {
-			$html .= '<p><em>' . $e( 'Producto gestionado por ' . $cfg['brand_name'] . ' con proveedor aliado verificado (' . $prov . ').' ) . '</em></p>';
-		} else {
-			$html .= '<p><em>' . $e( 'Producto gestionado por ' . $cfg['brand_name'] . ' con proveedor aliado verificado.' ) . '</em></p>';
-		}
+		$html .= '<p><em>' . $e( 'Producto gestionado por ' . $cfg['brand_name'] . ' con proveedor aliado verificado.' ) . '</em></p>';
 
 		return $html;
 	}
