@@ -1201,6 +1201,10 @@ final class LTMS_Core_Kernel {
         if ( class_exists( 'LTMS_Admin_Settings' ) ) {
             LTMS_Admin_Settings::init();
         }
+        // Dropi → KACHÉ: panel de despacho en pedidos y origen en productos.
+        if ( class_exists( 'LTMS_Admin_Dropi_Order' ) ) {
+            LTMS_Admin_Dropi_Order::init();
+        }
         if ( class_exists( 'LTMS_Admin_Payouts' ) ) {
             LTMS_Admin_Payouts::init();
         }
