@@ -67,6 +67,21 @@ con el pipeline de datos y los crons operativos.
 5. Panel admin de candidatos con veredicto por regla y botón publicar/descartar.
 6. **Limpieza de seguridad:** borrar `KACHE/Token.txt` (PAT GitHub en texto plano), rotar la contraseña SSH hardcodeada en `bin/deploy-and-test.ps1`, revisar el QR 2FA en `KACHE/QR.JPG`.
 
+## 7. Nota de operación — dependencia del PC (2026-12-02, QA/E2E)
+
+- **WP-Cron reactivado en producción** (`DISABLE_WP_CRON = false` en wp-config.php,
+  respaldo `wp-config.php.bak-dropi-*`): los jobs Dropi (discovery 12 h + sync 30 min)
+  ahora corren con el tráfico del sitio, **sin depender del PC ni del ping**. El
+  `crontab` de SiteGround no está disponible por SSH; la alternativa ideal si se
+  prefiere no usar loopback es un cron real en *Site Tools → Cron Jobs*.
+- **Lo único que sigue dependiendo del PC** es el **snapshot de DropAnalytics**
+  (login Dropi + 2FA en el PC). Con el PC apagado: la tienda y los crons siguen
+  trabajando con el último feed recibido; el feed simplemente deja de actualizarse
+  hasta que el PC vuelva a correr la tarea diaria. Para 24/7 total habría que mover
+  DropAnalytics a una máquina siempre encendida (VPS) o a otro PC.
+- La tarea de ping del PC ("LTMS WP-Cron ping") queda redundante tras reactivar
+  WP-Cron (se puede eliminar sin impacto).
+
 ## 6. Lecciones del ciclo
 
 Registradas en `LECCIONES_APRENDIDAS.md` como **#233–#237** (acción anidada en
