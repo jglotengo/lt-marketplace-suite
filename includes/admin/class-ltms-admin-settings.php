@@ -119,6 +119,8 @@ final class LTMS_Admin_Settings {
                 'ltms_alegra_token',          // v2.1.0
                 'ltms_google_client_secret',  // v2.2.0 (M-62)
                 'ltms_deprisa_password',      // AUDIT-SHIPPING-ENGINE #5 — Deprisa password encryption.
+                'ltms_dropi_bff_token',       // Dropi → KACHÉ (JWT BFF)
+                'ltms_dropi_feed_token',      // Dropi → KACHÉ (token de ingesta)
             ];
 
             if ( in_array( $key, $encrypted_fields, true ) && ! empty( $value ) ) {
@@ -399,6 +401,22 @@ final class LTMS_Admin_Settings {
         foreach ( $checkbox_keys as $cb_key ) {
             if ( ! array_key_exists( $cb_key, $data ) ) {
                 update_option( $cb_key, 'no' );
+            }
+        }
+
+        // Dropi → KACHÉ: los flags booleanos del robot se guardan como '1'/'0'
+        // (el motor de reglas los lee con cast (bool)/(int); 'yes'/'no' rompería
+        // la semántica). Solo se tocan al guardar la pestaña dropi.
+        if ( 'dropi' === $section ) {
+            $dropi_bool_keys = [
+                'ltms_dropi_dry_run',
+                'ltms_dropi_require_image',
+                'ltms_dropi_require_price',
+                'ltms_dropi_block_dropi_images',
+            ];
+            foreach ( $dropi_bool_keys as $dropi_key ) {
+                $raw = isset( $data[ $dropi_key ] ) ? (string) $data[ $dropi_key ] : '';
+                $data[ $dropi_key ] = in_array( $raw, [ 'yes', '1', 'true' ], true ) ? '1' : '0';
             }
         }
 

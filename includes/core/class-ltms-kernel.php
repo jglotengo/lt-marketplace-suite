@@ -921,6 +921,11 @@ final class LTMS_Core_Kernel {
         }
         // LTMS_Customs_Calculator is invoked on-demand by Order_Split
         // and Checkout_Handler — no boot-time initialisation needed.
+
+        // Dropi → KACHE: sincronización automática de productos (reglas duras)
+        if ( class_exists( 'LTMS_Business_Dropi_Cron' ) ) {
+            LTMS_Business_Dropi_Cron::init();
+        }
     }
 
     /**
@@ -1319,6 +1324,10 @@ final class LTMS_Core_Kernel {
             if ( class_exists( 'LTMS_Core_REST_Controller' ) ) {
                 $controller = new LTMS_Core_REST_Controller();
                 $controller->register_routes();
+            }
+            // Dropi → KACHÉ: ingesta del feed diario (DropAnalytics → servidor).
+            if ( class_exists( 'LTMS_Business_Dropi_Feed_Ingest' ) ) {
+                LTMS_Business_Dropi_Feed_Ingest::init();
             }
         });
     }

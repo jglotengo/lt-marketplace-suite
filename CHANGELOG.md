@@ -1,4 +1,4 @@
-﻿# Changelog — LT Marketplace Suite
+# Changelog — LT Marketplace Suite
 
 All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
@@ -237,6 +237,29 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 >   verificada: correcta por diseño.
 >
 > Tests: PayoutSchedulerTest +2 (fee ≥ monto rechaza; fee < monto no-regresión).
+### Added — Dropi → KACHÉ (robot de publicación)
+
+- `LTMS_Business_Dropi_Brand`: capa de marca KACHÉ — ficha HTML con la voz de la
+  marca (envío con guía de rastreo, garantía, retracto Ley 1480 de 2011) y SKU propio
+  de la tienda `{prefijo}-{id_dropi}` (`KCH-88001`). Configurable con
+  `ltms_dropi_brand_name`, `ltms_dropi_tagline` y `ltms_dropi_sku_prefix`.
+  Texto dinámico siempre escapado (nunca se inyecta HTML del proveedor).
+  `LTMS_Business_Dropi_Sync::publish_product()` publica ahora la ficha de marca y el
+  SKU (omitiendo SKUs duplicados). Tests: `tests/unit/DropiBrandTest.php` (12 tests).
+- Pestaña **"Dropi → KACHÉ"** en `LT Marketplace > Configuración`: UI para las ~23
+  claves del robot (`ltms_dropi_*`) que antes solo eran editables en BD/wp-config:
+  fuente de datos (feed URL, token BFF cifrado, proveedores, whitelist), publicación
+  (modo, tiers, dry-run, máx. por corrida), márgenes/precios (R5) y marca. Los flags
+  booleanos se normalizan a `1`/`0` para el cast `(bool)` del motor.
+- `LTMS_Business_Dropi_Feed_Ingest`: endpoint REST de ingesta del feed diario
+  `POST /wp-json/ltms/v1/dropi/feed` (header `X-LTMS-Feed-Token`). DropAnalytics
+  (PC local, único con 2FA TOTP) empuja el snapshot y el servidor lo persiste en
+  `{uploads}/ltms-dropi/feed.json` (escritura atómica, máx. 10 MB, JSON
+  re-serializado). Token compartido guardado cifrado (UI) o vía constante
+  `LTMS_DROPI_FEED_TOKEN`; fail-closed sin token; `ltms_dropi_feed_url` se
+  autoconfigura con la ruta del archivo si estaba vacía. Registrado en el Kernel
+  (`boot_rest_api`). Tests: `tests/unit/DropiFeedIngestTest.php` (16 tests).
+  Script de empuje: `bin/push-dropi-feed.ps1`. Guía: `docs/dropi/FEED-INGESTA.md`.
 
 ## [Unreleased] — 2026-11-26
 

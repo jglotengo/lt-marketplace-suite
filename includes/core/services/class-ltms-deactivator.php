@@ -74,6 +74,9 @@ final class LTMS_Core_Deactivator {
             'ltms_check_aveonboarding_reminders', // Aveonline onboarding reminders
             // AUDIT-REDI-UX-GAPS GAP-9 FIX: SLA check cron de incidencias ReDi.
             'ltms_redi_incident_sla_check',
+            // Dropi → KACHE (LTMS_Business_Dropi_Cron)
+            'ltms_dropi_discover_products',
+            'ltms_dropi_sync_products',
         ];
 
         foreach ( $hooks as $hook ) {

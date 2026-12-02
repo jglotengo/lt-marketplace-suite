@@ -34,12 +34,14 @@ $tabs = [
     // v2.2.0 — Firma electrónica
     'zapsign'     => __( "ZapSign Firma", "ltms" ),
     'deprisa'     => __( "Deprisa", "ltms" ),
-    // v2.3.0 — Analytics & Tracking
+    // v2.3.0 - Analytics & Tracking
     'analytics'   => __( "Analytics / Tracking", "ltms" ),
-    // v3.1.0 — Cross-Border Commerce (Task 63-C)
+    // v3.1.0 - Cross-Border Commerce (Task 63-C)
     'cross_border'=> __( "Cross-Border", "ltms" ),
-    // v2.9.13 — Privacy / Habeas Data / ARCO
+    // v2.9.13 - Privacy / Habeas Data / ARCO
     'privacy'     => __( "Privacidad / ARCO", "ltms" ),
+    // Dropi → KACHÉ - robot de publicación
+    'dropi'       => __( "Dropi → KACHÉ", "ltms" ),
 ];
 
 // Bienestar: mostrar aviso si vienen del wizard de activación
