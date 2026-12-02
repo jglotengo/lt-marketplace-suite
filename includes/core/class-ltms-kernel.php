@@ -1326,8 +1326,11 @@ final class LTMS_Core_Kernel {
                 $controller->register_routes();
             }
             // Dropi → KACHÉ: ingesta del feed diario (DropAnalytics → servidor).
+            // Registrar las rutas directamente aquí: añadir otra acción a
+            // rest_api_init desde dentro de este callback puede no ejecutarse
+            // (el hook ya está en iteración) y el endpoint quedaba en 404.
             if ( class_exists( 'LTMS_Business_Dropi_Feed_Ingest' ) ) {
-                LTMS_Business_Dropi_Feed_Ingest::init();
+                LTMS_Business_Dropi_Feed_Ingest::register_routes();
             }
         });
     }
