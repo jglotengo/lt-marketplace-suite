@@ -231,7 +231,7 @@ class LTMS_Redi_Order_Listener {
 
         global $wpdb;
         $commissions = $wpdb->get_results( $wpdb->prepare( // phpcs:ignore
-            "SELECT * FROM `{$wpdb->prefix}lt_redi_commissions` WHERE order_id = %d AND status = 'paid'",
+            "SELECT * FROM `{$wpdb->prefix}lt_redi_commissions` WHERE order_id = %d AND status IN ('paid','disputed')",
             $order_id
         ) );
 

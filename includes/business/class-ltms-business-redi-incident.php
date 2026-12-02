@@ -260,7 +260,7 @@ final class LTMS_Business_Redi_Incident {
                         COALESCE(metadata, '{}'),
                         '$.dispute_incident_id', %d,
                         '$.dispute_frozen_at', %s
-                    ) WHERE order_id = %d AND status = 'held'",
+                    ) WHERE order_id = %d AND status = 'paid'",
                     $incident_id,
                     LTMS_Utils::now_utc(),
                     $order_id
@@ -478,6 +478,35 @@ final class LTMS_Business_Redi_Incident {
                 'success' => false,
                 'message' => __( 'Error al actualizar el estado', 'ltms' ),
             ];
+        }
+
+        // FIN-REDI-02 FIX (2026-12-01): cuando el incidente se RESUELVE o CIERRA,
+        // unfreeze las comisiones 'disputed' del pedido de vuelta a 'paid' — el
+        // vendor era inocente (o el contracargo fue rechazado) y su comisión no
+        // debe quedar congelada para siempre. El on_order_cancelled ya excluye
+        // 'disputed' de la reversión (WHERE status = 'paid'), así que estas
+        // comisiones vuelven a ser reversibles por refunds futuros.
+        if ( in_array( $new_status, [ 'resolved', 'closed' ], true ) ) {
+            global $wpdb;
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+            $unfrozen = $wpdb->query( $wpdb->prepare(
+                "UPDATE `{$wpdb->prefix}lt_redi_commissions`
+                 SET status = 'paid',
+                     metadata = JSON_SET(
+                         COALESCE(metadata, '{}'),
+                         '$.dispute_resolved_at', %s,
+                         '$.dispute_incident_id', %d
+                     )
+                 WHERE order_id = %d AND status = 'disputed'",
+                $now,
+                $incident_id
+            ) );
+            if ( $unfrozen > 0 && class_exists( 'LTMS_Core_Logger' ) ) {
+                LTMS_Core_Logger::info(
+                    'REDI_COMMISSIONS_UNFROZEN',
+                    sprintf( 'Incidente #%d resuelto: %d comisiones disputed → paid.', $incident_id, $unfrozen )
+                );
+            }
         }
 
         // Notificar a ambas partes del cambio de estado.
