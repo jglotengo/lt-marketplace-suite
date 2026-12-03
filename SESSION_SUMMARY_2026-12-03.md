@@ -89,3 +89,36 @@ programadas duplicadas.
   todos `publish`, SKU `KCH-`, precios .900, ficha KACHÉ sin nombre de proveedor.
 - Sondas públicas de los nuevos: HTTP 200 + ficha correcta.
 - **Seguridad:** `KACHE/Token.txt` (PAT en texto plano) eliminado.
+
+## 8. Auditoría de precios (16 productos)
+
+Informe completo: `docs/dropi/AUDITORIA-PRECIOS-2026-12-03.md`. Cruce de costo del
+feed, precio Woo y precio público:
+
+- **R5 cumplida en los 16:** margen mínimo $20.000, promedio $49.338, máximo
+  $151.900; markup ≤ 3.00x; 16/16 con terminación .900 y stock > 50.
+- Precio público = precio Woo en los sondados, todos `InStock`.
+- Riesgos: 2 productos justo en el piso (22816, 22826), cobija en markup 3.00x
+  exacto, y 3 productos con PVP muy por encima del sugerido Dropi (cobija 2,8x,
+  Armario 2,5x, Aire Acondicionado 2,1x) → candidatos a revisar precio si no
+  convierten en 1-2 semanas.
+- Sync sano: 16 revisados, 0 despublicados, 0 errores, 0 ausencias.
+
+## 9. Diagnóstico de espacio en el PC (aclaración de imágenes)
+
+**Las imágenes NO pasan por el PC:** el snapshot solo guarda URLs; el SERVIDOR las
+descarga del bucket de Dropi y las aloja en su Media Library (hasta 5 por producto,
+bloqueando las que traen marca Dropi). El espacio del PC (~1,9 GB en
+`IKI/dropi-analytics`) se debe a:
+
+| Carpeta | Espacio | Contenido |
+|---|---|---|
+| `auth/` | 913 MB | Perfil de Chromium **+ `profile.bak` duplicado** (~450 MB c/u); caché ~420 MB |
+| `data/analysis/` | 662 MB | **45 PDFs de informes = 623 MB** (~14 MB c/u) + CSV/HTML/XLSX |
+| `data/suppliers/` | 280 MB | Snapshots JSON diarios desde octubre |
+
+- Liberables sin tocar nada funcional: **~1,2-1,4 GB** (perfil `.bak`, informes de
+  >14 días, snapshots de >30 días, caché del navegador con Chromium cerrado).
+- El usuario descartó la limpieza por ahora: **no se borró nada**.
+- Recomendación pendiente: política de retención de informes PDF y del perfil
+  duplicado (ver lección #244).

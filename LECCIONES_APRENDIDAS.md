@@ -5594,3 +5594,24 @@ deben ocultarse (con aviso), no mostrarse inertes. Validación client-side que e
    eliminar/deshabilitar la anterior en el mismo cambio. (2) Auditar
    `schtasks /query` (o cron) por tareas con el mismo script/horario. (3) Dejar
    una sola tarea duena del proceso y documentarla en el checkpoint.
+
+
+### Leccion #244: el espacio del PC no son las imagenes - artefactos sin retencion y perfiles duplicados
+
+1. **Caso real:** el usuario reporto que el portatil se estaba quedando sin
+   espacio y asumio que eran las imagenes de Dropi. En realidad las imagenes
+   nunca pasan por el PC (el snapshot guarda URLs; el servidor las descarga del
+   bucket S3 y las aloja en su Media Library). Los ~1,9 GB eran: (a) 45 PDFs de
+   informes diarios en `data/analysis` (~14 MB cada uno = 623 MB) generados sin
+   ninguna politica de retencion, (b) `auth/profile` + `auth/profile.bak`
+   duplicado (~450 MB cada uno) con ~420 MB de cache de Chromium, y (c) los
+   snapshots JSON diarios desde octubre (~280 MB).
+
+2. **Regla preventiva:** (1) Todo generador periodico de artefactos (PDF, Excel,
+   HTML, snapshots) necesita retencion definida desde el inicio (ej. conservar
+   14-30 dias); sin ella el disco se llena en meses. (2) Los backups manuales de
+   perfiles de navegador (`profile.bak`) hay que borrarlos una vez validada la
+   sesion, no dejarlos de forma permanente. (3) Antes de borrar para liberar
+   espacio, medir por carpeta y por tipo de archivo: el culpable real casi nunca
+   es lo que se asume. (4) La cache del navegador solo se borra con Chromium
+   cerrado; los informes y snapshots antiguos se pueden purgar en caliente.

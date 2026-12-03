@@ -315,6 +315,14 @@ Reglas del flujo:
   NO limita `--all` (solo `--refresh-config`); usar `--budget-min` para corridas
   acotadas. Crear secrets por API requiere la credencial GCM del dueno (el PAT
   fine-grained sin Administration devuelve 404) + `libsodium`.
+- Imagenes: el PC solo guarda URLs en los snapshots; el SERVIDOR las descarga del
+  bucket de Dropi y las aloja en su Media Library (`media_handle_sideload`, max 5
+  por producto, bloquea las que llevan marca Dropi). El espacio del PC NO son las
+  imagenes: son los PDFs de informes diarios (`data/analysis`, ~14 MB c/u, sin
+  retencion), el perfil Chromium duplicado (`auth/profile.bak`) y los snapshots
+  JSON acumulados. Ver leccion #244.
+- Auditoria de precios del catalogo: `docs/dropi/AUDITORIA-PRECIOS-2026-12-03.md`
+  (16 productos, R5 cumplida, riesgos de piso de margen y competitividad).
 - Tests del módulo (clases puras, SIN WP test suite — usar bootstrap mínimo):
   ```bash
   # bootstrap: vendor/autoload + includes/core/class-ltms-config.php +
