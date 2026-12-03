@@ -300,6 +300,21 @@ Reglas del flujo:
   `includes/admin/class-ltms-admin-dropi-order.php` (metabox despacho),
   `includes/admin/views/settings/section-dropi.php` (pestaña config).
 - Docs: `docs/dropi/` (REGLAS-DURAS, PLAN, INFORME, FEED-INGESTA, DIARIO dry-run).
+- Respaldo 24/7: `jglotengo/dropi-analytics` (privado), workflow
+  `.github/workflows/dropi-snapshot.yml`: snapshot diario 08:00 UTC (03:00 CO) con
+  login TOTP bajo Xvfb, cache de `data/` (historial para deltas), presupuesto
+  50 min (`--budget-min`) y rotacion por antiguedad. La PC sigue como principal
+  (tarea unica `DropAnalytics + KACHE Feed (diario)`, 07:00 y 19:00).
+  Secrets del repo: `DROPI_USUARIO`, `DROPI_CONTRASENA`, `DROPI_TOTP_SECRET`,
+  `KACHE_FEED_TOKEN`. Ver `docs/dropi/NOTA-2026-12-03.md`.
+- Tolerancia a feeds parciales: el refresh solo despublica tras
+  `ABSENCE_GRACE = 2` ausencias consecutivas (meta `_ltms_dropi_ausencias`); al
+  reaparecer el contador se reinicia y el re-publicado lo hace el discovery.
+  `push-kache-feed.ps1` omite feeds con 0 productos.
+- Scripts pwsh que deban correr en Actions: rutas con `/` (no `\\`), y `--max`
+  NO limita `--all` (solo `--refresh-config`); usar `--budget-min` para corridas
+  acotadas. Crear secrets por API requiere la credencial GCM del dueno (el PAT
+  fine-grained sin Administration devuelve 404) + `libsodium`.
 - Tests del módulo (clases puras, SIN WP test suite — usar bootstrap mínimo):
   ```bash
   # bootstrap: vendor/autoload + includes/core/class-ltms-config.php +

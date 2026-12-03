@@ -5498,3 +5498,99 @@ deben ocultarse (con aviso), no mostrarse inertes. Validación client-side que e
    el 403 real en segundos. (3) La cuenta correcta es la duena del repo o un
    colaborador con push: pedir al usuario que apruebe el dialogo GCM con esa cuenta
    una vez deja la credencial almacenada para los pushes siguientes.
+
+
+### Leccion #238: GitHub Actions efimero vs deltas de stock - sin historial persistente el feed sale vacio
+
+1. **Caso real:** el workflow del snapshot DropAnalytics corrio perfecto en CI
+   (login con TOTP bajo Xvfb, extraccion de proveedores, analisis, push al
+   endpoint), pero el feed llego con 0 productos. El analisis se basa en
+   `ventas = stock(anterior) - stock(hoy)`: el runner arranca sin `data/` y con
+   UN solo dia de snapshots no hay deltas, asi que `ranking_total` (y por ende
+   `productos`) queda vacio. En el PC el historial vive en disco entre corridas;
+   en Actions cada job es una maquina nueva.
+
+2. **Regla preventiva:** (1) Cualquier pipeline que haga analisis temporal en
+   Actions necesita persistir el historial: `actions/cache` con
+   `key: <prefijo>-${{ github.run_id }}` y `restore-keys: <prefijo>-` (restaura
+   el ultimo y guarda uno nuevo), o un branch/artefacto de datos. (2) Verificar
+   la persistencia con una segunda corrida: el log debe mostrar
+   `Cache restored from key` y el `SKIP` de lo ya capturado. (3) Un workflow
+   "verde" no implica datos utiles: validar el CONTENIDO del feed en el
+   servidor (fecha y cantidad de productos), no solo el estado del job.
+
+### Leccion #239: scripts PowerShell de Windows fallan en el runner Linux por rutas con backslash
+
+1. **Caso real:** `analyze.ps1` y `push-kache-feed.ps1` usaban
+   `Join-Path $root 'data\suppliers'`, `'dashboard\data.js'`, etc. En Windows
+   funciona; en el runner Ubuntu (pwsh 7) el backslash es un caracter mas del
+   nombre, el directorio `data\suppliers` no existe y el paso falla (o peor,
+   encuentra 0 archivos y genera un feed vacio).
+
+2. **Regla preventiva:** (1) En scripts que deban correr en Windows y Linux usar
+   separador `/` en TODOS los fragmentos de ruta (`Join-Path` lo respeta en
+   ambos). (2) Revisar tambien el dot-sourcing (`"$PSScriptRoot/tier.ps1"`) y
+   cualquier ruta armada con concatenacion. (3) Probar el script en el runner
+   real antes de confiar en el: el error solo aparece en Linux.
+
+### Leccion #240: no asumir la semantica de un flag - `--max` no limita `--all`
+
+1. **Caso real:** se preparo una corrida de prueba `--all --max 2` esperando
+   extraer 2 proveedores (~10 min). El log mostro 9+ proveedores y la corrida
+   llevaba 46 min. Leyendo el codigo: `--max` solo aplica a `--refresh-config` /
+   `--refresh-if-old` (recorte del universo al refrescar la lista); en modo
+   `--all` se ignora y se recorre toda la config (120 proveedores, ~9-11 h).
+
+2. **Regla preventiva:** (1) Antes de usar un flag en automatizacion, leer donde
+   se parsea y en que modo se aplica. (2) Para corridas acotadas implementar un
+   mecanismo explicito de tope (se agrego `--budget-min` con parada limpia entre
+   proveedores + rotacion por antiguedad). (3) Un test/ensayo debe fallar rapido:
+   si la prueba "corta" tarda como la completa, el supuesto esta mal.
+
+### Leccion #241: un feed parcial despublicaba el catalogo - tolerancia de ausencias
+
+1. **Caso real:** el refresh del modulo Dropi hacia `draft` cualquier producto
+   sincronizado que no apareciera en el feed en la PRIMERA corrida ("producto
+   desaparecido"). Con el respaldo en CI empujando feeds parciales (presupuesto
+   limitado), los 3 productos vivos se habrian caido esa misma noche.
+
+2. **Regla preventiva:** (1) Un feed generado por lotes/parciales no puede ser
+   tratado como catalogo completo: exigir N ausencias consecutivas antes de
+   despublicar (`ABSENCE_GRACE = 2` + meta contador) y reiniciar el contador
+   cuando el producto reaparece. (2) El re-publicado de un draft debe seguir a
+   cargo del discovery (que ya reactiva si sigue aprobado), no del refresh.
+   (3) Sumar una guarda en el empujador: nunca enviar un feed con 0 productos.
+   (4) Probar el ciclo completo en produccion: 1 ausencia sigue publish ->
+   2 ausencias draft -> feed restaurado + discovery publish con contador 0.
+
+### Leccion #242: PAT fine-grained con "select repositories" no ve repos nuevos; la credencial GCM del dueno si
+
+1. **Caso real:** el PAT fine-grained de `KACHE/Token.txt` creo y pusheo el repo
+   nuevo `dropi-analytics`, pero despues devolvia 404 en la API para ESE repo
+   (no estaba en la seleccion del token; el push habia usado la credencial GCM
+   del dueno). Ademas el token no tenia permiso Administration: no podia crear
+   Actions secrets. Con `git credential fill` (usuario jglotengo) se obtuvo la
+   credencial con acceso completo y se crearon los 4 secrets por API sellando
+   cada valor con `libsodium` (`crypto_box_seal` + public-key del repo).
+
+2. **Regla preventiva:** (1) Un fine-grained PAT con "Only select repositories"
+   no accede a repos creados despues aunque el PAT los haya creado via API; hay
+   que agregarlos o usar "All repositories". (2) Para operaciones de
+   administracion (secrets, workflows, dispatch) verificar primero la credencial
+   que SI funciona: `git credential fill` con el dueno del repo. (3) Los secrets
+   no se pueden leer; para verificar que existen, listar NOMBRES por API
+   (si el usuario los creo en otro repo, la lista sale vacia). (4) Cifrar con la
+   public-key del repo al crear secrets por API (nunca enviar valores en claro).
+
+### Leccion #243: dos tareas programadas equivalentes a la misma hora se pisan (perfil de Chromium en uso)
+
+1. **Caso real:** el PC tenia `DropAnalytics Rutina Diaria` (desde octubre,
+   `RUN-AUTO.bat`) y `DropAnalytics + KACHE Feed (diario)` (diciembre,
+   `RUN-AUTO-KACHE.bat`, que ya ejecuta `RUN-AUTO.bat` + push). Ambas a las 07:00
+   y 19:00: dos Chromium con el mismo perfil -> "perfil en uso", corridas que se
+   cortan o se solapan sin necesidad.
+
+2. **Regla preventiva:** (1) Al agregar automatizacion que envuelve a otra,
+   eliminar/deshabilitar la anterior en el mismo cambio. (2) Auditar
+   `schtasks /query` (o cron) por tareas con el mismo script/horario. (3) Dejar
+   una sola tarea duena del proceso y documentarla en el checkpoint.

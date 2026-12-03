@@ -100,6 +100,10 @@
       `IKI/dropi-analytics/scripts/push-kache-feed.ps1`. Guía: `FEED-INGESTA.md`.
 - [x] Cargar whitelist de proveedores verificados (R6): `205895,2498` en el servidor.
 - [x] `get_feed()` fusiona productos + rankings (tier). Sin esto: 0 aprobados.
+- [x] Respaldo del snapshot en GitHub Actions (2026-12-03): workflow diario
+      03:00 CO en `jglotengo/dropi-analytics` con login TOTP bajo Xvfb, cache del
+      historial (`data/`), presupuesto 50 min y rotación por antigüedad. La PC
+      sigue como principal; el CI cubre cuando está apagada.
 
 ### Fase 2 — Publicación controlada (semana 2) — ✅ INICIADA EN PRODUCCIÓN (2026-12-02)
 - [x] Dry-run local del motor sobre el feed real con `bin/dropi-dryrun.php`
@@ -109,6 +113,9 @@
       `max_publish_per_run=3`): PROTECTOR OFERTA $104.900, Vitaldrops $84.900,
       cobija PINA WI $83.900 — ficha KACHÉ, SKU `KCH-`, foto real, sin proveedor.
 - [x] Validar en KACHE: foto, precio, stock, ficha, tiempo de sideload de imágenes.
+- [x] Tolerancia a feeds parciales (2026-12-03): `ABSENCE_GRACE = 2` en el sync
+      (no despublica a la primera ausencia; reinicio al reaparecer). Habilita el
+      respaldo con feeds parciales sin tumbar el catálogo.
 - [ ] Escalar a `max_publish_per_run = 10` para publicar el resto de los aprobados.
 - [ ] Recalibrar R5 con CPA real (Meta/TikTok) y flete real por cotizador.
 
