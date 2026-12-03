@@ -116,7 +116,8 @@
 - [x] Tolerancia a feeds parciales (2026-12-03): `ABSENCE_GRACE = 2` en el sync
       (no despublica a la primera ausencia; reinicio al reaparecer). Habilita el
       respaldo con feeds parciales sin tumbar el catálogo.
-- [ ] Escalar a `max_publish_per_run = 10` para publicar el resto de los aprobados.
+- [x] Escalar a `max_publish_per_run = 10` (2026-12-03): discovery forzado publicó
+      13 productos nuevos (16 vivos en total), todos con ficha KACHÉ y precio .900.
 - [ ] Recalibrar R5 con CPA real (Meta/TikTok) y flete real por cotizador.
 
 ### Fase 3 — Medición y calibración (semanas 3–6)

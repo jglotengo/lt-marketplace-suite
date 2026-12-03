@@ -80,3 +80,12 @@ Registradas en `LECCIONES_APRENDIDAS.md` como **#238–#243**: runner efímero v
 deltas, rutas Windows en pwsh/Linux, semántica real de `--max`, feeds parciales vs
 despublicación, alcance del PAT fine-grained + secrets por API, y tareas
 programadas duplicadas.
+
+## 7. Escalado de publicación (aprobado por el usuario)
+
+- `ltms_dropi_max_publish_per_run = 10` en el servidor (antes 3).
+- Discovery forzado: **171 candidatos → 20 aprobados → 10 publicados**, 0 errores.
+- Catálogo resultante: **16 productos vivos** (13 nuevos + los 3 de validación),
+  todos `publish`, SKU `KCH-`, precios .900, ficha KACHÉ sin nombre de proveedor.
+- Sondas públicas de los nuevos: HTTP 200 + ficha correcta.
+- **Seguridad:** `KACHE/Token.txt` (PAT en texto plano) eliminado.
