@@ -31,6 +31,9 @@ class LTMS_Business_Dropi_Sync {
 	/** Prefijo de metas de trazabilidad. */
 	public const META_PREFIX = '_ltms_dropi_';
 
+	/** Feeds consecutivos sin el producto antes de despublicarlo (tolera feeds parciales). */
+	public const ABSENCE_GRACE = 2;
+
 	/** Option con el resumen de la última corrida. */
 	public const OPTION_LAST_RUN = 'ltms_dropi_last_run';
 
@@ -201,16 +204,26 @@ class LTMS_Business_Dropi_Sync {
 
 			if ( null === $dropi ) {
 				// El proveedor lo sacó del catálogo: despublicar por seguridad.
-				if ( 'publish' === $producto->get_status() ) {
+				// Tolerancia a feeds parciales: solo despublicar tras N ausencias consecutivas.
+				$ausencias = (int) $producto->get_meta( self::META_PREFIX . 'ausencias' ) + 1;
+				$producto->update_meta_data( self::META_PREFIX . 'ausencias', $ausencias );
+				if ( $ausencias >= self::ABSENCE_GRACE && 'publish' === $producto->get_status() ) {
 					$producto->set_status( 'draft' );
-					$producto->set_meta( self::META_PREFIX . 'despublicado_motivo', 'producto_desaparecido' );
-					$producto->save();
+					$producto->update_meta_data( self::META_PREFIX . 'despublicado_motivo', 'producto_desaparecido' );
 					$resumen['despublicados']++;
+					self::log( 'warning', 'DROPI_GONE', sprintf( 'Producto %s despublicado tras %d feeds sin aparecer', $dropi_id, $ausencias ), [ 'dropi_id' => $dropi_id ] );
 				}
+				$producto->save();
 				continue;
 			}
 
 			$cambio = false;
+
+			// Reapareció en el feed: reiniciar contador de ausencias.
+			if ( (int) $producto->get_meta( self::META_PREFIX . 'ausencias' ) > 0 ) {
+				$producto->update_meta_data( self::META_PREFIX . 'ausencias', 0 );
+				$cambio = true;
+			}
 
 			// Stock: despublicar si cae por debajo del mínimo.
 			if ( null !== $dropi['stock'] ) {
@@ -290,6 +303,7 @@ class LTMS_Business_Dropi_Sync {
 			// Ya publicado: solo reactivar si estaba en draft y sigue aprobado.
 			if ( 'publish' !== $existente->get_status() ) {
 				$existente->set_status( 'publish' );
+				$existente->update_meta_data( self::META_PREFIX . 'ausencias', 0 );
 				$existente->update_meta_data( self::META_PREFIX . 'synced_at', gmdate( 'Y-m-d H:i:s' ) );
 				$existente->save();
 			}
