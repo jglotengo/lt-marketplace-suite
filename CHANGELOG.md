@@ -4,6 +4,18 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] - 2026-12-03
+
+### Fixed - `DROPI-FEED-GRACE-2026-12-03` (tolera feeds parciales)
+
+> El refresh despublicaba un producto en la primera ausencia del feed. Ahora exige 2
+> ausencias consecutivas (`ABSENCE_GRACE = 2`, meta `_ltms_dropi_ausencias`), reinicia
+> el contador cuando el producto reaparece y el re-publicado sigue a cargo del discovery.
+> Verificado E2E en produccion (publish -> ausencias=1 sigue publish -> ausencias=2 draft
+> -> feed restaurado + discovery = publish con contador 0). Habilita el respaldo del
+> snapshot en GitHub Actions con feeds parciales sin afectar el catalogo. Ver
+> docs/dropi/NOTA-2026-12-03.md.
+
 ## [Unreleased] — 2026-12-01
 
 ### Fixed — `VENDOR-PANEL-AUDIT-2026-12-01` (auditoría del panel de vendedor submenu por submenu)
