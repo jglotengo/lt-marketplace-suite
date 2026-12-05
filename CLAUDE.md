@@ -29,7 +29,7 @@ Eres un Desarrollador WordPress Senior Full-Stack especializado en el plugin `lt
 
 **Stack:** PHP 8.1+, WordPress 6.3+ (mínimo declarado 6.0), WooCommerce 8.0+ (mínimo declarado 7.0, tested up to 8.9), MySQL 8.0, jQuery/AJAX, SiteGround (hosting compartido)
 
-**Versión actual del plugin:** `2.9.438` (ver cabecera de `lt-marketplace-suite.php` y `CHANGELOG.md`). Hay 40+ ciclos históricos de auditoría; el lote financiero está desplegado y el backlog DR2 restante está aplicado localmente con segunda revisión aprobada. La documentación CSP es de compatibilidad con WordPress, no una CSP estricta basada en nonces. La validación SiteGround del lote 2.9.438 se registra en `QA_REPORT.md` §0.37 y en el checkpoint principal.
+**Versión actual del plugin:** `2.9.438` (ver cabecera de `lt-marketplace-suite.php` y `CHANGELOG.md`). Hay 40+ ciclos históricos de auditoría; el lote financiero está desplegado y el backlog DR2 restante está aplicado y desplegado con segunda revisión aprobada. La documentación CSP es de compatibilidad con WordPress, no una CSP estricta basada en nonces. El lote 2.9.438 está desplegado y validado en SiteGround; evidencia en `QA_REPORT.md` §0.37 y en el checkpoint principal.
 
 **Design system "Plaza Viva" (v2.9.178+):** Foundation de CSS/JS para los 9 templates nativos WC. Activado en producción vía `LTMS_Native_Templates` (template_include override). Assets: `assets/css/ltms-plaza-viva.css` (724 líneas) + `assets/js/ltms-plaza-viva.js` (647 líneas). Templates nativos: single-product, home, archive, cart, checkout, order-tracking, vendor-store, help-center, content-product. Plan completo en `PLAN_IMPLEMENTACION_PLAZA_VIVA.md`.
 

@@ -48,8 +48,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ### Fixed — `DR2-BACKLOG-2026-12-05` (seguridad, cifrado y hardening restante)
 
 > Versión **2.9.438**. Suite local **5,602 tests / 12,987 assertions / 3 skipped** — OK.
-> Re-revisión independiente aprobada, sin P0/P1 restantes; validación SiteGround pendiente.
+> Re-revisión independiente aprobada, sin P0/P1 restantes. Deploy: `8db23681`.
 > Tras merge con Dropi: **5,669 tests / 13,184 assertions / 3 skipped** — OK.
+> SiteGround: **5,669 tests / 13,176 assertions / 3 skipped** — OK; plugin 2.9.438 activo,
+> cuatro tokens rotados, artefactos legacy eliminados y sondas HTTP/financieras correctas.
 >
 > - Tokens operativos fuera del código, QA embebido y auto-escritor eliminados; PAT sin
 >   persistencia en `origin`. Settings conserva secretos al re-guardar y cifra plaintext legacy.

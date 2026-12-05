@@ -4,14 +4,14 @@
 **Report Date:** 2026-12-05
 **Environment:** Ubuntu 22.04 · PHP 8.2 · MySQL 8.0 · WordPress 6.3+ · WooCommerce 8.0+
 **Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05)
-**Commits:** 1,600+ (plugin 2.9.438; backlog DR2 preparado para commit; validación SiteGround pendiente)
+**Commits:** `457e986c` (DR2) + `8db23681` (merge Dropi), ambos en `origin/main` y desplegados; cierre documental posterior.
 **Audits completed:** 40+ ciclos históricos; lote financiero y backlog DR2 revisados en dos pasadas independientes.
 
 ---
 
 ## 0.37. v2.9.438 — DR2-BACKLOG-2026-12-05 (seguridad, cifrado y hardening restante)
 
-**Scope:** cierre local del backlog DR2 restante y de los 8 P1 detectados por la primera segunda revisión. No se declara todavía el despliegue: la rotación efectiva de tokens y la validación SiteGround se registran al completarlas.
+**Scope:** backlog DR2 restante y los 8 P1 detectados por la primera segunda revisión, ya corregidos, desplegados en `8db23681` y verificados en SiteGround.
 
 ### Correcciones verificadas
 
@@ -29,9 +29,17 @@
 - Re-revisión independiente: **APROBADO**, sin P0/P1 restantes en los cambios. Los P2 posteriores de estado Deprisa y cliente QA legacy también fueron corregidos.
 - Inventario SSH previo: `bkr_postmeta` = **InnoDB**; `ltms-qa.php`, `deploy/ltms-qa.php` y `ltms-boot-patch.php` presentes en producción para eliminar en el deploy. Tokens OPcache/force-update/QA KYC: ausentes; deploy/GitHub: definidos (sin imprimir valores).
 
-### Pendiente operativo al redactar esta sección
+### Despliegue y validación SiteGround
 
-Rotar los cuatro tokens operativos sin exponer valores, desplegar 2.9.438, eliminar artefactos legacy, ejecutar lint/recarga/cache flush/suite SiteGround y comprobar `error_log`. No se ejecutarán payouts ni mutaciones financieras de prueba.
+- Commit desplegado: **`8db23681`**, con `457e986c` y los 14 commits Dropi integrados mediante merge normal. Push a `origin/main`: correcto. Plugin **2.9.438 activo** y working tree del servidor limpio.
+- Rotados `LTMS_DEPLOY_TOKEN`, `LTMS_OPCACHE_FLUSH_TOKEN`, `LTMS_FORCE_UPDATE_TOKEN` y `LTMS_QA_KYC_TOKEN` con valores aleatorios en `wp-config.php`; todos figuran definidos. `LTMS_GH_TOKEN` existente se conservó. Ningún valor se imprimió ni quedó en Git.
+- Webhook raíz sincronizado; `ltms-qa.php`, `ltms-boot-patch.php` y `deploy/ltms-qa.php`: **ausentes**. `origin` no contiene credenciales. OPcache limpiado y cache flush correcto.
+- Clases PII/ReDi/Openpay MX/Stripe y `encrypt_pii_on_add`: presentes. Roundtrip v2/GCM: **CRYPT=OK**. `GET_LOCK`/`RELEASE_LOCK`: **1/1**; `bkr_postmeta`: InnoDB.
+- Suite SiteGround: **5,669 tests / 13,176 assertions / 3 skipped — OK**. Lint de los archivos críticos desplegados: sin errores.
+- HTTP: home **200**, deploy webhook **403**, OPcache flush **403**, QA legacy **404**, Dropi feed POST **401** (endpoint desplegado, no 404).
+- Payouts `pending/processing/approved`: **0**. Hold `id=6` sigue `held`, vendor 261, order 22192, amount 130.50. No se ejecutaron pagos, payouts ni mutaciones financieras de prueba.
+- Incidencia externa: la recarga WP-CLI encontró `assert()` deshabilitado en `Code_Snippets\REST_API`; LTMS quedó activo y las sondas posteriores usaron `--skip-plugins=code-snippets`. No se modificó ese plugin fuera de alcance. Los filtros de logs posteriores no mostraron errores LTMS.
+- P2 no bloqueantes que quedan en backlog: starvation potencial del cleanup LIMIT 200, rate limits basados en transients no atómicos y compatibilidad externa Code Snippets/WP-CLI.
 
 ---
 
