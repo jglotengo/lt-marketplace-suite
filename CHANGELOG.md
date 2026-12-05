@@ -1,4 +1,4 @@
-﻿# Changelog — LT Marketplace Suite
+# Changelog — LT Marketplace Suite
 
 All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
@@ -49,6 +49,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 > Versión **2.9.438**. Suite local **5,602 tests / 12,987 assertions / 3 skipped** — OK.
 > Re-revisión independiente aprobada, sin P0/P1 restantes; validación SiteGround pendiente.
+> Tras merge con Dropi: **5,669 tests / 13,184 assertions / 3 skipped** — OK.
 >
 > - Tokens operativos fuera del código, QA embebido y auto-escritor eliminados; PAT sin
 >   persistencia en `origin`. Settings conserva secretos al re-guardar y cifra plaintext legacy.
@@ -66,6 +67,18 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 > limpio y logs sin errores. Suite en SiteGround: **5,637 tests / 13,045 assertions /
 > 3 skipped — OK**. Triggers wallet/audit: 0. Payouts pendientes: 0. Hold id=6 intacto.
 > No se ejecutaron desembolsos reales ni se forzó el cron. Detalle en QA_REPORT §0.36.
+
+## [Unreleased] - 2026-12-03
+
+### Fixed - `DROPI-FEED-GRACE-2026-12-03` (tolera feeds parciales)
+
+> El refresh despublicaba un producto en la primera ausencia del feed. Ahora exige 2
+> ausencias consecutivas (`ABSENCE_GRACE = 2`, meta `_ltms_dropi_ausencias`), reinicia
+> el contador cuando el producto reaparece y el re-publicado sigue a cargo del discovery.
+> Verificado E2E en produccion (publish -> ausencias=1 sigue publish -> ausencias=2 draft
+> -> feed restaurado + discovery = publish con contador 0). Habilita el respaldo del
+> snapshot en GitHub Actions con feeds parciales sin afectar el catalogo. Ver
+> docs/dropi/NOTA-2026-12-03.md.
 
 ## [Unreleased] — 2026-12-01
 
@@ -300,6 +313,48 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 >   verificada: correcta por diseño.
 >
 > Tests: PayoutSchedulerTest +2 (fee ≥ monto rechaza; fee < monto no-regresión).
+### Added — Dropi → KACHÉ (robot de publicación)
+
+- `LTMS_Business_Dropi_Brand`: capa de marca KACHÉ — ficha HTML con la voz de la
+  marca (envío con guía de rastreo, garantía, retracto Ley 1480 de 2011) y SKU propio
+  de la tienda `{prefijo}-{id_dropi}` (`KCH-88001`). Configurable con
+  `ltms_dropi_brand_name`, `ltms_dropi_tagline` y `ltms_dropi_sku_prefix`.
+  Texto dinámico siempre escapado (nunca se inyecta HTML del proveedor).
+  `LTMS_Business_Dropi_Sync::publish_product()` publica ahora la ficha de marca y el
+  SKU (omitiendo SKUs duplicados). Tests: `tests/unit/DropiBrandTest.php` (12 tests).
+- Pestaña **"Dropi → KACHÉ"** en `LT Marketplace > Configuración`: UI para las ~23
+  claves del robot (`ltms_dropi_*`) que antes solo eran editables en BD/wp-config:
+  fuente de datos (feed URL, token BFF cifrado, proveedores, whitelist), publicación
+  (modo, tiers, dry-run, máx. por corrida), márgenes/precios (R5) y marca. Los flags
+  booleanos se normalizan a `1`/`0` para el cast `(bool)` del motor.
+- `LTMS_Business_Dropi_Feed_Ingest`: endpoint REST de ingesta del feed diario
+  `POST /wp-json/ltms/v1/dropi/feed` (header `X-LTMS-Feed-Token`). DropAnalytics
+  (PC local, único con 2FA TOTP) empuja el snapshot y el servidor lo persiste en
+  `{uploads}/ltms-dropi/feed.json` (escritura atómica, máx. 10 MB, JSON
+  re-serializado). Token compartido guardado cifrado (UI) o vía constante
+  `LTMS_DROPI_FEED_TOKEN`; fail-closed sin token; `ltms_dropi_feed_url` se
+  autoconfigura con la ruta del archivo si estaba vacía. Registrado en el Kernel
+  (`boot_rest_api`). Tests: `tests/unit/DropiFeedIngestTest.php` (16 tests).
+  Script de empuje: `bin/push-dropi-feed.ps1`. Guía: `docs/dropi/FEED-INGESTA.md`.
+- `LTMS_Business_Dropi_Rules::merge_feed_products()` + `LTMS_Api_Dropi::get_feed()`:
+  fusiona `productos` + `ranking_hoy` + `ranking_total` del feed (los rankings
+  aportan `tier`/`vendidas_dia`, imprescindibles para R4). Sin esto el discovery
+  en producción evaluaba 100 candidatos y aprobaba 0 (todo sin tier); ahora
+  171 candidatos → 20 aprobados, idéntico al dry-run local. +4 tests (38 total).
+- `LTMS_Business_Dropi_Brand`: la ficha pública ya no revela el nombre del
+  proveedor Dropi (solo "proveedor aliado verificado"); el nombre queda solo en
+  metas internas. +1 test (13 total).
+- `LTMS_Admin_Dropi_Order`: metabox **"Despacho Dropi (KACHÉ)"** en pedidos
+  (clásico + HPOS): por cada ítem Dropi muestra ID Dropi, proveedor (ID + nombre +
+  enlace), costo unitario y margen neto; y caja **"Origen Dropi"** en la edición
+  del producto (ID, proveedor, costo, margen, markup, tier, fecha de sync).
+- **Go-live 2026-12-02**: 3 productos publicados en producción verificados en la
+  web pública (precio .900, foto real, ficha KACHÉ sin proveedor, SKU `KCH-`):
+  PROTECTOR OFERTA ($104.900), Vitaldrops ($84.900), cobija PINA WI ($83.900).
+  Pipeline completo operativo: push diario del feed (tarea Windows 07:00/19:00),
+  endpoint de ingesta con token, crons Dropi programados, ping HTTP a wp-cron.php
+  cada 5 min. Config: dry_run=0, portafolio, tiers S,A,B, whitelist 205895/2498,
+  max_publish_per_run=3 (lote de validación).
 
 ## [Unreleased] — 2026-11-26
 

@@ -24,7 +24,8 @@
 ### Verificación local y revisión
 
 - Subconjuntos de seguridad/cifrado/metadata/ReDi/backorders: verdes.
-- Suite completa local: **5,602 tests / 12,987 assertions / 3 skipped — OK**.
+- Suite completa local antes del merge: **5,602 tests / 12,987 assertions / 3 skipped — OK**.
+- Tras integrar `origin/main` con Dropi y resolver dos conflictos aditivos: **5,669 tests / 13,184 assertions / 3 skipped — OK**.
 - Re-revisión independiente: **APROBADO**, sin P0/P1 restantes en los cambios. Los P2 posteriores de estado Deprisa y cliente QA legacy también fueron corregidos.
 - Inventario SSH previo: `bkr_postmeta` = **InnoDB**; `ltms-qa.php`, `deploy/ltms-qa.php` y `ltms-boot-patch.php` presentes en producción para eliminar en el deploy. Tokens OPcache/force-update/QA KYC: ausentes; deploy/GitHub: definidos (sin imprimir valores).
 

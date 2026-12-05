@@ -293,6 +293,51 @@ Reglas del flujo:
   haber cambiado en SG).
 
 ---
-Regla madre: generar código ya no es el cuello de botella — verificar que hace lo que
+
+## Módulo Dropi → KACHÉ (robot de publicación)
+- Componentes: `includes/api/class-ltms-api-dropi.php` (BFF + FEED),
+  `includes/business/class-ltms-business-dropi-{rules,sync,cron,brand,feed-ingest}.php`,
+  `includes/admin/class-ltms-admin-dropi-order.php` (metabox despacho),
+  `includes/admin/views/settings/section-dropi.php` (pestaña config).
+- Docs: `docs/dropi/` (REGLAS-DURAS, PLAN, INFORME, FEED-INGESTA, DIARIO dry-run).
+- Respaldo 24/7: `jglotengo/dropi-analytics` (privado), workflow
+  `.github/workflows/dropi-snapshot.yml`: snapshot diario 08:00 UTC (03:00 CO) con
+  login TOTP bajo Xvfb, cache de `data/` (historial para deltas), presupuesto
+  50 min (`--budget-min`) y rotacion por antiguedad. La PC sigue como principal
+  (tarea unica `DropAnalytics + KACHE Feed (diario)`, 07:00 y 19:00).
+  Secrets del repo: `DROPI_USUARIO`, `DROPI_CONTRASENA`, `DROPI_TOTP_SECRET`,
+  `KACHE_FEED_TOKEN`. Ver `docs/dropi/NOTA-2026-12-03.md`.
+- Tolerancia a feeds parciales: el refresh solo despublica tras
+  `ABSENCE_GRACE = 2` ausencias consecutivas (meta `_ltms_dropi_ausencias`); al
+  reaparecer el contador se reinicia y el re-publicado lo hace el discovery.
+  `push-kache-feed.ps1` omite feeds con 0 productos.
+- Scripts pwsh que deban correr en Actions: rutas con `/` (no `\\`), y `--max`
+  NO limita `--all` (solo `--refresh-config`); usar `--budget-min` para corridas
+  acotadas. Crear secrets por API requiere la credencial GCM del dueno (el PAT
+  fine-grained sin Administration devuelve 404) + `libsodium`.
+- Imagenes: el PC solo guarda URLs en los snapshots; el SERVIDOR las descarga del
+  bucket de Dropi y las aloja en su Media Library (`media_handle_sideload`, max 5
+  por producto, bloquea las que llevan marca Dropi). El espacio del PC NO son las
+  imagenes: son los PDFs de informes diarios (`data/analysis`, ~14 MB c/u, sin
+  retencion), el perfil Chromium duplicado (`auth/profile.bak`) y los snapshots
+  JSON acumulados. Ver leccion #244.
+- Auditoria de precios del catalogo: `docs/dropi/AUDITORIA-PRECIOS-2026-12-03.md`
+  (16 productos, R5 cumplida, riesgos de piso de margen y competitividad).
+- Tests del módulo (clases puras, SIN WP test suite — usar bootstrap mínimo):
+  ```bash
+  # bootstrap: vendor/autoload + includes/core/class-ltms-config.php +
+  #   includes/business/class-ltms-business-dropi-{brand,rules,feed-ingest}.php
+  ./vendor/bin/phpunit --bootstrap <bootstrap-minimo.php> tests/unit/DropiRulesTest.php
+  ./vendor/bin/phpunit --bootstrap <bootstrap-minimo.php> tests/unit/DropiBrandTest.php
+  ./vendor/bin/phpunit --bootstrap <bootstrap-minimo.php> tests/unit/DropiFeedIngestTest.php
+  ```
+  (DropiRulesTest 38, DropiBrandTest 13, DropiFeedIngestTest 16 — ver `LECCIONES_APRENDIDAS.md` #233-237.)
+- Verificación de deploy del módulo: NO fiarse del estado del workflow (deploy.yml
+  sale 0 siempre). Sonda real: `POST /wp-json/ltms/v1/dropi/feed` debe responder
+  401 (no 404) si el endpoint está desplegado; `wp option get ltms_dropi_last_run`
+  para ver el último discovery.
+
+---
+Regla madre: generar código ya no es el cuello de botella - verificar que hace lo que
 dice hacer sí lo es. Cada regla de este documento mueve esa verificación al momento en
 que el cambio se propone, no a cuando alguien lo descubre roto en producción.

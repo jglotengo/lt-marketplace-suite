@@ -921,6 +921,11 @@ final class LTMS_Core_Kernel {
         }
         // LTMS_Customs_Calculator is invoked on-demand by Order_Split
         // and Checkout_Handler — no boot-time initialisation needed.
+
+        // Dropi → KACHE: sincronización automática de productos (reglas duras)
+        if ( class_exists( 'LTMS_Business_Dropi_Cron' ) ) {
+            LTMS_Business_Dropi_Cron::init();
+        }
     }
 
     /**
@@ -1196,6 +1201,10 @@ final class LTMS_Core_Kernel {
         if ( class_exists( 'LTMS_Admin_Settings' ) ) {
             LTMS_Admin_Settings::init();
         }
+        // Dropi → KACHÉ: panel de despacho en pedidos y origen en productos.
+        if ( class_exists( 'LTMS_Admin_Dropi_Order' ) ) {
+            LTMS_Admin_Dropi_Order::init();
+        }
         if ( class_exists( 'LTMS_Admin_Payouts' ) ) {
             LTMS_Admin_Payouts::init();
         }
@@ -1319,6 +1328,13 @@ final class LTMS_Core_Kernel {
             if ( class_exists( 'LTMS_Core_REST_Controller' ) ) {
                 $controller = new LTMS_Core_REST_Controller();
                 $controller->register_routes();
+            }
+            // Dropi → KACHÉ: ingesta del feed diario (DropAnalytics → servidor).
+            // Registrar las rutas directamente aquí: añadir otra acción a
+            // rest_api_init desde dentro de este callback puede no ejecutarse
+            // (el hook ya está en iteración) y el endpoint quedaba en 404.
+            if ( class_exists( 'LTMS_Business_Dropi_Feed_Ingest' ) ) {
+                LTMS_Business_Dropi_Feed_Ingest::register_routes();
             }
         });
     }
