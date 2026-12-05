@@ -52,6 +52,10 @@ final class CronReliabilityTest extends LTMS_Unit_Test_Case {
             $this->scheduled[] = [ 'timestamp' => $timestamp, 'recurrence' => $recurrence, 'hook' => $hook ];
             return true;
         } );
+        Functions\when( 'wp_schedule_single_event' )->alias( function( int $timestamp, string $hook ): bool {
+            $this->scheduled[] = [ 'timestamp' => $timestamp, 'recurrence' => 'single', 'hook' => $hook ];
+            return true;
+        } );
         Functions\when( 'wp_unschedule_event' )->alias( function( int $timestamp, string $hook ): bool {
             $this->unscheduled[] = $hook;
             return true;
@@ -93,11 +97,12 @@ final class CronReliabilityTest extends LTMS_Unit_Test_Case {
         $hooks = array_column( $this->scheduled, 'hook' );
         $this->assertSame( [ 'ltms_monthly_cron', 'ltms_yearly_cron' ], $hooks );
         foreach ( $this->scheduled as $event ) {
+            $this->assertSame( 'single', $event['recurrence'], 'No usar recurrencia fija 30/365 días.' );
             $this->assertGreaterThan( time(), $event['timestamp'], 'Self-heal no debe disparar backlog inmediato.' );
         }
     }
 
-    public function test_compliance_self_heal_replaces_past_yearly_event_without_backlog(): void {
+    public function test_compliance_self_heal_preserves_currently_due_event(): void {
         Functions\when( 'wp_next_scheduled' )->alias(
             fn( string $hook ): int|bool => $hook === 'ltms_yearly_cron' ? time() - 60 : false
         );
@@ -105,13 +110,78 @@ final class CronReliabilityTest extends LTMS_Unit_Test_Case {
         $method->setAccessible( true );
         $method->invoke( null );
 
-        $this->assertContains( 'ltms_yearly_cron', $this->unscheduled );
+        $this->assertNotContains( 'ltms_yearly_cron', $this->unscheduled, 'Una ocurrencia debida debe ejecutarse, no cancelarse.' );
         $yearly = array_values( array_filter(
             $this->scheduled,
             fn( array $event ): bool => $event['hook'] === 'ltms_yearly_cron'
         ) );
-        $this->assertCount( 1, $yearly );
-        $this->assertGreaterThan( time(), $yearly[0]['timestamp'] );
+        $this->assertCount( 0, $yearly, 'Tampoco duplicar el evento que ya está debido.' );
+    }
+
+    public function test_compliance_requeue_callbacks_schedule_next_calendar_boundaries(): void {
+        \LTMS_Core_Cron_Manager::reschedule_monthly_cron();
+        \LTMS_Core_Cron_Manager::reschedule_yearly_cron();
+
+        $this->assertCount( 2, $this->scheduled );
+        $this->assertSame( [ 'ltms_monthly_cron', 'ltms_yearly_cron' ], array_column( $this->scheduled, 'hook' ) );
+        foreach ( $this->scheduled as $event ) {
+            $this->assertSame( 'single', $event['recurrence'] );
+            $this->assertGreaterThan( time(), $event['timestamp'] );
+        }
+    }
+
+    public function test_compliance_migrates_future_recurring_event_to_single_event(): void {
+        $next_available = true;
+        Functions\when( 'wp_next_scheduled' )->alias(
+            function() use ( &$next_available ): int|bool { return $next_available ? time() + 100000 : false; }
+        );
+        Functions\when( 'wp_unschedule_event' )->alias( function( int $timestamp, string $hook ) use ( &$next_available ): bool {
+            $next_available = false;
+            $this->unscheduled[] = $hook;
+            return true;
+        } );
+        $method = new \ReflectionMethod( \LTMS_Core_Cron_Manager::class, 'schedule_compliance_jobs' );
+        $method->setAccessible( true );
+        $method->invoke( null );
+
+        $this->assertNotEmpty( $this->unscheduled, 'La recurrencia fija heredada debe migrarse una vez.' );
+        $this->assertNotEmpty( $this->scheduled );
+        $this->assertSame( 'single', $this->scheduled[0]['recurrence'] );
+        $this->assertGreaterThan( time(), $this->scheduled[0]['timestamp'] );
+    }
+
+    public function test_requeue_replaces_wordpress_recurring_successor(): void {
+        $next_available = true;
+        Functions\when( 'wp_next_scheduled' )->alias(
+            function() use ( &$next_available ): int|bool { return $next_available ? time() + 100000 : false; }
+        );
+        Functions\when( 'wp_unschedule_event' )->alias( function( int $timestamp, string $hook ) use ( &$next_available ): bool {
+            $next_available = false;
+            $this->unscheduled[] = $hook;
+            return true;
+        } );
+
+        \LTMS_Core_Cron_Manager::reschedule_yearly_cron();
+
+        $this->assertContains( 'ltms_yearly_cron', $this->unscheduled );
+        $this->assertCount( 1, $this->scheduled );
+        $this->assertSame( 'single', $this->scheduled[0]['recurrence'] );
+    }
+
+    public function test_failed_unschedule_does_not_mark_migration_or_duplicate(): void {
+        $migration_values = [];
+        Functions\when( 'wp_next_scheduled' )->justReturn( time() + 100000 );
+        Functions\when( 'wp_unschedule_event' )->justReturn( false );
+        Functions\when( 'update_option' )->alias( function( string $key, mixed $value ) use ( &$migration_values ): bool {
+            $migration_values[] = $value;
+            return true;
+        } );
+        $method = new \ReflectionMethod( \LTMS_Core_Cron_Manager::class, 'schedule_compliance_jobs' );
+        $method->setAccessible( true );
+        $method->invoke( null );
+
+        $this->assertSame( [], $this->scheduled, 'No duplicar eventos cuando el recurrente no se pudo eliminar.' );
+        $this->assertNotContains( 2, $migration_values, 'La migración fallida no puede marcarse como v2.' );
     }
 
     public function test_legacy_orphan_hooks_are_unscheduled_on_init(): void {

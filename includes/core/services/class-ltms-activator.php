@@ -593,14 +593,16 @@ final class LTMS_Core_Activator {
                     ? strtotime( gmdate( 'Y-m-d' ) . ' ' . $config['time'] )
                     : time();
 
-                // CRON-AUDIT-2026-12-05: monthly/yearly siempre al próximo
-                // límite; activar el plugin no debe disparar backlog inmediato.
+                // CRON-AUDIT-2026-12-05: single events calendario; el listener
+                // 999 de Core_Cron_Manager agenda el siguiente tras ejecutarse.
                 if ( in_array( $config['recurrence'], [ 'monthly', 'yearly' ], true ) ) {
                     $base = $config['recurrence'] === 'yearly' ? gmdate( 'Y-01-01' ) : gmdate( 'Y-m-01' );
                     $timestamp = strtotime( $base . ' ' . $config['time'] );
                     if ( $timestamp <= time() ) {
                         $timestamp = strtotime( $config['recurrence'] === 'yearly' ? '+1 year' : '+1 month', $timestamp );
                     }
+                    wp_schedule_single_event( $timestamp, $hook );
+                    continue;
                 }
 
                 wp_schedule_event( $timestamp, $config['recurrence'], $hook );

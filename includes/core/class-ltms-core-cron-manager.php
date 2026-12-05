@@ -25,6 +25,8 @@ class LTMS_Core_Cron_Manager {
         self::$initialized = true;
 
         add_filter( 'cron_schedules', [ self::class, 'register_custom_schedules' ] );
+        add_action( 'ltms_monthly_cron', [ self::class, 'reschedule_monthly_cron' ], 999 );
+        add_action( 'ltms_yearly_cron', [ self::class, 'reschedule_yearly_cron' ], 999 );
         add_action( 'ltms_cron_cleanup_pending_bookings', [ self::class, 'cleanup_pending_bookings' ] );
         add_action( 'ltms_cron_send_checkin_reminders',   [ self::class, 'send_checkin_reminders' ] );
         add_action( 'ltms_cron_balance_due_reminders',    [ self::class, 'balance_due_reminders' ] );
@@ -105,27 +107,68 @@ class LTMS_Core_Cron_Manager {
         return $schedules;
     }
 
-    /** Self-heal de los crons mensual/anual ausentes sin ejecutar backlog inmediato. */
+    /** CRON-AUDIT-2026-12-05: single events calendario, sin deriva 30/365 días. */
     private static function schedule_compliance_jobs(): void {
+        // v2 = single events calendario. El booleano previo queda obsoleto y
+        // permite migrar también instalaciones del primer hotfix.
+        $calendar_version = (int) get_option( 'ltms_calendar_cron_migrated', 0 );
+        $migration_ok     = true;
+
         foreach ( [ 'monthly' => 'ltms_monthly_cron', 'yearly' => 'ltms_yearly_cron' ] as $recurrence => $hook ) {
             $next = wp_next_scheduled( $hook );
-            if ( $next && $next > time() ) {
+            if ( $next && $next <= time() ) {
+                // La ocurrencia debida se conserva. WP puede reagendar el
+                // recurrente antes del listener 999; ese listener lo reemplaza.
                 continue;
             }
-            if ( $next ) {
-                // El activator histórico pudo dejar el evento en el pasado;
-                // reemplazarlo en vez de disparar backlog en el próximo tick.
-                wp_unschedule_event( $next, $hook );
+            if ( $next && $calendar_version >= 2 ) {
+                continue;
             }
-            $is_yearly = 'yearly' === $recurrence;
-            $base      = $is_yearly ? gmdate( 'Y-01-01' ) : gmdate( 'Y-m-01' );
-            $time      = $is_yearly ? '04:30:00' : '03:30:00';
-            $timestamp = strtotime( $base . ' ' . $time );
-            if ( $timestamp <= time() ) {
-                $timestamp = strtotime( $is_yearly ? '+1 year' : '+1 month', $timestamp );
-            }
-            wp_schedule_event( $timestamp, $recurrence, $hook );
+
+            $migration_ok = self::schedule_next_compliance_event( $recurrence, $hook, true ) && $migration_ok;
         }
+
+        if ( $migration_ok ) {
+            update_option( 'ltms_calendar_cron_migrated', 2, false );
+        }
+    }
+
+    public static function reschedule_monthly_cron(): void {
+        self::schedule_next_compliance_event( 'monthly', 'ltms_monthly_cron', true );
+    }
+
+    public static function reschedule_yearly_cron(): void {
+        self::schedule_next_compliance_event( 'yearly', 'ltms_yearly_cron', true );
+    }
+
+    private static function schedule_next_compliance_event( string $recurrence, string $hook, bool $replace_existing ): bool {
+        $next = wp_next_scheduled( $hook );
+        if ( $next && ! $replace_existing ) {
+            return true;
+        }
+        if ( $next && ! wp_unschedule_event( $next, $hook ) ) {
+            // No marcar migración ni crear un duplicado si el recurrente sigue vivo.
+            update_option( 'ltms_calendar_cron_migrated', 0, false );
+            return false;
+        }
+
+        $scheduled = wp_schedule_single_event( self::next_compliance_timestamp( $recurrence ), $hook );
+        if ( $scheduled === false || ( function_exists( 'is_wp_error' ) && is_wp_error( $scheduled ) ) ) {
+            update_option( 'ltms_calendar_cron_migrated', 0, false );
+            return false;
+        }
+        return true;
+    }
+
+    private static function next_compliance_timestamp( string $recurrence ): int {
+        $is_yearly = 'yearly' === $recurrence;
+        $base      = $is_yearly ? gmdate( 'Y-01-01' ) : gmdate( 'Y-m-01' );
+        $time      = $is_yearly ? '04:30:00' : '03:30:00';
+        $timestamp = strtotime( $base . ' ' . $time );
+        if ( $timestamp <= time() ) {
+            $timestamp = strtotime( $is_yearly ? '+1 year' : '+1 month', $timestamp );
+        }
+        return $timestamp;
     }
 
     // ── ME-1/ME-2/CRON-CRASH-1 (Task 57-E): Locking + recovery helpers ────
