@@ -1,7 +1,7 @@
 # Lecciones Aprendidas — LT Marketplace Suite
 
-> **Última actualización:** 2026-12-05 (DR2-BACKLOG 2.9.438)
-> **Total de lecciones:** 250 (+ 6 del ciclo DR2-BACKLOG, #245-250; historial completo conservado)
+> **Última actualización:** 2026-12-05 (CRON-AUDIT)
+> **Total de lecciones:** 255 (+ 5 del ciclo CRON-AUDIT, #251-255; historial completo conservado)
 
 ---
 
@@ -22,6 +22,7 @@
 13. [**v2.9.178-187 — Lecciones Nuevas (Ciclo Plaza Viva)**](#13-v29178-187--lecciones-nuevas-ciclo-plaza-viva)
 14. [**v2.9.222-239 — Skeleton Loader, Refresco de Nonce (Heartbeat→AJAX propio), WAF, Sincronía Test/Código**](#14-v29222-239--skeleton-loader-refresco-de-nonce-heartbeatajax-propio-waf-sincronía-testcódigo)
 15. [**v2.9.438 — DR2: metadata, cifrado operativo, concurrencia y despliegue**](#38-v29438--dr2-backlog-cifrado-metadata-concurrencia-y-despliegue)
+16. [**CRON-AUDIT — schedules, HPOS, claims e idempotencia**](#39-cron-audit--schedules-hpos-claims-e-idempotencia)
 
 ---
 
@@ -5645,3 +5646,30 @@ deben ocultarse (con aviso), no mostrarse inertes. Validación client-side que e
 
 1. **Caso real:** tras un deploy correcto, la recarga WP-CLI abortó porque Code Snippets llamó `assert()` deshabilitado. Otra lectura con `wp db query` falló por `proc_open()` deshabilitado. Ninguna de las dos incidencias probaba un fallo del código LTMS desplegado.
 2. **Regla preventiva:** verificar primero versión/estado y no editar plugins externos. Para sondas que requieren LTMS cargado, usar `--skip-plugins=code-snippets`; para lecturas SQL cuando el cliente MySQL no puede lanzarse, usar `$wpdb` mediante `wp eval`. Scripts por stdin deben viajar con LF (`-replace "`r`n","`n"`) para evitar el falso `$'\r': command not found`. Documentar la incidencia externa sin ocultarla ni confundirla con una regresión LTMS.
+
+## 39. CRON-AUDIT — schedules, HPOS, claims e idempotencia
+
+### Lección #251: todo evento cron necesita inventario hook → callback → implementación → desregistro
+
+1. **Caso real:** `ltms_cron_balance_due_reminders` estaba programado y su callback apuntaba a un método inexistente; otros dos eventos seguían vivos sin ningún receptor. La existencia del schedule no prueba que el trabajo ocurra.
+2. **Regla preventiva:** auditar cada registro `wp_schedule_*` y cada `add_action`, verificar `method_exists`/`is_callable` para todo el inventario y retirar hooks huérfanos en boot y desactivación. Añadir self-heal con `wp_next_scheduled` solo para callbacks vivos.
+
+### Lección #252: HPOS no se detecta por la existencia de `wc_orders`
+
+1. **Caso real:** integrity usaba `wp_posts` y podía revertir pedidos válidos con HPOS. Retención hacía lo contrario: consultaba `wc_orders` solo porque la tabla existía, incluso con HPOS desactivado, e ignoraba pedidos legacy.
+2. **Regla preventiva:** para lecturas puntuales usar `wc_get_order()`, compatible con ambos almacenamientos. Para consultas directas, verificar además `woocommerce_custom_orders_table_enabled=yes` antes de usar `wc_orders`. Un cambio HPOS debe probar pedido válido preservado, estados terminales y retry idempotente.
+
+### Lección #253: marcar antes de despachar no evita duplicados si el claim no es atómico
+
+1. **Caso real:** `send_notifications()` hacía UPDATE de `sent_at` y despachaba aunque el UPDATE fallara o otro worker ya hubiera reclamado la fila. Eso producía reenvíos en lugar de proteger contra ellos.
+2. **Regla preventiva:** reclamar con `UPDATE ... WHERE sent_at IS NULL`, exigir exactamente una fila afectada y no despachar con `false` ni `0`. Solo revertir el claim cuando el propio handler falla después de haberlo adquirido, nunca cuando otro worker pudo ganarlo.
+
+### Lección #254: una recurrencia aproximada necesita su filtro de calendario en el callback
+
+1. **Caso real:** `quarterly` se programaba mensualmente por falta de intervalo nativo, pero el callback procesaba donaciones todos los meses. La recurrencia aparentemente correcta habría transferido dinero con frecuencia incorrecta.
+2. **Regla preventiva:** cuando la configuración no coincide con el intervalo WP disponible, filtrar explícitamente ene/abr/jul/oct en el callback antes de seleccionar fondos. Distinguir cron (`admin_id=0`) de una acción manual admin autorizada; probar meses límite y override manual sin usar fecha real.
+
+### Lección #255: locks y recurrencias deben sobrevivir errores y reinicios
+
+1. **Caso real:** `ltms_yearly_cron` estaba ausente porque el intervalo solo se registraba en activation. Dropi dejaba su lock si el orquestador lanzaba antes de `delete_transient`.
+2. **Regla preventiva:** registrar intervalos en un filtro persistente, auto-programar el próximo límite futuro sin ejecutar backlog inmediato y liberar locks en `finally`. El self-heal debe comprobar también que el callback existe; las recurrencias legacy sin receptor se desprograman.

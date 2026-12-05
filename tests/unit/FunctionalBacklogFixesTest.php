@@ -85,10 +85,10 @@ final class FunctionalBacklogFixesTest extends LTMS_Unit_Test_Case {
         $package = $this->source( 'package.json' );
         $architecture = $this->source( 'docs/architecture/ARCHITECTURE.md' );
 
-        $this->assertStringContainsString( 'Stable tag: 2.9.438', $readme );
+        $this->assertStringContainsString( 'Stable tag: 2.9.439', $readme );
         $this->assertStringContainsString( 'License: Proprietary', $readme );
-        $this->assertStringContainsString( '"version": "2.9.438"', $composer );
-        $this->assertStringContainsString( '"version": "2.9.438"', $package );
-        $this->assertStringContainsString( '**Version:** 2.9.438', $architecture );
+        $this->assertStringContainsString( '"version": "2.9.439"', $composer );
+        $this->assertStringContainsString( '"version": "2.9.439"', $package );
+        $this->assertStringContainsString( '**Version:** 2.9.439', $architecture );
     }
 }

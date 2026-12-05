@@ -401,6 +401,14 @@ final class LTMS_Donation_Manager {
         }
     }
 
+    /** @internal Regla pura para QA de frecuencia trimestral. */
+    private static function should_process_payout_batch_now( int $admin_id, string $frequency, int $month ): bool {
+        if ( 'quarterly' !== $frequency || $admin_id > 0 ) {
+            return true;
+        }
+        return in_array( $month, [ 1, 4, 7, 10 ], true );
+    }
+
     /**
      * Process the monthly/weekly payout batch.
      * Transfers accumulated donations from the foundation wallet to the
@@ -424,6 +432,13 @@ final class LTMS_Donation_Manager {
         // so process_payout_batch() only runs when manual_payout() calls it.
         // The old check made manual payouts impossible from both cron AND admin UI.
         $frequency = LTMS_Core_Config::get( 'ltms_donation_payout_frequency', 'monthly' );
+
+        // CRON-AUDIT-2026-12-05: quarterly agendas mensualmente por limitación
+        // de WP-Cron, pero solo procesa ene/abr/jul/oct. Un admin manual conserva
+        // la capacidad de ejecutar un batch extraordinario fuera de trimestre.
+        if ( ! self::should_process_payout_batch_now( $admin_id, $frequency, (int) gmdate( 'n' ) ) ) {
+            return null;
+        }
 
         // MGR-BUG-1: Reconcile donations stuck in 'processing' from a previous
         // crashed run BEFORE selecting a new batch — otherwise those donations

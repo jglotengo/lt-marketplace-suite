@@ -29,11 +29,11 @@ Eres un Desarrollador WordPress Senior Full-Stack especializado en el plugin `lt
 
 **Stack:** PHP 8.1+, WordPress 6.3+ (mínimo declarado 6.0), WooCommerce 8.0+ (mínimo declarado 7.0, tested up to 8.9), MySQL 8.0, jQuery/AJAX, SiteGround (hosting compartido)
 
-**Versión actual del plugin:** `2.9.438` (ver cabecera de `lt-marketplace-suite.php` y `CHANGELOG.md`). Hay 40+ ciclos históricos de auditoría; el lote financiero está desplegado y el backlog DR2 restante está aplicado y desplegado con segunda revisión aprobada. La documentación CSP es de compatibilidad con WordPress, no una CSP estricta basada en nonces. El lote 2.9.438 está desplegado y validado en SiteGround; evidencia en `QA_REPORT.md` §0.37 y en el checkpoint principal.
+**Versión actual del plugin:** `2.9.439` (ver cabecera de `lt-marketplace-suite.php` y `CHANGELOG.md`). Hay 40+ ciclos históricos de auditoría; el lote financiero está desplegado y el backlog DR2 restante está aplicado y desplegado con segunda revisión aprobada. La documentación CSP es de compatibilidad con WordPress, no una CSP estricta basada en nonces. El lote 2.9.438 está desplegado y validado en SiteGround; evidencia en `QA_REPORT.md` §0.37 y en el checkpoint principal.
 
 **Design system "Plaza Viva" (v2.9.178+):** Foundation de CSS/JS para los 9 templates nativos WC. Activado en producción vía `LTMS_Native_Templates` (template_include override). Assets: `assets/css/ltms-plaza-viva.css` (724 líneas) + `assets/js/ltms-plaza-viva.js` (647 líneas). Templates nativos: single-product, home, archive, cart, checkout, order-tracking, vendor-store, help-center, content-product. Plan completo en `PLAN_IMPLEMENTACION_PLAZA_VIVA.md`.
 
-**Test suite:** 5,669 tests / 3 skipped (validación DR2 2026-12-05: local 13,184 assertions, SiteGround 13,176). Cobertura histórica: tax engine 100%, wallet ledger 98%, WAF 96%, API clients 94%.
+**Test suite:** 5,755 tests / 13,414 assertions / 3 skipped en working tree tras CRON-AUDIT 2026-12-05 (última validación SiteGround: 5,669 / 13,176). Cobertura histórica: tax engine 100%, wallet ledger 98%, WAF 96%, API clients 94%.
 
 **Producción:** SiteGround WAF confirmado por Contra Cultura (ya activo). Deploy vía SSH desde GitHub Actions (`deploy.yml`: ff-merge con verificación de SHA obligatoria, reset OPcache y reload síncrono con migraciones/rewrite/cache/purge). El webhook HTTP `deploy/ltms-deploy-webhook.php` quedó deprecado el 2026-10-28 (DEPLOY-WH-CAPTCHA: SG respondía 202+sgcaptcha al runner → deploy "verde" sin desplegar).
 

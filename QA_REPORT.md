@@ -1,11 +1,48 @@
 # LT Marketplace Suite — QA Report
 
-**Version:** 2.9.438
+**Version:** 2.9.439
 **Report Date:** 2026-12-05
 **Environment:** Ubuntu 22.04 · PHP 8.2 · MySQL 8.0 · WordPress 6.3+ · WooCommerce 8.0+
-**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05)
-**Commits:** `457e986c` (DR2) + `8db23681` (merge Dropi), ambos en `origin/main` y desplegados; cierre documental posterior.
+**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05)
+**Commits:** `457e986c` (DR2) + `8db23681` (merge Dropi) + `e0c57748` (guías), en `origin/main`; auditoría cron 2026-12-05 en working tree, sin commit ni deploy.
 **Audits completed:** 40+ ciclos históricos; lote financiero y backlog DR2 revisados en dos pasadas independientes.
+
+---
+
+## 0.38. v2.9.439 — CRON-AUDIT-2026-12-05 (inventario completo, QA y E2E)
+
+**Scope:** auditoría de todos los hooks WP-Cron LTMS, callbacks, recurrencias, desactivación, idempotencia, concurrencia, HPOS y efectos externos. Sin payouts, cargos, emails reales ni mutaciones financieras. Cambios locales sin commit/push/deploy.
+
+### Inventario y hallazgos resueltos
+
+- Se revisaron **74 callbacks** del inventario y los eventos LTMS en SiteGround. Baseline remota: HPOS `woocommerce_custom_orders_table_enabled=no`; `ltms_yearly_cron` ausente; `ltms_retention_sweep` y `ltms_daily_maintenance` programados sin receptor.
+- **P1 — callback inválido:** `ltms_cron_balance_due_reminders` apuntaba a `send_balance_due_reminders`, inexistente; corregido a `balance_due_reminders` y cubierto por validación de todos los callbacks.
+- **P1 — yearly muerto:** intervalos monthly/yearly ahora persistentes y self-heal futuro, sin ejecutar backlog inmediato al desplegar.
+- **P1 — HPOS integrity:** `integrity_check()` dejó de consultar `wp_posts`; usa `wc_get_order()` para posts/HPOS, normaliza `wc-*`, falla cerrado si la API no existe y mantiene cursor/idempotencia.
+- **P1 — retención KYC:** solo usa `wc_orders` cuando HPOS está realmente habilitado; la mera existencia de la tabla ya no oculta pedidos legacy en `wp_posts`.
+- **P1 — notificaciones:** `sent_at` se reclama con `UPDATE ... WHERE sent_at IS NULL`; fallo o claim perdido no despacha; error del handler permite retry.
+- **P1 — quarterly donations:** cron solo procesa ene/abr/jul/oct; admin manual puede ejecutar fuera de trimestre.
+- **P2 resueltos:** desactivación ampliada a todos los hooks canónicos/legacy y locks Dropi con `finally`. Los dos hooks sin receptor se desprograman en boot.
+
+### QA y E2E
+
+- `CronCallbackInventoryTest`: **74 callbacks** verificados por clase/método.
+- `CronReliabilityTest` + `CronFlowE2ETest`: callback válido, schedules futuros, integrity HPOS, retención con HPOS desactivado, claims de notificación, trimestre, desactivación y locks.
+- E2E notificaciones: 2 pendientes → 2 despachos → segundo run 0, sin duplicados y cursor limpio.
+- E2E integrity: pedido válido preservado; cancelled/failed → reversed; segundo run sin nuevas mutaciones.
+- Focalizado cron: **86 tests / 230 assertions**. Familia cron/financiera: **351 tests / 887 assertions**.
+- Suite completa local: **5,755 tests / 13,414 assertions / 3 skipped — OK**. Lint de 8 archivos: OK; `git diff --check`: limpio.
+- Segunda revisión independiente: **APROBADO**, sin P0/P1 restantes. Se retiró un experimento de test aislado Dropi incompatible con el runner; la verificación estructural de `finally` quedó verde.
+
+### P2 documentados, no desplegados
+
+- Locks basados en transients no son atómicos entre workers; revisar si se requiere dureza distribuida adicional.
+- `detect_stuck_shipments()` aún consulta `wp_posts` para alertas HPOS (no afecta la reversión corregida).
+- PosGold/VTEX: flags de progreso y deduplicación de single-events pueden endurecerse con `try/finally` y `wp_next_scheduled` por vendor.
+- Onboarding Aveonline limita a 500 usuarios por ciclo; requiere paginación si crece ese volumen.
+- El test Dropi de `finally` es estructural; no se conservó el test aislado con doble de orquestador por incompatibilidad del runner.
+
+**Estado:** listo para revisión de commit/deploy, pero **no commiteado, no pusheado y no desplegado**. Producción sigue en `e0c57748` / plugin 2.9.438; los nuevos schedules self-heal aún no se han aplicado allí.
 
 ---
 

@@ -56,6 +56,16 @@ final class LTMS_Core_Deactivator {
             'ltms_alegra_retry_failed',       // Reintentos facturas Alegra
             'ltms_monthly_cron',              // RB-1 fix v2.9.19
             'ltms_yearly_cron',               // RB-2 fix v2.9.19
+            'ltms_every_15_minutes',          // Carrito abandonado
+            'ltms_check_rnt_expiry',
+            'ltms_zapsign_poll_pending',
+            'ltms_aveonline_cities_sync',
+            'ltms_fiscal_t1_availability_check',
+            'ltms_vtex_auto_sync',
+            'ltms_deprisa_tracking_cron',
+            'ltms_retention_daily_sweep',
+            'ltms_retention_sweep',
+            'ltms_daily_maintenance',
             // Booking cron hooks (LTMS_Core_Cron_Manager)
             'ltms_cron_cleanup_pending_bookings',
             'ltms_cron_send_checkin_reminders',

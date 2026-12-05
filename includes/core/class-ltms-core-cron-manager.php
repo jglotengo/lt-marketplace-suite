@@ -24,9 +24,10 @@ class LTMS_Core_Cron_Manager {
         if ( self::$initialized ) return;
         self::$initialized = true;
 
+        add_filter( 'cron_schedules', [ self::class, 'register_custom_schedules' ] );
         add_action( 'ltms_cron_cleanup_pending_bookings', [ self::class, 'cleanup_pending_bookings' ] );
         add_action( 'ltms_cron_send_checkin_reminders',   [ self::class, 'send_checkin_reminders' ] );
-        add_action( 'ltms_cron_balance_due_reminders',    [ self::class, 'send_balance_due_reminders' ] );
+        add_action( 'ltms_cron_balance_due_reminders',    [ self::class, 'balance_due_reminders' ] );
         add_action( 'ltms_cron_auto_checkout',            [ self::class, 'auto_checkout' ] );
         // INT-BUG-7 FIX: removed 'ltms_cron_check_rnt_expiry' action registration.
         // The daily 'ltms_check_rnt_expiry' cron in class-ltms-kernel.php is the canonical one.
@@ -63,6 +64,15 @@ class LTMS_Core_Cron_Manager {
     }
 
     private static function schedule_jobs(): void {
+        // CRON-AUDIT-2026-12-05: hooks legacy sin receptor en todo el código.
+        // No deben seguir ocupando WP-Cron en producción.
+        foreach ( [ 'ltms_retention_sweep', 'ltms_daily_maintenance' ] as $legacy_hook ) {
+            $legacy_timestamp = wp_next_scheduled( $legacy_hook );
+            if ( $legacy_timestamp ) {
+                wp_unschedule_event( $legacy_timestamp, $legacy_hook );
+            }
+        }
+
         $jobs = [
             'ltms_cron_cleanup_pending_bookings' => [ 'every_30_minutes', null ],
             'ltms_cron_send_checkin_reminders'   => [ 'daily',            '10:00:00' ],
@@ -79,6 +89,36 @@ class LTMS_Core_Cron_Manager {
                 $ts = $config[1] ? strtotime( gmdate( 'Y-m-d' ) . ' ' . $config[1] ) : time();
                 wp_schedule_event( $ts, $config[0], $hook );
             }
+        }
+
+        self::schedule_compliance_jobs();
+    }
+
+    /** CRON-AUDIT-2026-12-05: intervalos persistentes, no solo en activation. */
+    public static function register_custom_schedules( array $schedules ): array {
+        if ( ! isset( $schedules['monthly'] ) ) {
+            $schedules['monthly'] = [ 'interval' => 30 * DAY_IN_SECONDS, 'display' => __( 'Once Monthly', 'ltms' ) ];
+        }
+        if ( ! isset( $schedules['yearly'] ) ) {
+            $schedules['yearly'] = [ 'interval' => 365 * DAY_IN_SECONDS, 'display' => __( 'Once Yearly', 'ltms' ) ];
+        }
+        return $schedules;
+    }
+
+    /** Self-heal de los crons mensual/anual ausentes sin ejecutar backlog inmediato. */
+    private static function schedule_compliance_jobs(): void {
+        foreach ( [ 'monthly' => 'ltms_monthly_cron', 'yearly' => 'ltms_yearly_cron' ] as $recurrence => $hook ) {
+            if ( wp_next_scheduled( $hook ) ) {
+                continue;
+            }
+            $is_yearly = 'yearly' === $recurrence;
+            $base      = $is_yearly ? gmdate( 'Y-01-01' ) : gmdate( 'Y-m-01' );
+            $time      = $is_yearly ? '04:30:00' : '03:30:00';
+            $timestamp = strtotime( $base . ' ' . $time );
+            if ( $timestamp <= time() ) {
+                $timestamp = strtotime( $is_yearly ? '+1 year' : '+1 month', $timestamp );
+            }
+            wp_schedule_event( $timestamp, $recurrence, $hook );
         }
     }
 
@@ -402,45 +442,62 @@ class LTMS_Core_Cron_Manager {
             $progress_key = 'ltms_cron_progress_ltms_integrity_check';
             $last_id      = (int) get_transient( $progress_key );
 
-            // Detectar comisiones huérfanas (orden cancelada pero comisión pendiente).
-            // ME-4 (Task 57-E): prepared statement for WPCS compliance.
-            // Process in batches of 200 with `id > $last_id` ordering for resume.
-            $orphaned = $wpdb->get_col(
+            // CRON-AUDIT-2026-12-05: no consultar wp_posts. Con HPOS los pedidos
+            // viven en wc_orders y el LEFT JOIN anterior marcaba pedidos válidos
+            // como huérfanos. wc_get_order() es compatible con ambos storage modes.
+            if ( ! function_exists( 'wc_get_order' ) ) {
+                throw new \RuntimeException( 'INTEGRITY_CHECK: WooCommerce order API no disponible; revisión abortada sin cambios.' );
+            }
+
+            $candidates = $wpdb->get_results(
                 $wpdb->prepare(
-                    "SELECT c.id FROM {$wpdb->prefix}lt_commissions c
-                     LEFT JOIN {$wpdb->posts} p ON p.ID = c.order_id
-                     WHERE c.status = 'pending'
-                       AND c.id > %d
-                       AND ( p.ID IS NULL OR p.post_status IN ('cancelled','trash','wc-cancelled','wc-failed') )
-                     ORDER BY c.id ASC LIMIT 200",
+                    "SELECT id, order_id FROM {$wpdb->prefix}lt_commissions
+                     WHERE status = 'pending' AND id > %d ORDER BY id ASC LIMIT 200",
                     $last_id
-                )
+                ),
+                ARRAY_A
             ) ?: [];
 
-            if ( empty( $orphaned ) ) {
-                // Batch complete — clear progress so next run starts fresh.
+            if ( empty( $candidates ) ) {
                 delete_transient( $progress_key );
                 LTMS_Core_Logger::info( 'INTEGRITY_CHECK', 'Sin anomalías detectadas.' );
                 return;
             }
 
-            foreach ( $orphaned as $commission_id ) {
-                $commission_id = (int) $commission_id;
-                $wpdb->update(
+            $reversed = 0;
+            foreach ( $candidates as $candidate ) {
+                $commission_id = (int) $candidate['id'];
+                $order         = wc_get_order( (int) $candidate['order_id'] );
+                $status        = $order ? strtolower( (string) $order->get_status() ) : '';
+                $status        = str_starts_with( $status, 'wc-' ) ? substr( $status, 3 ) : $status;
+
+                if ( $order && ! in_array( $status, [ 'cancelled', 'trash', 'failed' ], true ) ) {
+                    set_transient( $progress_key, $commission_id, DAY_IN_SECONDS );
+                    continue;
+                }
+
+                $updated = $wpdb->update(
                     $wpdb->prefix . 'lt_commissions',
                     [ 'status' => 'reversed' ],
                     [ 'id' => $commission_id ],
                     [ '%s' ],
                     [ '%d' ]
                 );
-                // Record progress so a crash before batch end can resume.
+                if ( $updated === false ) {
+                    throw new \RuntimeException( "INTEGRITY_CHECK: no se pudo revertir comisión #{$commission_id}: {$wpdb->last_error}" );
+                }
+                if ( $updated > 0 ) {
+                    $reversed++;
+                }
                 set_transient( $progress_key, $commission_id, DAY_IN_SECONDS );
             }
 
-            LTMS_Core_Logger::warning(
-                'INTEGRITY_CHECK',
-                sprintf( '%d comisiones huérfanas marcadas como canceladas.', count( $orphaned ) )
-            );
+            if ( $reversed > 0 ) {
+                LTMS_Core_Logger::warning(
+                    'INTEGRITY_CHECK',
+                    sprintf( '%d comisiones huérfanas marcadas como reversed.', $reversed )
+                );
+            }
         } catch ( \Throwable $e ) {
             error_log( 'LTMS Cron: integrity_check — ' . $e->getMessage() );
         } finally {
@@ -647,14 +704,20 @@ class LTMS_Core_Cron_Manager {
 
             foreach ( $notifications as $notif ) {
                 try {
-                    // Marcar sent_at optimistamente antes de despachar
-                    $wpdb->update(
-                        $wpdb->prefix . 'lt_notifications',
-                        [ 'sent_at' => current_time( 'mysql' ) ],
-                        [ 'id' => (int) $notif['id'] ],
-                        [ '%s' ],
-                        [ '%d' ]
-                    );
+                    // CRON-AUDIT-2026-12-05: claim atómico. No despachar si el
+                    // UPDATE falla o si otro worker ya marcó sent_at.
+                    $claimed = $wpdb->query( $wpdb->prepare(
+                        "UPDATE {$wpdb->prefix}lt_notifications SET sent_at = %s WHERE id = %d AND sent_at IS NULL",
+                        current_time( 'mysql' ),
+                        (int) $notif['id']
+                    ) );
+                    if ( $claimed === false ) {
+                        error_log( 'LTMS Cron: send_notifications claim #' . $notif['id'] . ' — ' . $wpdb->last_error );
+                        continue;
+                    }
+                    if ( (int) $claimed !== 1 ) {
+                        continue;
+                    }
                     do_action( 'ltms_dispatch_notification', $notif );
                     // Record progress so a crash before batch end can resume.
                     set_transient( $progress_key, (int) $notif['id'], DAY_IN_SECONDS );

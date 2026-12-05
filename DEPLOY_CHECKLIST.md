@@ -1,8 +1,8 @@
-# Deploy Checklist — LT Marketplace Suite v2.9.438
+# Deploy Checklist — LT Marketplace Suite v2.9.439
 
 Checklist paso a paso para desplegar de forma segura en producción.
 
-> **Notas actuales v2.9.438 (2026-12-05):** DR2 desplegado en `8db23681`, cierre documental en `e0f82771`.
+> **Notas actuales v2.9.439 (2026-12-05):** DR2 desplegado en `8db23681`, cierre documental en `e0f82771`.
 > Suite local/SG: 5,669 tests verdes. Tokens de deploy, OPcache, force-update y QA KYC rotados
 > en `wp-config.php`; no usar valores históricos impresos en documentación. Legacy `ltms-qa.php`,
 > `ltms-boot-patch.php` y payload Base64 eliminados. Si WP-CLI carga Code Snippets y falla por
@@ -106,7 +106,7 @@ git fetch origin && git reset --hard origin/main
 
 # Verificar versión
 grep "Version:" lt-marketplace-suite.php | head -1
-# Debe mostrar: 2.9.438
+# Debe mostrar: 2.9.439
 
 # Flush de caches (CRÍTICO en SiteGround — Lección #109)
 cd /home/customer/www/lo-tengo.com.co/public_html

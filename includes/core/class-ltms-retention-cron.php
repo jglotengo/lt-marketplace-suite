@@ -249,9 +249,13 @@ class LTMS_Retention_Cron {
     private static function get_last_transaction_date( int $user_id ): ?int {
         global $wpdb;
         $hpos = $wpdb->prefix . 'wc_orders';
+        // CRON-AUDIT-2026-12-05: la tabla wc_orders puede existir con HPOS
+        // desactivado. Consultarla solo cuando WooCommerce la usa realmente;
+        // si no, los pedidos legacy en wp_posts seguían siendo la fuente vigente.
+        $hpos_enabled = 'yes' === get_option( 'woocommerce_custom_orders_table_enabled', 'no' );
         // FASE6 P1 FIX: use $wpdb->prepare for SHOW TABLES to prevent SQL injection
         // via $wpdb->prefix manipulation (defense-in-depth).
-        if ( $wpdb->get_var( $wpdb->prepare( "SHOW TABLES LIKE %s", $hpos ) ) === $hpos ) {
+        if ( $hpos_enabled && $wpdb->get_var( $wpdb->prepare( "SHOW TABLES LIKE %s", $hpos ) ) === $hpos ) {
             // phpcs:ignore WordPress.DB.DirectDatabaseQuery
             $d = $wpdb->get_var( $wpdb->prepare(
                 "SELECT MAX(date_created_gmt) FROM `{$hpos}` WHERE customer_id = %d AND status NOT IN ('cancelled','failed','trash')",

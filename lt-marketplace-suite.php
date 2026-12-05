@@ -3,7 +3,7 @@
  * Plugin Name:       LT Marketplace Suite (LTMS)
  * Plugin URI:        https://ltmarketplace.co
  * Description:       Plataforma Enterprise Multi-Vendor para WooCommerce. Marketplace, MLM, Fintech, Insurtech, Logística y Cumplimiento Fiscal para Colombia y México.
- * Version:           2.9.438
+ * Version:           2.9.439
  * Requires at least: 6.0
  * Requires PHP:      8.1
  * Author:            LT Marketplace Team
@@ -17,7 +17,7 @@
  * Requires Plugins:     woocommerce
  *
  * @package LTMS
- * @version 2.9.438
+ * @version 2.9.439
  */
 
 // DR2-P1-13: legacy ltms-boot-patch.php eliminado del arranque; no auto-escritura de código.
@@ -98,7 +98,7 @@ define( 'LTMS_LOADED', true );
 // ausencias aborta la sync sin ocultar nada (Taiwan: "aborta SIN tocar lo
 // publicado"); respuesta vacía con catálogo publicado aborta. VTEX: solo
 // 'ausente' (sin 'desactivado' — IsAvailable es disponibilidad).
-define( 'LTMS_VERSION', '2.9.438' );
+define( 'LTMS_VERSION', '2.9.439' );
 
 
 define( 'LTMS_DB_VERSION',       '2.0.0' );

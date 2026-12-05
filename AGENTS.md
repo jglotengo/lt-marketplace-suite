@@ -23,8 +23,8 @@
   # 1) Reset OPcache si tocaste vendor/ o includes/ tras el último pull:
   find ~/.opcache -type f -delete 2>/dev/null
   find /tmp/php-opcache-* -type f -delete 2>/dev/null
-  # 2) Suite completa (5,669 tests en local/SG tras DR2 + Dropi, ~3-6 min;
-  #    validación 2026-12-05: local 13,184 assertions, SG 13,176; 3 skipped):
+  # 2) Suite completa (5,755 tests en working tree tras CRON-AUDIT, ~3-6 min;
+  #    validación 2026-12-05: local 13,414 assertions; última SG validada 5,669/13,176; 3 skipped):
   LTMS_UNIT_ONLY=true php -d zend.assertions=1 -d assert.active=1 vendor/bin/phpunit \
     --configuration phpunit.xml --testsuite=unit
   ```
@@ -93,7 +93,7 @@ No saltes directo a editar código, ni siquiera en tareas que parezcan simples.
   de forma aislada dentro del propio archivo de test.
 - Al terminar cada cambio, corre la suite completa de PHPUnit (no solo el test nuevo)
   y confirma explícitamente que nada existente se rompió (debe mantenerse en verde,
-  ≥ 5,669 tests) antes de dar la tarea por terminada.
+  ≥ 5,755 tests) antes de dar la tarea por terminada.
 - Validación SSH obligatoria antes de commit: `php -l`, recarga del plugin,
   `tail -n 50 error_log`, `wp cache flush`, y verificación de la clase nueva con
   `wp eval 'var_dump(class_exists("..."));'`. Ver Paso 2 completo en `CLAUDE.md`.

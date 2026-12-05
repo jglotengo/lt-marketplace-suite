@@ -2,10 +2,10 @@
 
 > Enterprise multi-vendor marketplace for WooCommerce — Colombia & Mexico
 
-**Version:** 2.9.438 | **PHP:** 8.1+ | **WC:** 8.0+ | **WP:** 6.3+
+**Version:** 2.9.439 | **PHP:** 8.1+ | **WC:** 8.0+ | **WP:** 6.3+
 
 [![License: Proprietary](https://img.shields.io/badge/License-Proprietary-red.svg)](https://ltmarketplace.co/eula)
-[![Version](https://img.shields.io/badge/version-2.9.438-blue.svg)]()
+[![Version](https://img.shields.io/badge/version-2.9.439-blue.svg)]()
 [![PHP](https://img.shields.io/badge/PHP-8.1%2B-purple.svg)]()
 [![WooCommerce](https://img.shields.io/badge/WooCommerce-8.0%2B-purple.svg)]()
 [![CI](https://img.shields.io/badge/CI-GitHub%20Actions-green.svg)]()
@@ -37,13 +37,14 @@ LT Marketplace Suite (LTMS) transforms WooCommerce into a full-featured enterpri
 
 ---
 
-## v2.9.438 Current Status (2026-12-05)
+## v2.9.439 Current Status (2026-12-05)
 
 - **Deployed:** `457e986c` (DR2), `8db23681` (Dropi merge) and `e0f82771` (QA close), all on `origin/main` and SiteGround.
 - **Tests:** local **5,669 / 13,184 assertions / 3 skipped**; SiteGround **5,669 / 13,176 assertions / 3 skipped**.
 - **DR2 hardening:** operational tokens rotated, legacy QA/self-writers removed, v1/v2 decryption traced to real consumers, WordPress metadata semantics preserved, ReDi stock protected by named lock + transaction, valid backorders supported.
 - **Verification:** independent re-review approved with no remaining P0/P1; home HTTP 200, Dropi feed 401, deploy/OPcache endpoints 403 and legacy QA 404. No financial mutations were executed.
 - **Evidence:** `QA_REPORT.md` §0.37, `CHANGELOG.md` DR2-BACKLOG and checkpoint v36. Non-blocking P2 items remain documented there.
+- **Cron audit (working tree):** 74 callbacks reviewed; HPOS integrity/retention fixed, notification claims hardened, monthly/yearly self-heal, quarterly boundary enforced and Dropi locks released with `finally`. Local suite **5,755 / 13,414 assertions / 3 skipped**; E2E idempotency green. Not committed or deployed yet; see `QA_REPORT.md` §0.38 and checkpoint v37.
 
 ---
 

@@ -45,6 +45,18 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 > heredados, triggers en producción, integrity ENUM, dashboard disponible,
 > desinstalación, CSP, antiabuso y deriva documental restante. Ver QA_REPORT §0.34.
 
+### Fixed — `CRON-AUDIT-2026-12-05` (inventario completo, QA y E2E local)
+
+> Auditoría de 74 callbacks y todos los eventos LTMS en SiteGround. Sin commit ni deploy.
+> Focalizado: **86 tests / 230 assertions**; familia cron/financiera: **351 / 887**.
+> Suite local: **5,755 tests / 13,414 assertions / 3 skipped** — OK; segunda revisión aprobada.
+>
+> - Callback balance-due inexistente corregido; monthly/yearly persistentes con self-heal futuro.
+> - Integrity HPOS usa `wc_get_order`; retención distingue HPOS activo de tabla existente.
+> - Notificaciones reclaman `sent_at` atómicamente; quarterly solo ene/abr/jul/oct con override manual.
+> - Desactivación completa, hooks huérfanos desprogramados y locks Dropi con `finally`.
+> - E2E: notificaciones sin reenvío e integridad idempotente en retry. P2 restantes en QA_REPORT §0.38.
+
 ### Fixed — `DR2-BACKLOG-2026-12-05` (seguridad, cifrado y hardening restante)
 
 > Versión **2.9.438**. Suite local **5,602 tests / 12,987 assertions / 3 skipped** — OK.

@@ -1,6 +1,6 @@
 # LT Marketplace Suite — Security Policy
 
-**Version:** 2.9.438
+**Version:** 2.9.439
 **Maintained by:** LTMS Security Team
 **Last audit:** 2026-12-05 (DR2-BACKLOG — re-revisión independiente aprobada, sin P0/P1 restantes; desplegado en `8db23681`)
 
