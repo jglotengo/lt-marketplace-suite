@@ -97,6 +97,23 @@ final class CronReliabilityTest extends LTMS_Unit_Test_Case {
         }
     }
 
+    public function test_compliance_self_heal_replaces_past_yearly_event_without_backlog(): void {
+        Functions\when( 'wp_next_scheduled' )->alias(
+            fn( string $hook ): int|bool => $hook === 'ltms_yearly_cron' ? time() - 60 : false
+        );
+        $method = new \ReflectionMethod( \LTMS_Core_Cron_Manager::class, 'schedule_compliance_jobs' );
+        $method->setAccessible( true );
+        $method->invoke( null );
+
+        $this->assertContains( 'ltms_yearly_cron', $this->unscheduled );
+        $yearly = array_values( array_filter(
+            $this->scheduled,
+            fn( array $event ): bool => $event['hook'] === 'ltms_yearly_cron'
+        ) );
+        $this->assertCount( 1, $yearly );
+        $this->assertGreaterThan( time(), $yearly[0]['timestamp'] );
+    }
+
     public function test_legacy_orphan_hooks_are_unscheduled_on_init(): void {
         Functions\when( 'wp_next_scheduled' )->alias(
             fn( string $hook ): int|bool => in_array( $hook, [ 'ltms_retention_sweep', 'ltms_daily_maintenance' ], true ) ? time() + 60 : false

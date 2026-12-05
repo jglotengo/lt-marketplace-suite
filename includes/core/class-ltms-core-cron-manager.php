@@ -108,8 +108,14 @@ class LTMS_Core_Cron_Manager {
     /** Self-heal de los crons mensual/anual ausentes sin ejecutar backlog inmediato. */
     private static function schedule_compliance_jobs(): void {
         foreach ( [ 'monthly' => 'ltms_monthly_cron', 'yearly' => 'ltms_yearly_cron' ] as $recurrence => $hook ) {
-            if ( wp_next_scheduled( $hook ) ) {
+            $next = wp_next_scheduled( $hook );
+            if ( $next && $next > time() ) {
                 continue;
+            }
+            if ( $next ) {
+                // El activator histórico pudo dejar el evento en el pasado;
+                // reemplazarlo en vez de disparar backlog en el próximo tick.
+                wp_unschedule_event( $next, $hook );
             }
             $is_yearly = 'yearly' === $recurrence;
             $base      = $is_yearly ? gmdate( 'Y-01-01' ) : gmdate( 'Y-m-01' );

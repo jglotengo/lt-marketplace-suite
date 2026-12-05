@@ -593,6 +593,16 @@ final class LTMS_Core_Activator {
                     ? strtotime( gmdate( 'Y-m-d' ) . ' ' . $config['time'] )
                     : time();
 
+                // CRON-AUDIT-2026-12-05: monthly/yearly siempre al próximo
+                // límite; activar el plugin no debe disparar backlog inmediato.
+                if ( in_array( $config['recurrence'], [ 'monthly', 'yearly' ], true ) ) {
+                    $base = $config['recurrence'] === 'yearly' ? gmdate( 'Y-01-01' ) : gmdate( 'Y-m-01' );
+                    $timestamp = strtotime( $base . ' ' . $config['time'] );
+                    if ( $timestamp <= time() ) {
+                        $timestamp = strtotime( $config['recurrence'] === 'yearly' ? '+1 year' : '+1 month', $timestamp );
+                    }
+                }
+
                 wp_schedule_event( $timestamp, $config['recurrence'], $hook );
             }
         }
