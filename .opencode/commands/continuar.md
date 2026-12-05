@@ -1,5 +1,5 @@
 ---
-description: "Reanudar sesion de auditoria LTMS desde el checkpoint guardado en C:\\Users\\User\\LTMS\\lee-archivo.txt. Lee el snapshot y arranca el loop exactamente donde se quedo (previene perdida de contexto cuando GLM-5.2 se cayo)."
+description: "Reanudar sesion de auditoria LTMS desde C:\\Users\\User\\LTMS\\lee-archivo.txt, leyendo el snapshot y arrancando exactamente donde se quedo."
 agent: build
 ---
 

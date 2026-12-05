@@ -1,12 +1,12 @@
 ---
-description: "Volcar contexto actual a C:\\Users\\User\\LTMS\\lee-archivo.txt para no perderlo cuando GLM-5.2 se cae por limite de consumo (~17% sesion). Pensado para loop de auditoria LTMS."
+description: "Volcar contexto actual a C:\\Users\\User\\LTMS\\lee-archivo.txt para no perderlo al cambiar de sesión o alcanzar el límite de consumo. Pensado para loop de auditoria LTMS."
 agent: build
 ---
 
 CHECKPOINT REQUEST: $ARGUMENTS
 
-Estas en una sesion de auditoria del plugin LTMS (lt-marketplace-suite). El modelo GLM-5.2 se cae
-aleatoriamente por limite de consumo de API (~17% de uso de sesion). Este comando genera un
+Estas en una sesion de auditoria del plugin LTMS (lt-marketplace-suite). Una caída o cambio de
+sesión puede interrumpir el trabajo por límite de consumo de API. Este comando genera un
 checkpoint que permite a una sesion nueva continuar el trabajo EXACTAMENTE donde lo dejaste,
 sin perder contexto del loop Audit → Fix → Re-audit en curso.
 
@@ -28,7 +28,7 @@ sin perder contexto del loop Audit → Fix → Re-audit en curso.
 
    ## CONTEXTO ACTUAL
    - Sesion iniciada: {approx, si lo recuerdas}
-   - Modelo: z-ai/glm-5.2 (nvidia/z-ai/glm-5.2)
+   - Modelo: {modelo real de la sesión}
    - Comando que genero este checkpoint: /checkpoint $ARGUMENTS
    - Nota del usuario: $ARGUMENTS
 

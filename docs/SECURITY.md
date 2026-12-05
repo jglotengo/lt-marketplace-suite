@@ -1,8 +1,8 @@
 # LT Marketplace Suite — Security Policy
 
-**Version:** 2.9.334
+**Version:** 2.9.438
 **Maintained by:** LTMS Security Team
-**Last audit:** 2026-07-08 (DEEP-AUDIT-002 — 56 findings, 100% P0+P1+P2 resolved) · revisado 2026-09-04
+**Last audit:** 2026-12-05 (DR2-BACKLOG — re-revisión independiente aprobada, sin P0/P1 restantes; desplegado en `8db23681`)
 
 ---
 
@@ -40,7 +40,7 @@ All sensitive data is encrypted at rest using **AES-256-GCM (v2)** with backward
 
 ```php
 // v2: AES-256-GCM (authenticated encryption — preferred)
-$key = hash_pbkdf2('sha256', WP_LTMS_MASTER_KEY, $salt, 10000, 32, true);
+$key = hash_pbkdf2('sha256', LTMS_ENCRYPTION_KEY, $site_salt, 600000, 32, true);
 $cipher = openssl_encrypt($data, 'AES-256-GCM', $key, OPENSSL_RAW_DATA, $iv, $tag);
 
 // v1: AES-256-CBC (legacy, still decryptable for backward-compat)
@@ -57,9 +57,11 @@ The encryption version is stored as a prefix (`v1:` / `v2:`) in the ciphertext. 
 - OAuth tokens (Google OAuth refresh tokens)
 - TOTP secrets (`user_meta.ltms_totp_secret`)
 - 2FA recovery codes (`user_meta.ltms_totp_recovery_hashes`, bcrypt-hashed)
+- Openpay MX private keys, Stripe secret/webhook secrets, Dropi BFF/feed tokens and configured PII user metadata
 
-**Key storage:** `WP_LTMS_MASTER_KEY` constant must be defined in `wp-config.php`.
-Never store encryption keys in the database.
+**DR2 hardening (2026-12-05):** writers use `encrypt_if_plain()` and consumers use `maybe_decrypt()`, including explicit Stripe constructor keys and every operational Openpay MX/Deprisa path. Blank password inputs preserve the existing ciphertext. PII is persisted through `update_metadata()`/`add_metadata()` with `$prev_value`, `$unique`, normal WordPress hooks/cache and fail-closed errors. Deploy, OPcache, force-update and QA KYC tokens were rotated without storing values in Git. See `QA_REPORT.md` §0.37.
+
+**Key storage:** define `LTMS_ENCRYPTION_KEY` in `wp-config.php`; `AUTH_KEY` is only a legacy fallback. Keep the configured salts unchanged during migration or existing v1/v2 ciphertext will not decrypt. Never store encryption keys in the database, repository, logs or chat.
 
 **IDOR Protection (v2.9.61 P0-4):** All endpoints that read/write vendor data verify ownership before proceeding:
 ```php
@@ -92,7 +94,7 @@ The built-in WAF (`LTMS_Firewall`) inspects all incoming requests at `init` prio
 
 ### 3.3 Forensic Logging
 
-All security events are logged to `lt_security_events` with immutability enforced by database triggers:
+Security events are logged to `lt_security_events` as immutable-by-design records. Do not assume database triggers exist: the DR2 production check confirmed zero triggers on `bkr_lt_vendor_wallets` and `bkr_lt_audit_logs`, so financial/security invariants must also hold at application level. Example of optional defensive trigger:
 
 ```sql
 -- Trigger prevents UPDATE and DELETE on security log

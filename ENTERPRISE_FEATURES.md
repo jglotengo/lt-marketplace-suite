@@ -1,8 +1,8 @@
 # LT Marketplace Suite — Enterprise Features
 
-**Version:** 2.9.334
-**Last Updated:** 2026-09-04
-**Audits completed:** REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001 (all 100% resolved)
+**Version:** 2.9.438
+**Last Updated:** 2026-12-05
+**Audits completed:** 40+ ciclos históricos; DR2-BACKLOG desplegado con re-revisión independiente aprobada, sin P0/P1 restantes. Suite local/SG: 5,669 tests verdes; evidencia en `QA_REPORT.md` §0.37.
 
 ---
 

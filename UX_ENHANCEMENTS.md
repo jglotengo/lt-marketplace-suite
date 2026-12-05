@@ -1,4 +1,6 @@
-# UX Enhancements — LT Marketplace Suite v2.9.334
+# UX Enhancements — LT Marketplace Suite v2.9.438
+
+> Estado operativo actualizado 2026-12-05: DR2 desplegado en SiteGround; backorders `yes`/`notify` permitidos en Plaza Viva y visibilidad REST/AJAX endurecida. Las secciones fechadas anteriores son historial de diseño.
 
 > **Histórico:** Este documento cubre la capa UX desde v2.9.35 (capa inicial overlay) hasta v2.9.187 (ciclo Plaza Viva completo, 9 templates nativos WC en producción).
 >

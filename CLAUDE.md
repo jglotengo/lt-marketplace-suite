@@ -33,7 +33,7 @@ Eres un Desarrollador WordPress Senior Full-Stack especializado en el plugin `lt
 
 **Design system "Plaza Viva" (v2.9.178+):** Foundation de CSS/JS para los 9 templates nativos WC. Activado en producción vía `LTMS_Native_Templates` (template_include override). Assets: `assets/css/ltms-plaza-viva.css` (724 líneas) + `assets/js/ltms-plaza-viva.js` (647 líneas). Templates nativos: single-product, home, archive, cart, checkout, order-tracking, vendor-store, help-center, content-product. Plan completo en `PLAN_IMPLEMENTACION_PLAZA_VIVA.md`.
 
-**Test suite:** 5,414 tests (CI 100% verde; últimos ciclos `E2E-BUYER-QV-HARDEN + CHECKOUT-POLISH + QV-MANUAL-HIDE 2026-11-24` — el delta -57 es la superficie geo eliminada con sus tests, ver CHANGELOG). Cobertura: tax engine 100%, wallet ledger 98%, WAF 96%, API clients 94%.
+**Test suite:** 5,669 tests / 3 skipped (validación DR2 2026-12-05: local 13,184 assertions, SiteGround 13,176). Cobertura histórica: tax engine 100%, wallet ledger 98%, WAF 96%, API clients 94%.
 
 **Producción:** SiteGround WAF confirmado por Contra Cultura (ya activo). Deploy vía SSH desde GitHub Actions (`deploy.yml`: ff-merge con verificación de SHA obligatoria, reset OPcache y reload síncrono con migraciones/rewrite/cache/purge). El webhook HTTP `deploy/ltms-deploy-webhook.php` quedó deprecado el 2026-10-28 (DEPLOY-WH-CAPTCHA: SG respondía 202+sgcaptcha al runner → deploy "verde" sin desplegar).
 
@@ -47,11 +47,11 @@ Eres un Desarrollador WordPress Senior Full-Stack especializado en el plugin `lt
 | Plugin path | `/home/customer/www/lo-tengo.com.co/public_html/wp-content/plugins/lt-marketplace-suite` |
 | DB prefix | `bkr_` (no `wp_`) → tablas custom reales: `bkr_lt_vendor_wallets`, `bkr_lt_wallet_transactions`, `bkr_lt_commissions`, `bkr_lt_payout_requests`, `bkr_lt_audit_logs`, `bkr_lt_security_events`, `bkr_lt_waf_blocked_ips`, `bkr_lt_vendor_kyc`, `bkr_lt_referral_network`, `bkr_lt_notifications`, `bkr_lt_api_logs`, `bkr_lt_webhook_logs`, `bkr_lt_job_queue`, `bkr_lt_rate_limits`, `bkr_lt_marketing_banners`, `bkr_lt_tax_reports`, `bkr_lt_deposits`, `bkr_lt_vendor_drivers` (v2.9.98 own-delivery fleet), `bkr_lt_insurance_policies` (XCover), `bkr_lt_shipping_cost_ledger` (fletes absorbed), `bkr_lt_backorder_subscriptions` (v2.9.61 P2-24), `bkr_lt_review_votes` (v2.9.61 P2-25), `bkr_lt_consent_log` (Habeas Data Ley 1581/2012) (ver `database_schema_full.sql`, que usa el placeholder `{WP_PREFIX}`) |
 | WP-CLI | siempre con `--allow-root --path=/home/customer/www/lo-tengo.com.co/public_html` |
-| Deploy webhook | `deploy/ltms-deploy-webhook.php` (v5, self-updating + modos `qa`/`fix_sellers`/`caps`), token `ltms_deploy_2026_s3cur3_t0k3n_x9z` |
-| OPcache flush endpoint | `deploy/ltms-opcache-flush.php`, token `ltms_opcache_2026` — **ya existe en el repo**, ver sección ZapSign más abajo |
+| Deploy webhook | raíz `ltms-deploy-webhook.php` v7 (actual); `deploy/ltms-deploy-webhook.php` v5 es legacy. Token desde entorno/`wp-config.php`, nunca documentado |
+| OPcache flush endpoint | `deploy/ltms-opcache-flush.php`, token desde entorno/`wp-config.php`; sin credenciales en el repo |
 | htaccess bypass | `deploy/htaccess-webhook-bypass.txt` — reglas para excluir el webhook del bot-protection de SiteGround |
 
-⚠️ **Nota de seguridad detectada en la auditoría:** `deploy/ltms-deploy-webhook.php` contiene un Personal Access Token de GitHub hardcodeado (partido en 3 variables `$a/$b/$c` para ofuscarlo mínimamente). Esto viola la regla "sin credenciales hardcodeadas" de este mismo documento. Es deuda técnica conocida del script de auto-deploy; no lo repliques en código nuevo y considera rotarlo/moverlo a una variable de entorno si se retoma ese script.
+✅ **Seguridad DR2 (2026-12-05):** los tokens operativos se resuelven desde entorno/`wp-config.php` y fueron rotados. El webhook raíz v7 no genera QA, no persiste el PAT en `origin` y redacta salidas. Los antiguos literales se retiraron también de Markdown; no reintroducirlos en ejemplos nuevos.
 
 ---
 
@@ -155,7 +155,7 @@ ls -la /home/customer/www/lo-tengo.com.co/public_html/wp-content/plugins/lt-mark
 
 > **📝 Nota sobre WP-CLI eval y hooks:** `wp eval` no ejecuta el ciclo completo de WordPress (`plugins_loaded`, etc.). Para verificar hooks registrados en runtime, lee directamente el código fuente de los listeners en el servidor; no uses `has_action()` dentro de `wp eval`.
 
-> **📝 Nota sobre OPcache en SiteGround (CRÍTICA — ver también sección ZapSign):** El hosting compartido puede retener versiones compiladas de archivos PHP, y **el pool PHP-FPM que atiende peticiones HTTP es un proceso distinto del que usa WP-CLI**. `wp cache flush` solo limpia el object cache de WordPress; `opcache_reset()` ejecutado vía `wp eval` opera en el pool CLI, no en el pool web. Si un cambio no se refleja tras `git pull` en peticiones HTTP reales (webhooks, REST API), usa el endpoint HTTP dedicado `deploy/ltms-opcache-flush.php?token=ltms_opcache_2026` (ya existe en el repo) en lugar de solo `wp cache flush`.
+> **📝 Nota sobre OPcache en SiteGround (CRÍTICA — ver también sección ZapSign):** El hosting compartido puede retener versiones compiladas de archivos PHP, y **el pool PHP-FPM que atiende peticiones HTTP es un proceso distinto del que usa WP-CLI**. `wp cache flush` solo limpia el object cache de WordPress; `opcache_reset()` ejecutado vía `wp eval` opera en el pool CLI, no en el pool web. Si un cambio no se refleja tras `git pull` en peticiones HTTP reales (webhooks, REST API), usa el endpoint HTTP dedicado `deploy/ltms-opcache-flush.php?token=<TOKEN_ROTADO_EN_WP_CONFIG>` (ya existe en el repo) en lugar de solo `wp cache flush`.
 
 > **📝 Nota sobre PHPUnit en SiteGround (`zend.assertions = -1` — CRÍTICA):** Si al correr `./vendor/bin/phpunit` en SSH obtienes `PHP Fatal error: Call to undefined function assert() in vendor/sebastian/cli-parser/src/Parser.php:68`, **no es un bug del plugin**. El PHP-CLI del hosting tiene `zend.assertions = -1` (modo producción que descarta las sentencias `assert`), pero `sebastian/cli-parser` declara `use function assert;` forzando resolución como función global inexistente. Solución: invocar phpunit con override de la directiva — ver sección "Tests" abajo para el comando exacto.
 
@@ -304,7 +304,7 @@ Estructura real verificada en `includes/` (316 archivos). Más granular que un r
 | Archivo | Propósito |
 |---------|-----------|
 | `ltms-deploy-webhook.php` | Webhook principal de auto-deploy (v5). Modos: sin parámetros = deploy normal (descarga archivos de una lista fija desde GitHub, se auto-actualiza, invalida OPcache por archivo, resetea OPcache global, purga cache de SiteGround); `?qa=1` = corre diagnóstico de KYC/Backblaze; `?fix_sellers=1` = diagnóstico/fix de contenido de la landing de vendedores; `?caps=1` = repara capabilities de WooCommerce en el rol administrator directamente vía SQL. |
-| `ltms-opcache-flush.php` | **Endpoint HTTP dedicado a invalidar OPcache en el pool PHP-FPM web** (token `ltms_opcache_2026`). Actualmente hardcodeado para invalidar específicamente `includes/api/class-ltms-api-zapsign.php` y reportar si el override de `perform_request` está presente en el archivo cargado. Es exactamente el mecanismo que la investigación del 401 de ZapSign necesitaba — generalízalo (parámetro de archivo) si se vuelve a necesitar para otra clase. |
+| `ltms-opcache-flush.php` | **Endpoint HTTP dedicado a invalidar OPcache en el pool PHP-FPM web** (token `<TOKEN_ROTADO_EN_WP_CONFIG>`). Actualmente hardcodeado para invalidar específicamente `includes/api/class-ltms-api-zapsign.php` y reportar si el override de `perform_request` está presente en el archivo cargado. Es exactamente el mecanismo que la investigación del 401 de ZapSign necesitaba — generalízalo (parámetro de archivo) si se vuelve a necesitar para otra clase. |
 | `htaccess-webhook-bypass.txt` | Snippet a pegar en el `.htaccess` de `public_html` (antes de las reglas de WordPress) para excluir `ltms-deploy-webhook.php` del bot-protection/CAPTCHA de SiteGround. |
 | `ltms-patch-db-v2-3-0.php` … `ltms-patch-db-v2-7-0.php` | Parches de migración de DB puntuales por versión. |
 | `ltms-caps-fix.php`, `ltms-kyc-patch.php`, `ltms-fix-sellers-now.php`, `ltms-force-update.php`, `ltms-panel-diag.php`, `ltms-js-diag.php`, `ltms-backfill-store-slugs.php`, `ltms-seed-dane.php`, `ltms-qa.php` | Scripts puntuales de parche/diagnóstico/seed, históricos — revisar si siguen vigentes antes de reutilizarlos. |
@@ -378,7 +378,7 @@ wp plugin activate  lt-marketplace-suite --allow-root --path=/home/customer/www/
 tail -n 30 /home/customer/www/lo-tengo.com.co/logs/error_log
 ```
 
-> **Advertencia OPcache:** En SiteGround compartido, `git reset --hard` puede no reflejar cambios si OPcache retiene el bytecode compilado **en el pool PHP-FPM web**, que es distinto del pool que usa WP-CLI/SSH. `wp cache flush` no basta para ese pool. Usa `deploy/ltms-opcache-flush.php?token=ltms_opcache_2026` (ver tabla de `deploy/` arriba) para forzar el flush vía HTTP, o contacta soporte de SiteGround / usa la herramienta de purge del panel si el problema persiste.
+> **Advertencia OPcache:** En SiteGround compartido, `git reset --hard` puede no reflejar cambios si OPcache retiene el bytecode compilado **en el pool PHP-FPM web**, que es distinto del pool que usa WP-CLI/SSH. `wp cache flush` no basta para ese pool. Usa `deploy/ltms-opcache-flush.php?token=<TOKEN_ROTADO_EN_WP_CONFIG>` (ver tabla de `deploy/` arriba) para forzar el flush vía HTTP, o contacta soporte de SiteGround / usa la herramienta de purge del panel si el problema persiste.
 
 ---
 
@@ -532,7 +532,7 @@ directamente por PHP CLI desde SSH (el token GH se resuelve desde
 
 ```bash
 cd /home/customer/www/lo-tengo.com.co/public_html/wp-content/plugins/lt-marketplace-suite/deploy
-php -d error_reporting=0 -r "\$_GET['token']='ltms_deploy_2026_s3cur3_t0k3n_x9z'; require 'ltms-deploy-webhook.php';"
+php -d error_reporting=0 -r "\$_GET['token']='<TOKEN_ROTADO_EN_WP_CONFIG>'; require 'ltms-deploy-webhook.php';"
 ```
 
 **Doble corrida cuando el commit toca la whitelist del webhook**: el

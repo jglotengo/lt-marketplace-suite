@@ -1,12 +1,13 @@
-# LTMS Setup Notes — 2026-07-13
+# LTMS Setup Notes — actualizado 2026-12-05
 
-> Notas operativas de la instancia de producción de LT Marketplace Suite v2.9.334.
+> Notas operativas de la instancia de producción de LT Marketplace Suite v2.9.438.
 >
-> **Estado actual (2026-09-04):** versión `2.9.334`. Ciclos recientes: HOME-PAGING (home con 20
-> tarjetas + paginación AJAX), PROD-LIST-PAGING + PRICE-RECALC (panel productos paginado 24 +
-> recálculo de precios desde `_ltms_vtex_cost`), REMOVE-PROMO-POPUP + CONTACT-EMAILS (banner 10% y
-> toasts social proof eliminados; correos migrados a `dircomercialcol@lo-tengo.com.co` /
-> `sellerscolombia@lo-tengo.com.co`; footer "Cámara" corregido). Suite: 4,851 tests verdes.
+> **Estado actual (2026-12-05):** versión `2.9.438`, activa y desplegada en SiteGround.
+> Código DR2 `457e986c`, merge Dropi `8db23681` y cierre documental `e0f82771` en `origin/main`.
+> Suite local: **5,669 tests / 13,184 assertions / 3 skipped**. Suite SiteGround:
+> **5,669 tests / 13,176 assertions / 3 skipped**. Cuatro tokens operativos rotados;
+> QA legacy y auto-escritor Base64 eliminados. Payouts pendientes: 0; hold `id=6` intacto.
+> Evidencia completa: `QA_REPORT.md` §0.37 y checkpoint principal v36.
 >
 > **Histórico:** Este documento se actualizó desde v2.9.35 (2026-07-06) hasta v2.9.102 (2026-07-13), reflejando 3 auditorías completas (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001), 1 auditoría de seguridad (SEC-1), 1 QA completo (21/21 vistas), build pipeline + CI, y 25+ commits de mejoras.
 

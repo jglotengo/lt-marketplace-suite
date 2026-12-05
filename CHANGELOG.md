@@ -52,6 +52,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 > Tras merge con Dropi: **5,669 tests / 13,184 assertions / 3 skipped** — OK.
 > SiteGround: **5,669 tests / 13,176 assertions / 3 skipped** — OK; plugin 2.9.438 activo,
 > cuatro tokens rotados, artefactos legacy eliminados y sondas HTTP/financieras correctas.
+> Guías operativas y checkpoints sincronizados; tokens históricos retirados de Markdown;
+> lecciones #245-250 documentadas.
 >
 > - Tokens operativos fuera del código, QA embebido y auto-escritor eliminados; PAT sin
 >   persistencia en `origin`. Settings conserva secretos al re-guardar y cifra plaintext legacy.

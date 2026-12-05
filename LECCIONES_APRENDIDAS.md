@@ -1,10 +1,7 @@
 # Lecciones Aprendidas — LT Marketplace Suite
 
-> **Última actualización:** 2026-12-02 (ciclo Dropi → KACHÉ go-live)
->
-> **Última actualización:** 2026-11-20
-> **Total de lecciones:** 237 (+ 5 del ciclo Dropi → KACHÉ go-live 2026-12-02, #233-237)
-> **Total de lecciones:** 232 (… + 8 del ciclo OPENPAY-WEBHOOK/E2E-BUYER 2026-11-19/20, #208-215; + 3 del ciclo E2E-BUYER-QV-HARDEN 2026-11-24, #216-218; + 3 del ciclo E2E-BUYER-CHECKOUT-POLISH 2026-11-24, #219-221; + 5 del ciclo TRIB-2026-11-26, #222-226; + 1 del ciclo POST-2026-11-27, #227; + 1 del ciclo KYC-AUDIT3-2026-11-27, #228; + 1 del ciclo LOG-MQ-2026-11-27, #229; + 1 del ciclo FIN-E2E-2026-11-27, #230; + 1 del ciclo MAIL-AUDIT-2026-11-27, #231; + 1 del ciclo CRON-AUDIT-2026-12-01, #232)
+> **Última actualización:** 2026-12-05 (DR2-BACKLOG 2.9.438)
+> **Total de lecciones:** 250 (+ 6 del ciclo DR2-BACKLOG, #245-250; historial completo conservado)
 
 ---
 
@@ -24,6 +21,7 @@
 12. [**v2.9.36-98 — Lecciones Nuevas (REG/DEEP/UIUX Audits)**](#12-v2936-98--lecciones-nuevas-regdeepuiux-audits)
 13. [**v2.9.178-187 — Lecciones Nuevas (Ciclo Plaza Viva)**](#13-v29178-187--lecciones-nuevas-ciclo-plaza-viva)
 14. [**v2.9.222-239 — Skeleton Loader, Refresco de Nonce (Heartbeat→AJAX propio), WAF, Sincronía Test/Código**](#14-v29222-239--skeleton-loader-refresco-de-nonce-heartbeatajax-propio-waf-sincronía-testcódigo)
+15. [**v2.9.438 — DR2: metadata, cifrado operativo, concurrencia y despliegue**](#38-v29438--dr2-backlog-cifrado-metadata-concurrencia-y-despliegue)
 
 ---
 
@@ -273,7 +271,7 @@ rm -rf /home/customer/www/lo-tengo.com.co/public_html/wp-content/uploads/sitegro
 wp cache flush --allow-root --path=/home/customer/www/lo-tengo.com.co/public_html
 
 # Flush OPcache (pool web, via HTTP)
-curl 'https://lo-tengo.com.co/wp-content/plugins/lt-marketplace-suite/deploy/ltms-opcache-flush.php?token=ltms_opcache_2026'
+curl 'https://lo-tengo.com.co/wp-content/plugins/lt-marketplace-suite/deploy/ltms-opcache-flush.php?token=<TOKEN_ROTADO_EN_WP_CONFIG>'
 ```
 
 **Regla preventiva:** Después de modificar cualquier `.css` o `.js` y deployar, SIEMPRE purgar el cache de SG Optimizer. NO basta con `wp cache flush` (eso solo afecta object cache, no los assets combinados). Si los cambios no se reflejan, este es el #1 culpable.
@@ -5615,3 +5613,35 @@ deben ocultarse (con aviso), no mostrarse inertes. Validación client-side que e
    espacio, medir por carpeta y por tipo de archivo: el culpable real casi nunca
    es lo que se asume. (4) La cache del navegador solo se borra con Chromium
    cerrado; los informes y snapshots antiguos se pueden purgar en caliente.
+
+## 38. v2.9.438 — DR2-BACKLOG: cifrado, metadata, concurrencia y despliegue
+
+### Lección #245: un filtro de metadata no debe reimplementar WordPress con SQL directo
+
+1. **Caso real:** el primer cifrado PII escribía `usermeta` con `$wpdb`, ignoraba `$prev_value` y `$unique`, no invalidaba caché/hooks y devolvía `true` incluso cuando el `UPDATE`/`INSERT` fallaba. Además de pérdida silenciosa, `add_user_meta(..., false)` podía sobrescribir valores previos.
+2. **Regla preventiva:** para transformar valores en `update_user_metadata`/`add_user_metadata`, usar callbacks separados, retirar solo el filtro que produce recursión y delegar en `update_metadata()`/`add_metadata()` con el ciphertext. Restaurar el filtro en `finally`. Un fallo debe devolver `false`: como `null !== false`, el filtro externo cortocircuita y no persiste el plaintext original. Probar `$prev_value`, `$unique=false`, meta ID y error sin fallback.
+
+### Lección #246: `add_post_meta(..., true)` + UPDATE no es un claim atómico sin UNIQUE
+
+1. **Caso real:** dos workers podían insertar filas duplicadas `_ltms_redi_stock_restored=0` y luego actualizar ambos, restaurando stock dos veces. Si `save()` fallaba después del claim, el marcador quedaba consumido y ningún retry restauraba el stock.
+2. **Regla preventiva:** cuando no existe una restricción UNIQUE demostrable, serializar por entidad con `GET_LOCK`. Dentro de una transacción InnoDB, escribir primero todos los efectos y solo después confirmar el marcador. Ante cualquier excepción hacer `ROLLBACK`; liberar el lock en `finally`, incluso en el early return de ya procesado. El test debe cubrir retry tras fallo, no programar el claim como si la atomicidad ya existiera.
+
+### Lección #247: cifrar una opción sin rastrear sus aliases/consumidores rompe el proveedor
+
+1. **Caso real:** `ltms_openpay_mx_priv_key` se cifró, pero el factory leía `ltms_openpay_MX_private_key` y WooCommerce `woocommerce_ltms_openpay_mx_settings.private_key`. Stripe también aceptaba una clave explícita que no pasaba por el fallback donde se había añadido `maybe_decrypt()`. Deprisa conservaba otros consumidores sin descifrado.
+2. **Regla preventiva:** cada campo cifrado necesita un mapa origen → persistencias → lecturas → destino final. Incluir aliases por capitalización, settings WC, constructores explícitos, webhooks, cron, metaboxes y clientes legacy QA. Sincronizar/migrar todas las copias y probar que el consumidor recibe plaintext, no solo que la opción empieza por `v2:`.
+
+### Lección #248: ocultar un secreto y borrarlo al re-guardar son bugs distintos
+
+1. **Caso real:** la vista mostraba “dejar vacío para mantener”, pero el backend persistía `''` y eliminaba la credencial en el segundo guardado. Al enmascarar Deprisa, además, la variable vaciada se reutilizó para `$credenciales_ok` y la pantalla siempre decía “sin credenciales”.
+2. **Regla preventiva:** un input password vacío debe conservar el valor previo y migrarlo con `encrypt_if_plain()` si era plaintext. Separar `$password_configured`/estado de `$password_display`; nunca reutilizar la variable vaciada para estado o conexión. Probar dos guardados consecutivos y el botón/estado de credenciales.
+
+### Lección #249: retirar un token del archivo no completa la rotación
+
+1. **Caso real:** el webhook podía recrear un QA con token legado embebido; otro token seguía impreso en un checklist y el PAT podía persistir en `.git/config`. Borrar literales no invalida los secretos ni elimina copias ya generadas en el document root.
+2. **Regla preventiva:** la remediación incluye payload generador, scripts auxiliares, documentación, artefactos productivos y persistencia Git. Rotar valores reales en `wp-config.php`, limpiar `origin`, verificar endpoints sin secretos y nunca imprimir valores en logs/chat. Un test de strings es solo la primera capa: comprobar también que el generador ya no existe y que los artefactos están ausentes.
+
+### Lección #250: en SiteGround, separar errores LTMS de limitaciones externas de WP-CLI
+
+1. **Caso real:** tras un deploy correcto, la recarga WP-CLI abortó porque Code Snippets llamó `assert()` deshabilitado. Otra lectura con `wp db query` falló por `proc_open()` deshabilitado. Ninguna de las dos incidencias probaba un fallo del código LTMS desplegado.
+2. **Regla preventiva:** verificar primero versión/estado y no editar plugins externos. Para sondas que requieren LTMS cargado, usar `--skip-plugins=code-snippets`; para lecturas SQL cuando el cliente MySQL no puede lanzarse, usar `$wpdb` mediante `wp eval`. Scripts por stdin deben viajar con LF (`-replace "`r`n","`n"`) para evitar el falso `$'\r': command not found`. Documentar la incidencia externa sin ocultarla ni confundirla con una regresión LTMS.

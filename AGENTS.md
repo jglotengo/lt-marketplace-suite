@@ -11,6 +11,9 @@
   wp plugin deactivate lt-marketplace-suite --allow-root --path=/home/customer/www/lo-tengo.com.co/public_html
   wp plugin activate  lt-marketplace-suite --allow-root --path=/home/customer/www/lo-tengo.com.co/public_html
   ```
+  > Si Code Snippets aborta WP-CLI por `assert()` deshabilitado, añade
+  > `--skip-plugins=code-snippets`. Si `wp db query` aborta por `proc_open()` deshabilitado,
+  > usa lecturas `$wpdb` mediante `wp eval`; no instales ni edites plugins externos.
 - Correr TODA la suite de tests:
   ```bash
   # Local (entorno dev con zend.assertions=1):
@@ -20,8 +23,8 @@
   # 1) Reset OPcache si tocaste vendor/ o includes/ tras el último pull:
   find ~/.opcache -type f -delete 2>/dev/null
   find /tmp/php-opcache-* -type f -delete 2>/dev/null
-  # 2) Suite completa (5,414 tests, ~10-13 min; el delta -57 es la superficie
-  #    geo eliminada con sus tests, ver CHANGELOG 2026-11-24):
+  # 2) Suite completa (5,669 tests en local/SG tras DR2 + Dropi, ~3-6 min;
+  #    validación 2026-12-05: local 13,184 assertions, SG 13,176; 3 skipped):
   LTMS_UNIT_ONLY=true php -d zend.assertions=1 -d assert.active=1 vendor/bin/phpunit \
     --configuration phpunit.xml --testsuite=unit
   ```
@@ -90,7 +93,7 @@ No saltes directo a editar código, ni siquiera en tareas que parezcan simples.
   de forma aislada dentro del propio archivo de test.
 - Al terminar cada cambio, corre la suite completa de PHPUnit (no solo el test nuevo)
   y confirma explícitamente que nada existente se rompió (debe mantenerse en verde,
-  ≥ 5,414 tests) antes de dar la tarea por terminada.
+  ≥ 5,669 tests) antes de dar la tarea por terminada.
 - Validación SSH obligatoria antes de commit: `php -l`, recarga del plugin,
   `tail -n 50 error_log`, `wp cache flush`, y verificación de la clase nueva con
   `wp eval 'var_dump(class_exists("..."));'`. Ver Paso 2 completo en `CLAUDE.md`.
@@ -242,11 +245,10 @@ tocar código ya estable sin necesidad ("Alcance" arriba). Usa en su lugar:
 - Cada ciclo completo se resume en `CHANGELOG.md` con el mismo formato usado en
   el ciclo Plaza Viva (bugs por prioridad, tests nuevos, módulos tocados).
 
-## Checkpoint/ Restauro de contexto entre sesiones (GLM-5.2 limit de consumo)
+## Checkpoint/Restauro de contexto entre sesiones (límite de consumo)
 
-> Modelo en uso: `z-ai/glm-5.2` vía NVIDIA. Se cae ~17% uso de sesion por limite de
-> consumo de API. Sin este flujo, cada caida reinicia el loop de auditoria desde cero y
-> pierde el inventario/hallazgos/fixes acumulados.
+> Sin este flujo, una caída o cambio de sesión puede reiniciar el loop de auditoría y
+> perder inventario, hallazgos y fixes acumulados. El snapshot es agnóstico del modelo.
 
 Dos comandos en `.opencode/commands/` (definidos como markdown con `tool.schema`):
 
@@ -264,7 +266,7 @@ Dos comandos en `.opencode/commands/` (definidos como markdown con `tool.schema`
   INVENTARIO salvo cambio estructural del modulo.
 
 Flujo operativo:
-1. Sesion viva, antes de caer o cuando el usuario ve el contador cerca de 17%:
+1. Sesion viva, antes de cerrar/cambiar de sesión o acercarse al límite de consumo:
    ```bash
    /checkpoint antes de cerrar por limite
    ```

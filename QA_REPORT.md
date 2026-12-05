@@ -40,6 +40,7 @@
 - Payouts `pending/processing/approved`: **0**. Hold `id=6` sigue `held`, vendor 261, order 22192, amount 130.50. No se ejecutaron pagos, payouts ni mutaciones financieras de prueba.
 - Incidencia externa: la recarga WP-CLI encontró `assert()` deshabilitado en `Code_Snippets\REST_API`; LTMS quedó activo y las sondas posteriores usaron `--skip-plugins=code-snippets`. No se modificó ese plugin fuera de alcance. Los filtros de logs posteriores no mostraron errores LTMS.
 - P2 no bloqueantes que quedan en backlog: starvation potencial del cleanup LIMIT 200, rate limits basados en transients no atómicos y compatibilidad externa Code Snippets/WP-CLI.
+- Documentación operativa sincronizada: `README.md`, `ENTERPRISE_FEATURES.md`, `UX_ENHANCEMENTS.md`, `DEPLOY_CHECKLIST.md`, `SETUP_NOTES.md`, `docs/SECURITY.md`, `AGENTS.md`, `CLAUDE.md`, comandos `.opencode` y ambos checkpoints `lee-archivo.txt`. Tokens históricos retirados también de Markdown. Lecciones nuevas: #245-250.
 
 ---
 

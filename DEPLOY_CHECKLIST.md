@@ -1,7 +1,14 @@
-# Deploy Checklist — LT Marketplace Suite v2.9.334
+# Deploy Checklist — LT Marketplace Suite v2.9.438
 
 Checklist paso a paso para desplegar de forma segura en producción.
 
+> **Notas actuales v2.9.438 (2026-12-05):** DR2 desplegado en `8db23681`, cierre documental en `e0f82771`.
+> Suite local/SG: 5,669 tests verdes. Tokens de deploy, OPcache, force-update y QA KYC rotados
+> en `wp-config.php`; no usar valores históricos impresos en documentación. Legacy `ltms-qa.php`,
+> `ltms-boot-patch.php` y payload Base64 eliminados. Si WP-CLI carga Code Snippets y falla por
+> `assert()`, usar `--skip-plugins=code-snippets`; si `wp db query` falla por `proc_open()`,
+> hacer lecturas con `$wpdb` vía `wp eval`. Detalle: `QA_REPORT.md` §0.37.
+>
 > **Notas v2.9.334 (2026-09-04):** REMOVE-PROMO-POPUP (banner 10% + toasts social proof eliminados),
 > CONTACT-EMAILS (migración de correos a dircomercialcol@ / sellerscolombia@), y P0-BOOT-REGRESSION
 > (docblock sin cerrar en sales-booster que abortaba el boot — login/registro de vendedores + VTEX
@@ -32,7 +39,7 @@ Verificar: 0 errores.
 
 ### 3. CI — verificar que GitHub Actions pasa verde
 Ir a: https://github.com/jglotengo/lt-marketplace-suite/actions
-Verificar: ✅ en el último commit. **Target actual: 3,283 tests passing (CI 100% verde).**
+Verificar: ✅ en el último commit. **Validación actual: 5,669 tests passing en local y SiteGround (3 skipped).**
 
 ### 4. Verificar CSP compliance
 ```bash
@@ -99,7 +106,7 @@ git fetch origin && git reset --hard origin/main
 
 # Verificar versión
 grep "Version:" lt-marketplace-suite.php | head -1
-# Debe mostrar: 2.9.187
+# Debe mostrar: 2.9.438
 
 # Flush de caches (CRÍTICO en SiteGround — Lección #109)
 cd /home/customer/www/lo-tengo.com.co/public_html
@@ -113,7 +120,7 @@ Si el deploy webhook devuelve 403 (captcha de SiteGround):
 1. Abrir navegador logado en `wp-admin`
 2. Pegar la URL del webhook:
    ```
-   https://lo-tengo.com.co/wp-content/plugins/lt-marketplace-suite/deploy/ltms-deploy-webhook.php?token=ltms_deploy_2026_s3cur3_t0k3n_x9z
+   https://lo-tengo.com.co/wp-content/plugins/lt-marketplace-suite/deploy/ltms-deploy-webhook.php?token=<TOKEN_ROTADO_EN_WP_CONFIG>
    ```
 3. Si funciona desde browser pero no desde curl, el fix es htaccess bypass (ver `deploy/htaccess-webhook-bypass.txt`).
 
@@ -215,7 +222,7 @@ cd /home/customer/www/lo-tengo.com.co/public_html
 wp cache flush --allow-root
 rm -rf wp-content/cache/supercache/* wp-content/uploads/siteground-optimizer-assets/*
 wp eval 'opcache_reset();' --allow-root
-curl 'https://lo-tengo.com.co/wp-content/plugins/lt-marketplace-suite/deploy/ltms-opcache-flush.php?token=ltms_opcache_2026'
+curl 'https://lo-tengo.com.co/wp-content/plugins/lt-marketplace-suite/deploy/ltms-opcache-flush.php?token=<TOKEN_ROTADO_EN_WP_CONFIG>
 ```
 
 ---
@@ -308,7 +315,7 @@ grep -rn 'alert(' includes/frontend/views/ templates/
 wp cache flush --allow-root --path=/home/customer/www/lo-tengo.com.co/public_html
 rm -rf /home/customer/www/lo-tengo.com.co/public_html/wp-content/cache/supercache/*
 rm -rf /home/customer/www/lo-tengo.com.co/public_html/wp-content/uploads/siteground-optimizer-assets/*
-curl 'https://lo-tengo.com.co/wp-content/plugins/lt-marketplace-suite/deploy/ltms-opcache-flush.php?token=ltms_opcache_2026'
+curl 'https://lo-tengo.com.co/wp-content/plugins/lt-marketplace-suite/deploy/ltms-opcache-flush.php?token=<TOKEN_ROTADO_EN_WP_CONFIG>
 
 # === Verificar tablas DB (incluye Plaza Viva migrations) ===
 wp db query 'SHOW TABLES LIKE "bkr_lt_vendor_drivers";' --allow-root --path=/home/customer/www/lo-tengo.com.co/public_html
@@ -342,7 +349,7 @@ define( 'LTMS_DISABLE_NATIVE_TEMPLATES', true );
 - **Compatibilidad WC**: funciona con WooCommerce 7.0+ (testeado hasta 8.9).
 - **Compatibilidad PHP**: requiere PHP 8.1+ (declaraciones de tipos en `email-styles.php`).
 - **Accesibilidad**: WCAG 2.1 AA. Todos los modales tienen focus trap, todos los dropdowns son navegables por teclado, todos los iconos SVG tienen `aria-hidden` o `aria-label`, skip-link presente.
-- **CSP Ready**: 0 inline handlers. El plugin está listo para headers `Content-Security-Policy: default-src 'self'` estrictos.
+- **Compatibilidad CSP**: se eliminan handlers inline en las vistas auditadas, pero WordPress y plugins requieren `unsafe-inline` en la política actual. No declarar una CSP estricta basada en nonces sin una migración completa.
 - **Performance**: la capa respeta `prefers-reduced-motion`, usa `IntersectionObserver` para lazy loading, y todos los event listeners están delegados (no se añaden por elemento).
 - **Auditorías completas**: REG-AUDIT-001 (registro, 11+3 fixes), DEEP-AUDIT-002 (onboarding+panel, 56 findings 100% P0+P1+P2 resueltos), UIUX-AUDIT-001 (62 findings, 100% resueltos), 30+ auditorías adicionales hasta v2.9.187.
 - **Plaza Viva**: 9 templates nativos WC + design system CSS/JS (724 + 647 líneas) activos en producción vía `LTMS_Native_Templates`. Ver `PLAN_IMPLEMENTACION_PLAZA_VIVA.md` para el plan completo.
