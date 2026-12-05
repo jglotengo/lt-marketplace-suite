@@ -168,11 +168,9 @@ class LTMS_Deprisa_Order_Split {
         $username_raw = get_option( 'ltms_deprisa_username', '' );
         $password_raw = get_option( 'ltms_deprisa_password', '' );
 
-        $username = ( str_starts_with( $password_raw, 'v1:' ) && class_exists( 'LTMS_Core_Security' ) )
-            ? LTMS_Core_Security::decrypt( $username_raw )
-            : $username_raw;
-        $password = ( str_starts_with( $password_raw, 'v1:' ) && class_exists( 'LTMS_Core_Security' ) )
-            ? LTMS_Core_Security::decrypt( $password_raw )
+        $username = $username_raw;
+        $password = class_exists( 'LTMS_Core_Security' )
+            ? LTMS_Core_Security::maybe_decrypt( $password_raw )
             : $password_raw;
         $sandbox  = (bool) get_option( 'ltms_deprisa_sandbox', true );
 

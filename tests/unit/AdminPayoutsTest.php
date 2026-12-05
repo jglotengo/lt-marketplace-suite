@@ -191,7 +191,7 @@ class AdminPayoutsTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case
         $this->assertContains('wp_ajax_ltms_export_payouts', $actions);
     }
 
-    public function test_init_registers_nine_hooks(): void
+    public function test_init_registers_eleven_hooks(): void
     {
         $count = 0;
         Functions\when('add_action')->alias(
@@ -200,7 +200,7 @@ class AdminPayoutsTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case
 
         \LTMS_Admin_Payouts::init();
 
-        $this->assertSame(10, $count); // v2.9.300: ltms_kyc_proxy_doc hook added (PDF proxy)
+        $this->assertSame(11, $count); // DR2-P0-04: confirmación manual de transferencias liquidada.
     }
 
     // ── SECCIÓN 2: ajax_approve_payout() ─────────────────────────────────────

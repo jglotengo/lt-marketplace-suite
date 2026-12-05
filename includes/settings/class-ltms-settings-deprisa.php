@@ -51,6 +51,9 @@ class LTMS_Settings_Deprisa {
 		// Leer opciones actuales
 		$username            = get_option( 'ltms_deprisa_username',            '' );
 		$password            = get_option( 'ltms_deprisa_password',            '' );
+		$password_configured = $password !== '';
+		$password_placeholder = $password_configured ? '(guardado — dejar vacío para mantener)' : '';
+		$password            = ''; // DR2-P1-09: nunca exponer ciphertext en el DOM.
 		$sandbox             = (bool) get_option( 'ltms_deprisa_sandbox',      true );
 		$cliente_remitente   = get_option( 'ltms_deprisa_cliente_remitente',   '' );
 		$centro_remitente    = get_option( 'ltms_deprisa_centro_remitente',    '01' );
@@ -65,7 +68,7 @@ class LTMS_Settings_Deprisa {
 		$enabled             = (bool) get_option( 'ltms_deprisa_enabled',      false );
 
 		// Verificar si las credenciales están activas
-		$credenciales_ok = ! empty( $username ) && ! empty( $password );
+		$credenciales_ok = ! empty( $username ) && $password_configured;
 		?>
 
 		<div class="ltms-settings-section">
@@ -147,6 +150,7 @@ class LTMS_Settings_Deprisa {
 							<input type="password" id="ltms_deprisa_password"
 								   name="ltms_deprisa_password"
 								   value="<?php echo esc_attr( $password ); ?>"
+								   placeholder="<?php echo esc_attr( $password_placeholder ); ?>"
 								   class="regular-text" autocomplete="new-password">
 							<button type="button" class="button button-small"
 									onclick="var f=document.getElementById('ltms_deprisa_password');f.type=f.type==='password'?'text':'password';">
@@ -354,7 +358,6 @@ class LTMS_Settings_Deprisa {
 
 		$campos_texto = [
 			'ltms_deprisa_username',
-			'ltms_deprisa_password',
 			'ltms_deprisa_cliente_remitente',
 			'ltms_deprisa_centro_remitente',
 			'ltms_deprisa_tipo_doc_remitente',
@@ -372,6 +375,17 @@ class LTMS_Settings_Deprisa {
 				? sanitize_text_field( wp_unslash( $_POST[ $key ] ) )
 				: '';
 			update_option( $key, $value );
+		}
+
+		// DR2-P1-09: campo vacío conserva la contraseña; todo valor se cifra.
+		$password = isset( $_POST['ltms_deprisa_password'] )
+			? sanitize_text_field( wp_unslash( $_POST['ltms_deprisa_password'] ) )
+			: '';
+		if ( $password === '' ) {
+			$password = (string) get_option( 'ltms_deprisa_password', '' );
+		}
+		if ( $password !== '' ) {
+			update_option( 'ltms_deprisa_password', LTMS_Core_Security::encrypt_if_plain( $password ) );
 		}
 
 		add_settings_error( 'ltms_deprisa', 'saved', '✅ Configuración de Deprisa guardada correctamente.', 'updated' );
@@ -394,7 +408,7 @@ class LTMS_Settings_Deprisa {
 		}
 
 		$username = get_option( 'ltms_deprisa_username', '' );
-		$password = get_option( 'ltms_deprisa_password', '' );
+		$password = LTMS_Core_Security::maybe_decrypt( (string) get_option( 'ltms_deprisa_password', '' ) );
 		$sandbox  = (bool) get_option( 'ltms_deprisa_sandbox', true );
 
 		if ( empty( $username ) || empty( $password ) ) {

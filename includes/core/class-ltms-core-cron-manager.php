@@ -428,7 +428,7 @@ class LTMS_Core_Cron_Manager {
                 $commission_id = (int) $commission_id;
                 $wpdb->update(
                     $wpdb->prefix . 'lt_commissions',
-                    [ 'status' => 'cancelled' ],
+                    [ 'status' => 'reversed' ],
                     [ 'id' => $commission_id ],
                     [ '%s' ],
                     [ '%d' ]
@@ -1062,7 +1062,13 @@ class LTMS_Core_Cron_Manager {
             foreach ( $booking_ids as $booking_id ) {
                 $booking_id = (int) $booking_id;
                 try {
-                    $wpdb->query( 'START TRANSACTION' );
+                    if ( class_exists( 'LTMS_Business_Wallet' ) ) {
+                        LTMS_Business_Wallet::prepare_transaction();
+                    }
+                    $started = $wpdb->query( 'START TRANSACTION' );
+                    if ( $started === false ) {
+                        throw new \RuntimeException( 'BOOKING_DEPOSIT_START_FAILED: ' . $wpdb->last_error );
+                    }
 
                     // CR-3: Lock the row AND verify it's still 'checked_out'.
                     // FOR UPDATE prevents another cron worker from reading the
@@ -1100,9 +1106,17 @@ class LTMS_Core_Cron_Manager {
                         [ '%d', '%s' ]
                     );
 
-                    if ( 0 === $updated ) {
-                        // Race lost — another process already transitioned the row.
+                    if ( $updated === false || $updated === 0 ) {
+                        // DR2-REVIEW-P1-03: false=error DB, 0=carrera perdida.
+                        // En ambos casos: sin crédito ni hooks.
                         $wpdb->query( 'ROLLBACK' );
+                        LTMS_Business_Wallet::rollback_transaction();
+                        if ( $updated === false && class_exists( 'LTMS_Core_Logger' ) ) {
+                            LTMS_Core_Logger::error(
+                                'BOOKING_DEPOSIT_CLAIM_FAILED',
+                                sprintf( 'Booking #%d: UPDATE de claim falló: %s', $booking_id, $wpdb->last_error )
+                            );
+                        }
                         continue;
                     }
 
@@ -1127,14 +1141,25 @@ class LTMS_Core_Cron_Manager {
                         );
                     }
 
-                    $wpdb->query( 'COMMIT' );
+                    $committed = $wpdb->query( 'COMMIT' );
+                    if ( $committed === false ) {
+                        throw new \RuntimeException( 'BOOKING_DEPOSIT_COMMIT_UNKNOWN' );
+                    }
+                    LTMS_Business_Wallet::commit_transaction();
 
                     // Fire event AFTER commit so listeners see the final state.
                     do_action( 'ltms_booking_deposit_released', $booking_id, $booking );
                 } catch ( \Throwable $inner ) {
                     // Roll back any in-flight transaction so the status update
                     // (if any) is undone — next cron tick will retry.
-                    $wpdb->query( 'ROLLBACK' );
+                    $rolled_back = $wpdb->query( 'ROLLBACK' );
+                    LTMS_Business_Wallet::rollback_transaction();
+                    if ( $rolled_back === false && class_exists( 'LTMS_Core_Logger' ) ) {
+                        LTMS_Core_Logger::critical(
+                            'BOOKING_DEPOSIT_ROLLBACK_FAILED',
+                            sprintf( 'Booking #%d: ROLLBACK falló; reconciliación manual: %s', $booking_id, $inner->getMessage() )
+                        );
+                    }
                     if ( class_exists( 'LTMS_Core_Logger' ) ) {
                         LTMS_Core_Logger::error(
                             'DEPOSIT_RELEASE_FAILED',

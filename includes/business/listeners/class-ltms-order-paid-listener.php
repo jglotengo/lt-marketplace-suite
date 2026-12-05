@@ -43,6 +43,27 @@ final class LTMS_Order_Paid_Listener {
     }
 
     /**
+     * DR2-P1-03: política única para todos los listeners financieros.
+     * payment_complete certifica el pago; status_completed exige is_paid() salvo
+     * métodos offline cuya transición manual del admin confirma el cobro.
+     */
+    public static function should_process_paid_order( \WC_Order $order, string $hook = '' ): bool {
+        if ( $hook === '' && function_exists( 'current_filter' ) ) {
+            $hook = (string) current_filter();
+        }
+        if ( $hook === 'woocommerce_payment_complete' ) {
+            return true;
+        }
+        if ( $hook !== 'woocommerce_order_status_completed' ) {
+            return false; // DR2-REVIEW-P2: contexto desconocido = fail-closed.
+        }
+        if ( $order->is_paid() ) {
+            return true;
+        }
+        return in_array( (string) $order->get_payment_method(), [ 'cod', 'bacs', 'cheque' ], true );
+    }
+
+    /**
      * Manejador principal del pago completado.
      *
      * @param int $order_id ID del pedido de WooCommerce.
@@ -66,22 +87,17 @@ final class LTMS_Order_Paid_Listener {
         // estándar ES marcar manualmente (el admin confirma la entrega del dinero).
         // El check corre ANTES del claim atómico: si bloquea, el flag queda en '0'
         // y el trigger legítimo posterior (webhook → payment_complete) procesa.
-        $current_hook = function_exists( 'current_filter' ) ? (string) current_filter() : '';
-        if ( 'woocommerce_order_status_completed' === $current_hook ) {
-            $payment_method = (string) $order->get_payment_method();
-            $is_offline     = in_array( $payment_method, [ 'cod', 'bacs', 'cheque' ], true );
-            if ( ! $order->is_paid() && ! $is_offline ) {
-                LTMS_Core_Logger::critical(
-                    'ORDER_PAID_UNPAID_ORDER_BLOCKED',
-                    sprintf(
-                        'Pedido #%s marcado completed SIN pago (método: %s) — split de comisiones BLOQUEADO para prevenir acreditación sobre dinero no recibido.',
-                        $order->get_order_number(),
-                        $payment_method ?: '(none)'
-                    ),
-                    [ 'order_id' => $order_id ]
-                );
-                return;
-            }
+        if ( ! self::should_process_paid_order( $order ) ) {
+            LTMS_Core_Logger::critical(
+                'ORDER_PAID_UNPAID_ORDER_BLOCKED',
+                sprintf(
+                    'Pedido #%s marcado completed SIN pago (método: %s) — split de comisiones BLOQUEADO para prevenir acreditación sobre dinero no recibido.',
+                    $order->get_order_number(),
+                    (string) $order->get_payment_method() ?: '(none)'
+                ),
+                [ 'order_id' => $order_id ]
+            );
+            return;
         }
 
         // H-4 FIX: atomic SQL claim to prevent double-processing race condition.
@@ -141,8 +157,30 @@ final class LTMS_Order_Paid_Listener {
             return; // Already claimed by another process (0 filas afectadas)
         }
 
-        // Disparar en orden secuencial, manejando errores individualmente
-        self::process_commissions( $order );
+        // DR2-P0-05: si el split transaccional falla, permitir retry y NO
+        // ejecutar facturación, notificaciones, envíos ni ledger como si hubiera
+        // comisiones comprometidas. Los errores post-commit no resetean el claim.
+        $commission_result = self::process_commissions( $order );
+        if ( $commission_result === null ) {
+            // COMMIT/ROLLBACK indeterminado: sin hooks, sin reset y sin retry ciego.
+            return;
+        }
+        if ( $commission_result === false ) {
+            $reset = $wpdb->query( $wpdb->prepare(
+                "UPDATE {$wpdb->postmeta} SET meta_value = '0' WHERE post_id = %d AND meta_key = %s AND meta_value = '1'",
+                $order_id,
+                '_ltms_commissions_processed'
+            ) );
+            if ( false === $reset || 0 === (int) $reset ) {
+                LTMS_Core_Logger::critical(
+                    'COMMISSION_CLAIM_RESET_FAILED',
+                    sprintf( 'Order #%d: split falló y el claim no pudo restablecerse. Reconciliación manual requerida. last_error=%s', $order_id, $wpdb->last_error ?: '(sin error)' ),
+                    [ 'order_id' => $order_id, 'reset' => $reset ]
+                );
+            }
+            return;
+        }
+
         self::schedule_invoice_sync( $order );
         self::notify_vendor( $order );
         self::debit_absorbed_shipping( $order );
@@ -166,21 +204,47 @@ final class LTMS_Order_Paid_Listener {
      * Calcula y acredita comisiones en las billeteras de los vendedores.
      *
      * @param \WC_Order $order Pedido pagado.
-     * @return void
+     * @return bool|null false=retry, null=estado indeterminado que exige reconciliación.
      */
-    private static function process_commissions( \WC_Order $order ): void {
+    private static function process_commissions( \WC_Order $order ): ?bool {
         if ( ! class_exists( 'LTMS_Business_Order_Split' ) ) {
-            return;
+            LTMS_Core_Logger::critical(
+                'COMMISSION_PROCESSOR_UNAVAILABLE',
+                sprintf( 'Order Split no disponible para pedido #%d.', $order->get_id() )
+            );
+            return false;
         }
 
         try {
             LTMS_Business_Order_Split::process( $order );
+            return true;
         } catch ( \Throwable $e ) {
             LTMS_Core_Logger::error(
                 'COMMISSION_PROCESS_FAILED',
                 sprintf( 'Error procesando comisiones del pedido #%d: %s', $order->get_id(), $e->getMessage() ),
                 [ 'order_id' => $order->get_id() ]
             );
+            if ( str_starts_with( $e->getMessage(), 'ORDER_SPLIT_COMMIT_UNKNOWN:' ) || str_starts_with( $e->getMessage(), 'ORDER_SPLIT_ROLLBACK_FAILED:' ) ) {
+                LTMS_Core_Logger::critical(
+                    'COMMISSION_TRANSACTION_INDETERMINATE',
+                    sprintf( 'Pedido #%d: transacción indeterminada. Sin reset ni efectos posteriores; reconciliación manual obligatoria: %s', $order->get_id(), $e->getMessage() ),
+                    [ 'order_id' => $order->get_id() ]
+                );
+                return null;
+            }
+
+            if ( str_starts_with( $e->getMessage(), 'ORDER_SPLIT_POST_COMMIT_FAILED:' ) ) {
+                // El COMMIT ya ocurrió: no resetear el claim ni reintentar dinero.
+                LTMS_Core_Logger::critical(
+                    'COMMISSION_POST_COMMIT_ERROR',
+                    sprintf( 'Pedido #%d: error posterior al COMMIT del split: %s', $order->get_id(), $e->getMessage() ),
+                    [ 'order_id' => $order->get_id() ]
+                );
+                return true;
+            }
+
+            // TX_FAILED y cualquier excepción previa a esa frontera permiten retry.
+            return false;
         }
     }
 
@@ -470,8 +534,8 @@ final class LTMS_Order_Paid_Listener {
             if ( strpos( $method_id, 'heka' ) !== false && class_exists( 'LTMS_Api_Heka' ) ) {
                 try {
                     $api_key_raw = LTMS_Core_Config::get( 'ltms_heka_api_key', '' );
-                    $api_key = ( str_starts_with( $api_key_raw, 'v1:' ) && class_exists( 'LTMS_Core_Security' ) )
-                        ? LTMS_Core_Security::decrypt( $api_key_raw ) : $api_key_raw;
+                    $api_key = class_exists( 'LTMS_Core_Security' )
+                        ? LTMS_Core_Security::maybe_decrypt( $api_key_raw ) : $api_key_raw;
 
                     if ( empty( $api_key ) ) {
                         LTMS_Core_Logger::warning( 'HEKA_AUTO_CREATE_SKIP', 'API key not configured' );

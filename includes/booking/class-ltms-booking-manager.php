@@ -574,26 +574,28 @@ class LTMS_Booking_Manager {
         global $wpdb;
         $minutes = (int) LTMS_Core_Config::get( 'ltms_booking_pending_timeout_minutes', 30 );
 
-        // AUDIT-BOOKING-ENGINE #5: excluir reservas con WC order en estado
-        // pendiente/on-hold (pago asíncrono en proceso).
+        // DR2-P1-05: no JOIN a wc_orders. La selección sale solo de lt_bookings;
+        // el estado se resuelve después vía wc_get_order(), compatible HPOS on/off.
         $expired = $wpdb->get_results(
             $wpdb->prepare(
                 "SELECT b.id, b.product_id, b.checkin_date, b.checkout_date, b.wc_order_id
                  FROM {$wpdb->prefix}lt_bookings b
-                 LEFT JOIN {$wpdb->prefix}wc_orders o ON o.id = b.wc_order_id
                  WHERE b.status = 'pending'
                    AND b.created_at < DATE_SUB(NOW(), INTERVAL %d MINUTE)
-                   AND (
-                       b.wc_order_id = 0
-                       OR o.status IS NULL
-                       OR o.status NOT IN ('pending', 'on-hold', 'processing')
-                   )",
+                 LIMIT 200",
                 $minutes
             ),
             ARRAY_A
         ) ?: [];
 
         foreach ( $expired as $b ) {
+            $order = (int) $b['wc_order_id'] > 0 ? wc_get_order( (int) $b['wc_order_id'] ) : null;
+            $order_status = $order ? (string) $order->get_status() : '';
+            $order_status = str_starts_with( $order_status, 'wc-' ) ? substr( $order_status, 3 ) : $order_status;
+            if ( $order && in_array( $order_status, [ 'pending', 'on-hold', 'processing' ], true ) ) {
+                continue; // Pago asíncrono aún vigente, incluidos estados wc-*.
+            }
+
             // Release slots.
             $wpdb->query(
                 $wpdb->prepare(
@@ -709,6 +711,11 @@ class LTMS_Booking_Manager {
      */
     public static function confirm_booking_on_payment( int $order_id ): void {
         global $wpdb;
+
+        $order = wc_get_order( $order_id );
+        if ( ! $order || ! LTMS_Order_Paid_Listener::should_process_paid_order( $order ) ) {
+            return; // DR2-P1-03: no confirmar disponibilidad antes del cobro.
+        }
 
         // Buscar reservas pendientes para este order.
         $bookings = $wpdb->get_results(

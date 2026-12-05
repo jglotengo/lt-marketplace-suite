@@ -91,7 +91,8 @@
  *     directo. Correcto (delega a Api_Heka/Api_Uber).
  *   - record_carrier_shipping_cost / _legacy: catch + Wallet
  *     execute_transaction con idempotency_key B-11 FIX. Correctos.
- *   - process_commissions: try/catch + log error. Correcto.
+ *   - DR2-P0-05: process_commissions devuelve false solo en fallo transaccional;
+ *     listener resetea claim y corta pipeline. Errores post-COMMIT no reintentan.
  *
  * @package LTMS\Tests\Unit
  */
@@ -596,5 +597,16 @@ class AuditCiclo17OrderPaidListenerFixesTest extends LTMS_Unit_Test_Case {
 			$source,
 			'Cross-check: el hook woocommerce_order_status_completed debe seguir registrado.'
 		);
+	}
+
+	public function test_dr2_transaction_failure_resets_claim_and_stops_pipeline(): void {
+		$source = file_get_contents( self::OP_PATH );
+
+		$this->assertStringContainsString( 'if ( $commission_result === false )', $source );
+		$this->assertStringContainsString( 'if ( $commission_result === null )', $source );
+		$this->assertStringContainsString( "meta_value = '0' WHERE post_id = %d AND meta_key = %s AND meta_value = '1'", $source );
+		$this->assertStringContainsString( 'COMMISSION_CLAIM_RESET_FAILED', $source );
+		$this->assertStringContainsString( 'COMMISSION_POST_COMMIT_ERROR', $source );
+		$this->assertStringContainsString( 'return false;', $source, 'El split transaccional fallido debe propagar false para habilitar retry.' );
 	}
 }

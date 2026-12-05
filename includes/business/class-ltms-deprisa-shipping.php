@@ -17,9 +17,9 @@ class LTMS_Deprisa_Shipping {
         public function __construct() {
                 $username = get_option( 'ltms_deprisa_username', '' );
                 $password_raw = get_option( 'ltms_deprisa_password', '' );
-                // SEC-6 FIX: descifrar password si está cifrada.
-                $password = ( str_starts_with( $password_raw, 'v1:' ) && class_exists( 'LTMS_Core_Security' ) )
-                        ? LTMS_Core_Security::decrypt( $password_raw )
+                // DR2-P1-08: maybe_decrypt acepta v1 y v2/GCM y deja plaintext intacto.
+                $password = class_exists( 'LTMS_Core_Security' )
+                        ? LTMS_Core_Security::maybe_decrypt( $password_raw )
                         : $password_raw;
                 $sandbox  = (bool) get_option( 'ltms_deprisa_sandbox', true );
 

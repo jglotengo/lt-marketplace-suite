@@ -338,5 +338,14 @@ class StripeApiTest extends LTMS_Unit_Test_Case {
     public function test_provider_slug_not_empty(): void {
         $this->assertNotEmpty( $this->stripe->get_provider_slug() );
     }
+
+    public function test_constructor_decrypts_explicit_v2_secret_key(): void {
+        $encrypted = \LTMS_Core_Security::encrypt( 'sk_test_explicit_encrypted' );
+        $client    = new LTMS_Api_Stripe( $encrypted, false );
+        $property  = new \ReflectionProperty( LTMS_Api_Stripe::class, 'secret_key' );
+        $property->setAccessible( true );
+
+        $this->assertSame( 'sk_test_explicit_encrypted', $property->getValue( $client ) );
+    }
 }
 

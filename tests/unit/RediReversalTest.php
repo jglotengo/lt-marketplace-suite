@@ -33,6 +33,7 @@ class RediReversalTest extends LTMS_Unit_Test_Case {
 	public array $updates      = [];
 	public array $orders       = [];
 	public array $post_meta    = [];
+	public bool $stock_restored = false;
 	public array $wallets      = [];   // vendor_id => row (mutable)
 	public array $holds        = [];   // vendor_id => row (object|null)
 	public array $redi_rows    = [];
@@ -47,6 +48,7 @@ class RediReversalTest extends LTMS_Unit_Test_Case {
 		$this->updates   = [];
 		$this->orders    = [];
 		$this->post_meta = [];
+		$this->stock_restored = false;
 		$this->wallets   = [];
 		$this->holds     = [];
 		$this->redi_rows = [];
@@ -57,6 +59,7 @@ class RediReversalTest extends LTMS_Unit_Test_Case {
 		$self = $this;
 		$this->mock_wpdb = new class( $self ) {
 			public $prefix      = 'wp_';
+			public $postmeta    = 'wp_postmeta';
 			public $insert_id   = 1;
 			public $last_error  = '';
 			private $test;
@@ -79,6 +82,18 @@ class RediReversalTest extends LTMS_Unit_Test_Case {
 			}
 			public function get_var( $sql ) {
 				$this->test->queries[] = $sql;
+				if ( is_string( $sql ) && str_contains( $sql, 'GET_LOCK' ) ) {
+					return 1;
+				}
+				if ( is_string( $sql ) && str_contains( $sql, 'RELEASE_LOCK' ) ) {
+					return 1;
+				}
+				if ( is_string( $sql ) && str_contains( $sql, 'MAX(CASE WHEN meta_value' ) ) {
+					return $this->test->stock_restored ? 1 : null;
+				}
+				if ( is_string( $sql ) && str_contains( $sql, 'SELECT MIN(meta_id)' ) ) {
+					return $this->test->stock_restored ? 1 : null;
+				}
 				if ( is_string( $sql ) && str_contains( $sql, 'lt_vendor_kyc' ) ) {
 					return null;
 				}
@@ -119,11 +134,17 @@ class RediReversalTest extends LTMS_Unit_Test_Case {
 			}
 			public function insert( $t, $d, $f = null ) {
 				$this->test->inserts[] = [ 'table' => $t, 'data' => $d ];
+				if ( $t === $this->postmeta && ( $d['meta_key'] ?? '' ) === '_ltms_redi_stock_restored' ) {
+					$this->test->stock_restored = ( $d['meta_value'] ?? '' ) === '1';
+				}
 				$this->insert_id++;
 				return 1;
 			}
 			public function update( $t, $d, $w, $f = null, $wf = null ) {
 				$this->test->updates[] = [ 'table' => $t, 'data' => $d, 'where' => $w ];
+				if ( $t === $this->postmeta && isset( $w['meta_id'] ) ) {
+					$this->test->stock_restored = ( $d['meta_value'] ?? '' ) === '1';
+				}
 				if ( is_string( $t ) && str_contains( $t, 'lt_vendor_wallets' ) ) {
 					$vid = (int) ( $w['id'] ?? 0 );
 					if ( isset( $this->test->wallets[ $vid ] ) && is_array( $this->test->wallets[ $vid ] ) ) {
@@ -347,6 +368,107 @@ class RediReversalTest extends LTMS_Unit_Test_Case {
 			fn( $u ) => str_contains( (string) $u['table'], 'lt_redi_commissions' ) && ( $u['data']['status'] ?? '' ) === 'reversed'
 		);
 		$this->assertEmpty( $reversed, 'Fallo parcial: la comisión NO se marca reversed (retry re-intenta lo fallido).' );
+	}
+
+	public function test_cancelled_and_refunded_restore_stock_exactly_once(): void {
+		$product = new class {
+			public int $stock = 10;
+			public int $save_count = 0;
+			public function managing_stock(): bool { return true; }
+			public function get_stock_quantity(): int { return $this->stock; }
+			public function set_stock_quantity( int $quantity ): void { $this->stock = $quantity; }
+			public function save(): bool { $this->save_count++; return true; }
+		};
+		$item = new class {
+			public function get_product_id(): int { return 501; }
+			public function get_quantity(): int { return 2; }
+		};
+		$order = new class( $item ) extends \WC_Order {
+			public function __construct( private object $item ) {}
+			public function get_id(): int { return 100; }
+			public function get_order_number(): string { return '#100'; }
+			public function get_currency(): string { return 'COP'; }
+			public function get_items(): array { return [ $this->item ]; }
+		};
+
+		$this->post_meta = [ 100 => [ '_ltms_redi_processed' => '1' ] ];
+		$this->register_order( $order );
+		Functions\when( 'wc_get_product' )->justReturn( $product );
+		Functions\when( 'get_post_meta' )->alias(
+			static fn( $pid, $key, $single = true ) => match( $key ) {
+				'_ltms_redi_processed' => '1',
+				'_ltms_redi_origin_product_id' => 501,
+				default => '',
+			}
+		);
+		$this->redi_rows = [ $this->make_redi_commission( 5, 80.0, 20.0 ) ];
+		$this->holds     = [ 7 => $this->make_hold( 1, 7, 80.0 ), 9 => $this->make_hold( 2, 9, 20.0 ) ];
+		$this->wallets   = [
+			7 => $this->make_wallet( 7, 0.0, 80.0 ),
+			9 => $this->make_wallet( 9, 0.0, 20.0 ),
+		];
+
+		\LTMS_Redi_Order_Listener::on_order_cancelled( 100 );
+		\LTMS_Redi_Order_Listener::on_order_cancelled( 100 );
+
+		$this->assertSame( 1, $product->save_count, 'cancelled + refunded solo puede restaurar stock una vez.' );
+		$this->assertSame( 12, $product->stock );
+		$this->assertTrue( $this->stock_restored );
+	}
+
+	public function test_stock_save_failure_rolls_back_and_allows_retry(): void {
+		$product = new class {
+			public int $stock = 10;
+			public int $save_count = 0;
+			public bool $fail_next = true;
+			public function managing_stock(): bool { return true; }
+			public function get_stock_quantity(): int { return $this->stock; }
+			public function set_stock_quantity( int $quantity ): void { $this->stock = $quantity; }
+			public function save(): bool {
+				$this->save_count++;
+				if ( $this->fail_next ) {
+					$this->fail_next = false;
+					throw new \RuntimeException( 'DB save failed' );
+				}
+				return true;
+			}
+		};
+		$item = new class {
+			public function get_product_id(): int { return 501; }
+			public function get_quantity(): int { return 2; }
+		};
+		$order = new class( $item ) extends \WC_Order {
+			public function __construct( private object $item ) {}
+			public function get_id(): int { return 100; }
+			public function get_order_number(): string { return '#100'; }
+			public function get_currency(): string { return 'COP'; }
+			public function get_items(): array { return [ $this->item ]; }
+		};
+
+		$this->post_meta = [ 100 => [ '_ltms_redi_processed' => '1' ] ];
+		$this->register_order( $order );
+		Functions\when( 'wc_get_product' )->justReturn( $product );
+		Functions\when( 'get_post_meta' )->alias(
+			static fn( $pid, $key, $single = true ) => match( $key ) {
+				'_ltms_redi_processed' => '1',
+				'_ltms_redi_origin_product_id' => 501,
+				default => '',
+			}
+		);
+
+		\LTMS_Redi_Order_Listener::on_order_cancelled( 100 );
+		$this->assertContains( 'ROLLBACK', $this->queries );
+		$this->assertFalse( $this->stock_restored, 'Un fallo no puede consumir el marcador de restauración.' );
+
+		// El fake no tiene motor transaccional: restaurar el estado que MySQL
+		// habría revertido antes de ejecutar el retry real del listener.
+		$product->stock = 10;
+		\LTMS_Redi_Order_Listener::on_order_cancelled( 100 );
+
+		$this->assertSame( 2, $product->save_count );
+		$this->assertSame( 12, $product->stock );
+		$this->assertTrue( $this->stock_restored );
+		$this->assertContains( 'COMMIT', $this->queries );
 	}
 
 	// ── 5. Idempotencia: re-ejecución no duplica débitos ─────────────────

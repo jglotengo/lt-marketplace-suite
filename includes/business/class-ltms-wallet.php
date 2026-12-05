@@ -22,6 +22,9 @@ final class LTMS_Business_Wallet {
 
     use LTMS_Logger_Aware;
 
+    /** @var array<int,array<string,mixed>> Efectos diferidos hasta el COMMIT externo. */
+    private static array $deferred_commit_events = [];
+
     /**
      * Inicializa hooks de billetera.
      *
@@ -299,6 +302,28 @@ final class LTMS_Business_Wallet {
     }
 
     /**
+     * DR2-P0-05: hold dentro de una transacción gestionada por el caller.
+     * No ejecuta START/COMMIT/ROLLBACK; cualquier error se propaga para que el
+     * caller revierta hold row, crédito y comisión en la misma frontera.
+     *
+     * @return int ID de la transacción creada.
+     */
+    public static function hold_within_transaction(
+        int    $vendor_id,
+        float  $amount,
+        string $description = '',
+        array  $metadata    = [],
+        int    $order_id    = 0,
+        string $currency    = '',
+        string $idempotency_key = ''
+    ): int {
+        if ( $amount <= 0 ) {
+            throw new \InvalidArgumentException( 'LTMS Wallet: El monto a retener debe ser positivo.' );
+        }
+        return self::execute_transaction( $vendor_id, 'hold', $amount, $description, $metadata, $order_id, $currency, $idempotency_key, true );
+    }
+
+    /**
      * Libera un monto retenido (de pendiente a disponible).
      *
      * @param int    $vendor_id        ID del vendedor.
@@ -405,6 +430,66 @@ final class LTMS_Business_Wallet {
     }
 
     /**
+     * DR2-P0-05: inicializa el journal ANTES de abrir una outer transaction.
+     * Evita que dbDelta/DDL haga un COMMIT implícito en el primer uso del request.
+     */
+    public static function prepare_transaction(): void {
+        self::ensure_journal_table();
+    }
+
+    /**
+     * DR2-REVIEW-P1-06: confirma efectos diferidos DESPUÉS del COMMIT externo.
+     * Debe llamarse únicamente cuando el SQL COMMIT ya fue exitoso.
+     */
+    public static function commit_transaction(): void {
+        $events = self::$deferred_commit_events;
+        self::$deferred_commit_events = [];
+
+        foreach ( $events as $event ) {
+            try {
+                self::journal_post( $event['journal_id'], 'completed', $event['tx_id'] );
+                if ( function_exists( 'do_action' ) ) {
+                    do_action( 'ltms_wallet_tx_committed', $event['tx_id'], $event['vendor_id'], $event['type'], $event['amount'], $event['currency'] );
+                }
+                if ( class_exists( 'LTMS_Core_Logger' ) && class_exists( 'LTMS_Utils' ) ) {
+                    LTMS_Core_Logger::info(
+                        'WALLET_TRANSACTION',
+                        sprintf(
+                            '[%s] Billetera vendedor #%d: %s %s → Saldo: %s',
+                            strtoupper( $event['type'] ),
+                            $event['vendor_id'],
+                            LTMS_Utils::format_money( $event['amount'], $event['wallet_currency'] ),
+                            $event['description'],
+                            LTMS_Utils::format_money( $event['new_balance'], $event['wallet_currency'] )
+                        ),
+                        [
+                            'tx_id' => $event['tx_id'], 'vendor_id' => $event['vendor_id'],
+                            'amount' => $event['amount'], 'type' => $event['type'],
+                            'currency' => $event['currency'], 'idempotency_key' => $event['idempotency_key'],
+                        ]
+                    );
+                }
+            } catch ( \Throwable $hook_e ) {
+                if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                    LTMS_Core_Logger::error(
+                        'WALLET_POST_COMMIT_HOOK_ERROR',
+                        sprintf( 'Post-commit hook failed for tx #%d (transaction was committed): %s', $event['tx_id'], $hook_e->getMessage() )
+                    );
+                }
+            }
+        }
+    }
+
+    /** Descarta efectos de una outer transaction revertida, sin hooks committed. */
+    public static function rollback_transaction(): void {
+        $events = self::$deferred_commit_events;
+        self::$deferred_commit_events = [];
+        foreach ( $events as $event ) {
+            self::journal_post( $event['journal_id'], 'failed', 0, 'Outer transaction rolled back' );
+        }
+    }
+
+    /**
      * Ejecuta una transacción de billetera de forma atómica (transacción MySQL).
      *
      * @param int    $vendor_id           ID del vendedor.
@@ -492,7 +577,11 @@ final class LTMS_Business_Wallet {
         $journal_id = self::journal_pre( $vendor_id, $type, $amount, $currency, $order_id, $idempotency_key );
 
         if ( ! $managed_externally ) {
-            $wpdb->query( 'START TRANSACTION' );
+            $started = $wpdb->query( 'START TRANSACTION' );
+            if ( $started === false ) {
+                self::journal_post( $journal_id, 'failed', 0, 'START TRANSACTION failed: ' . $wpdb->last_error );
+                throw new \RuntimeException( 'WALLET_TX_START_FAILED: ' . $wpdb->last_error );
+            }
         }
 
         try {
@@ -744,7 +833,29 @@ final class LTMS_Business_Wallet {
             }
 
             if ( ! $managed_externally ) {
-                $wpdb->query( 'COMMIT' );
+                $committed = $wpdb->query( 'COMMIT' );
+                if ( $committed === false ) {
+                    throw new \RuntimeException( 'WALLET_TX_COMMIT_UNKNOWN: resultado indeterminado; no reintentar automáticamente.' );
+                }
+            }
+
+            $currency = $wallet['currency'] ?? LTMS_Core_Config::get_currency();
+            if ( $managed_externally ) {
+                // DR2-REVIEW-P1-06: journal completed y hook solo tras el COMMIT
+                // real del caller. Un ROLLBACK posterior descarta estos efectos.
+                self::$deferred_commit_events[] = [
+                    'journal_id'       => $journal_id,
+                    'tx_id'            => $tx_id,
+                    'vendor_id'        => $vendor_id,
+                    'type'             => $type,
+                    'amount'           => $amount,
+                    'currency'         => $currency,
+                    'wallet_currency'  => $wallet['currency'],
+                    'description'      => $description,
+                    'new_balance'      => (float) $new_balance,
+                    'idempotency_key'  => $idempotency_key,
+                ];
+                return $tx_id;
             }
 
             // CR-CRASH-1: marcar journal como completado.
@@ -755,7 +866,6 @@ final class LTMS_Business_Wallet {
             // swallows it — preventing the outer catch from calling ROLLBACK on an
             // already-committed transaction (which would cause false-failure retries
             // → double credit). The nested catch logs but does NOT re-throw.
-            $currency = $wallet['currency'] ?? LTMS_Core_Config::get_currency();
             try {
                 if ( function_exists( 'do_action' ) ) {
                     do_action( 'ltms_wallet_tx_committed', $tx_id, $vendor_id, $type, $amount, $currency );
@@ -787,7 +897,11 @@ final class LTMS_Business_Wallet {
 
         } catch ( \Throwable $e ) {
             if ( ! $managed_externally ) {
-                $wpdb->query( 'ROLLBACK' );
+                $rolled_back = $wpdb->query( 'ROLLBACK' );
+                if ( $rolled_back === false ) {
+                    self::journal_post( $journal_id, 'failed', 0, 'ROLLBACK failed: ' . $wpdb->last_error );
+                    throw new \RuntimeException( 'WALLET_TX_ROLLBACK_FAILED: ' . $e->getMessage(), 0, $e );
+                }
             }
 
             // CR-CRASH-1: marcar journal como fallido (si la tx externa está abierta,
@@ -1045,9 +1159,12 @@ final class LTMS_Business_Wallet {
         // $managed_externally=true, so they neither START nor COMMIT/ROLLBACK —
         // that responsibility belongs to this outer scope. If either leg throws,
         // ROLLBACK undoes both. No more "funds lost between debit and credit".
-        $wpdb->query( 'START TRANSACTION' );
-
         try {
+            self::prepare_transaction();
+            $started = $wpdb->query( 'START TRANSACTION' );
+            if ( $started === false ) {
+                throw new \RuntimeException( 'WALLET_FX_START_FAILED: ' . $wpdb->last_error );
+            }
             self::debit_within_transaction(
                 $vendor_id,
                 $amount,
@@ -1068,9 +1185,20 @@ final class LTMS_Business_Wallet {
                 $idempotency . '_cdt'
             );
 
-            $wpdb->query( 'COMMIT' );
+            $committed = $wpdb->query( 'COMMIT' );
+            if ( $committed === false ) {
+                throw new \RuntimeException( 'WALLET_FX_COMMIT_UNKNOWN: resultado indeterminado; no reintentar automáticamente.' );
+            }
+            self::commit_transaction();
         } catch ( \Throwable $e ) {
-            $wpdb->query( 'ROLLBACK' );
+            $rolled_back = $wpdb->query( 'ROLLBACK' );
+            self::rollback_transaction();
+            if ( $rolled_back === false ) {
+                LTMS_Core_Logger::critical(
+                    'WALLET_FX_ROLLBACK_FAILED',
+                    'FX rollback failed — reconciliación manual obligatoria: ' . $e->getMessage()
+                );
+            }
 
             LTMS_Core_Logger::critical(
                 'WALLET_CONVERT_BALANCE_FAILED',

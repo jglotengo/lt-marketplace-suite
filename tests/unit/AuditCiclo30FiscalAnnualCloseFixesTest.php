@@ -539,8 +539,8 @@ class AuditCiclo30FiscalAnnualCloseFixesTest extends LTMS_Unit_Test_Case {
 	}
 
 	// ====================================================================
-	//  Cross-checks fire sites de ltms_payout_completed
-	//  (FAC-001 depende que ambos disparen con 3 args)
+	//  Contrato de liquidación: el scheduler es el único fire site;
+	//  Openpay delega tras la confirmación bancaria (DR2-P0-04).
 	// ====================================================================
 
 	public function test_payout_scheduler_fires_with_3_args(): void {
@@ -564,16 +564,20 @@ class AuditCiclo30FiscalAnnualCloseFixesTest extends LTMS_Unit_Test_Case {
 		);
 	}
 
-	public function test_openpay_webhook_fires_with_3_args(): void {
+	public function test_openpay_webhook_delegates_settlement_to_scheduler(): void {
 		$openpay_path = __DIR__ . '/../../includes/api/webhooks/class-ltms-openpay-webhook-handler.php';
 		$this->assertFileExists( $openpay_path );
 		$source = file_get_contents( $openpay_path );
 
-		// 2do fire site en openpay-webhook-handler.php:349. Verificamos.
 		$this->assertStringContainsString(
+			'LTMS_Payout_Scheduler::complete( $payout_id, 0, $openpay_id )',
+			$source,
+			'DR2-P0-04: el webhook confirma y delega release+debit+completed al scheduler.'
+		);
+		$this->assertStringNotContainsString(
 			"do_action( 'ltms_payout_completed',",
 			$source,
-			'openpay-webhook-handler.php tambien dispara ltms_payout_completed.'
+			'El webhook no debe duplicar el hook financiero del scheduler.'
 		);
 	}
 

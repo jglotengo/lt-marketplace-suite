@@ -40,7 +40,7 @@ class LTMS_Deprisa_API {
      */
     public function __construct() {
         $this->usuario      = get_option( 'ltms_deprisa_username', '' );
-        $this->password     = get_option( 'ltms_deprisa_password', '' );
+        $this->password     = LTMS_Core_Security::maybe_decrypt( (string) get_option( 'ltms_deprisa_password', '' ) );
         $this->modo_pruebas = (bool) get_option( 'ltms_deprisa_sandbox', false );
         $this->base_url     = $this->modo_pruebas ? self::URL_PRUEBAS : self::URL_PRODUCCION;
     }

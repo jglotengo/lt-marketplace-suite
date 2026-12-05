@@ -583,6 +583,177 @@ class OrderSplitTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
     }
 
     // -----------------------------------------------------------------------
+    // DR2-P0-05: rollback real del estado mockeado tras credit+hold
+    // -----------------------------------------------------------------------
+
+    public function test_commission_insert_failure_rolls_back_hold_row_and_wallet_balances(): void {
+        Functions\when( 'get_post_meta' )->alias(
+            static fn( $pid, $key, $single = true ) => $key === '_ltms_vendor_id' ? '10' : ''
+        );
+        Functions\when( 'get_userdata' )->justReturn( (object) [ 'ID' => 10, 'roles' => [] ] );
+        Functions\when( 'get_user_meta' )->justReturn( '' );
+        Functions\when( 'current_time' )->justReturn( '2026-01-01 00:00:00' );
+        Functions\when( '__' )->returnArg();
+
+        $GLOBALS['wpdb'] = new class {
+            public string $prefix = 'wp_';
+            public string $last_error = 'forced commission insert failure';
+            public int $insert_id = 1;
+            public array $queries = [];
+            public array $hold_rows = [];
+            public array $wallet = [
+                'id' => 1, 'vendor_id' => 10, 'balance' => '0.00', 'balance_pending' => '0.00',
+                'balance_reserved' => '0.00', 'currency' => 'COP', 'is_frozen' => 0,
+                'total_earned' => '0.00', 'total_withdrawn' => '0.00',
+            ];
+            private array $snapshot = [];
+
+            public function prepare( string $q, mixed ...$args ): string { return $q; }
+            public function query( string $q ): int|bool {
+                $this->queries[] = $q;
+                if ( $q === 'START TRANSACTION' ) {
+                    $this->snapshot = [ 'wallet' => $this->wallet, 'hold_rows' => $this->hold_rows ];
+                } elseif ( $q === 'ROLLBACK' && $this->snapshot ) {
+                    $this->wallet    = $this->snapshot['wallet'];
+                    $this->hold_rows = $this->snapshot['hold_rows'];
+                }
+                return true;
+            }
+            public function get_var( mixed $q = null ): mixed { return null; }
+            public function get_row( mixed $q = null, string $output = 'OBJECT', int $y = 0 ): mixed {
+                if ( is_string( $q ) && str_contains( $q, 'lt_vendor_wallets' ) ) {
+                    return $output === ARRAY_A ? $this->wallet : (object) $this->wallet;
+                }
+                return null;
+            }
+            public function get_results( mixed $q = null, string $output = 'OBJECT' ): array { return []; }
+            public function insert( string $table, array $data, mixed $formats = null ): int|bool {
+                if ( str_contains( $table, 'lt_commissions' ) ) {
+                    return false;
+                }
+                if ( str_contains( $table, 'lt_wallet_holds' ) ) {
+                    $this->hold_rows[] = $data;
+                }
+                return 1;
+            }
+            public function update( string $table, array $data, array $where, mixed $formats = null, mixed $where_formats = null ): int|bool {
+                if ( str_contains( $table, 'lt_vendor_wallets' ) ) {
+                    $this->wallet = array_merge( $this->wallet, $data );
+                }
+                return 1;
+            }
+            public function get_charset_collate(): string { return 'DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'; }
+        };
+
+        $order = $this->make_order( 10, 10, [ $this->make_item( product_id: 20, total: 100000.0 ) ] );
+
+        try {
+            LTMS_Business_Order_Split::process( $order );
+            $this->fail( 'El insert fallido debe propagar ORDER_SPLIT_TX_FAILED.' );
+        } catch ( \RuntimeException $e ) {
+            $this->assertStringStartsWith( 'ORDER_SPLIT_TX_FAILED:', $e->getMessage() );
+        }
+
+        $this->assertSame( [], $GLOBALS['wpdb']->hold_rows, 'La fila de hold no puede sobrevivir al rollback.' );
+        $this->assertEqualsWithDelta( 0.0, (float) $GLOBALS['wpdb']->wallet['balance'], 0.001 );
+        $this->assertEqualsWithDelta( 0.0, (float) $GLOBALS['wpdb']->wallet['balance_pending'], 0.001 );
+        $this->assertContains( 'ROLLBACK', $GLOBALS['wpdb']->queries );
+        $this->assertNotContains( 'COMMIT', $GLOBALS['wpdb']->queries );
+    }
+
+    // -----------------------------------------------------------------------
+    // DR2-P1-07: impuestos por item solo para grupos mixtos
+    // -----------------------------------------------------------------------
+
+    public function test_mixed_product_types_calculate_tax_per_item_and_effective_rates(): void {
+        $items = [
+            $this->make_item( product_id: 20, total: 600000.0 ),
+            $this->make_item( product_id: 21, total: 200000.0 ),
+        ];
+        $order = $this->make_order( 10, 10, $items, '' );
+
+        Functions\when( 'get_post_meta' )->alias(
+            static function( $pid, $key, $single = true ) {
+                if ( $key === '_ltms_vendor_id' ) return '10';
+                if ( $key === '_ltms_product_type' ) return $pid === 20 ? 'physical' : 'booking';
+                return '';
+            }
+        );
+        Functions\when( 'get_userdata' )->justReturn( (object) [ 'ID' => 10, 'roles' => [] ] );
+        Functions\when( 'get_user_meta' )->alias(
+            static fn( $uid, $key, $single = true ) => $key === 'ltms_tax_regime' ? 'common' : ''
+        );
+
+        $ref = new \ReflectionMethod( LTMS_Business_Order_Split::class, 'calculate_vendor_tax_breakdown' );
+        $ref->setAccessible( true );
+        $result = $ref->invoke( null, 800000.0, $items, $order, 10, 'CO' );
+
+        $this->assertEqualsWithDelta( 128000.0, $result['iva'], 0.01, 'IVA: 19% físico + 7% booking, no 19% sobre todo.' );
+        $this->assertEqualsWithDelta( 23000.0, $result['retefuente'], 0.01, 'ReteFuente: 2.5% físico + 4% servicios booking.' );
+        $this->assertEqualsWithDelta( 3312.0, $result['reteica'], 0.01 );
+        $this->assertEqualsWithDelta( 26312.0, $result['withholding_total'], 0.01 );
+        $this->assertEqualsWithDelta( 0.02875, $result['retefuente_rate'], 0.000001, 'La tasa agregada es efectiva, no la suma de porcentajes.' );
+        $this->assertSame( 'mixed_per_item', $result['strategy'] );
+        $this->assertCount( 2, $result['per_item'] );
+        $this->assertSame( 'booking', $result['per_item'][1]['product_type'] );
+    }
+
+    public function test_mixed_product_types_mx_reteiva_rate_uses_gross_and_cfdi_aggregate(): void {
+        $items = [
+            $this->make_item( product_id: 20, total: 1000.0 ),
+            $this->make_item( product_id: 21, total: 1500.0 ),
+        ];
+        $order = $this->make_order( 10, 10, $items, '' );
+
+        Functions\when( 'get_post_meta' )->alias(
+            static function( $pid, $key, $single = true ) {
+                if ( $key === '_ltms_vendor_id' ) return '10';
+                if ( $key === '_ltms_product_type' ) return $pid === 20 ? 'physical' : 'booking';
+                return '';
+            }
+        );
+        Functions\when( 'get_userdata' )->justReturn( (object) [ 'ID' => 10, 'roles' => [] ] );
+        Functions\when( 'get_user_meta' )->justReturn( '' );
+
+        $ref = new \ReflectionMethod( LTMS_Business_Order_Split::class, 'calculate_vendor_tax_breakdown' );
+        $ref->setAccessible( true );
+        $result = $ref->invoke( null, 2500.0, $items, $order, 10, 'MX' );
+
+        $this->assertEqualsWithDelta( 400.0, $result['iva'], 0.01 );
+        $this->assertEqualsWithDelta( 266.67, $result['reteiva'], 0.01 );
+        $this->assertEqualsWithDelta( 0.106667, $result['reteiva_rate'], 0.00001, 'MX declara tasa sobre gross, no 2/3 de IVA como CO.' );
+        $this->assertEqualsWithDelta( 45.0, $result['ish'], 0.01 );
+        $this->assertEqualsWithDelta( 0.018, $result['ish_rate'], 0.000001 );
+        $this->assertTrue( $result['cfdi_required'], 'El umbral se evalúa sobre el total, no solo el primer item.' );
+    }
+
+    public function test_homogeneous_items_preserve_aggregate_tax_calculation_exactly(): void {
+        $items = [
+            $this->make_item( product_id: 20, total: 600000.0 ),
+            $this->make_item( product_id: 21, total: 200000.0 ),
+        ];
+        $order = $this->make_order( 10, 10, $items );
+
+        Functions\when( 'get_post_meta' )->alias(
+            static fn( $pid, $key, $single = true ) => $key === '_ltms_vendor_id' ? '10' : ( $key === '_ltms_product_type' ? 'physical' : '' )
+        );
+        Functions\when( 'get_userdata' )->justReturn( (object) [ 'ID' => 10, 'roles' => [] ] );
+        Functions\when( 'get_user_meta' )->alias(
+            static fn( $uid, $key, $single = true ) => $key === 'ltms_tax_regime' ? 'common' : ''
+        );
+
+        $vendor_ref = new \ReflectionMethod( LTMS_Business_Order_Split::class, 'calculate_vendor_tax_breakdown' );
+        $vendor_ref->setAccessible( true );
+        $actual = $vendor_ref->invoke( null, 800000.0, $items, $order, 10, 'CO' );
+
+        $legacy_ref = new \ReflectionMethod( LTMS_Business_Order_Split::class, 'calculate_tax_breakdown' );
+        $legacy_ref->setAccessible( true );
+        $expected = $legacy_ref->invoke( null, 800000.0, $order, 10, 'CO', 'physical' );
+
+        $this->assertSame( $expected, $actual, 'El camino homogéneo no debe cambiar importes, redondeos ni metadata.' );
+    }
+
+    // -----------------------------------------------------------------------
     // 8. E2EFIX-02 — heal de fila lt_commissions preexistente
     // -----------------------------------------------------------------------
 
@@ -664,6 +835,9 @@ class OrderSplitTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
                 // el double-fire idempotente en la segunda pasada de process().
                 if ( $t === $this->capture->commissions_table && (int) ( $w['id'] ?? 0 ) === (int) ( $this->commission_row['id'] ?? 0 ) ) {
                     $this->commission_row = array_merge( $this->commission_row, $d );
+                }
+                if ( str_contains( $t, 'lt_vendor_wallets' ) ) {
+                    $this->wallet_row = array_merge( $this->wallet_row, $d );
                 }
                 return 1;
             }
@@ -992,7 +1166,12 @@ class OrderSplitTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
             public function prepare( string $q, mixed ...$args ): string { return $q; }
             public function query( string $q ): int|bool { return true; }
             public function insert( string $t, array $d, mixed $f = null ): int|bool { return 1; }
-            public function update( string $t, array $d, array $w, mixed $f = null, mixed $wf = null ): int|bool { return 1; }
+            public function update( string $t, array $d, array $w, mixed $f = null, mixed $wf = null ): int|bool {
+                if ( str_contains( $t, 'lt_vendor_wallets' ) ) {
+                    $this->wallet_row = array_merge( $this->wallet_row, $d );
+                }
+                return 1;
+            }
             public function delete( string $t, array $w, mixed $f = null ): int|bool { return 1; }
             public function esc_like( string $text ): string { return addcslashes( $text, '_%\\' ); }
             public function get_charset_collate(): string { return 'DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'; }

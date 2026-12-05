@@ -883,171 +883,99 @@ class LTMS_Openpay_Webhook_Handler {
 
         $payout_id = (int) $payout['id'];
         $vendor_id = (int) $payout['vendor_id'];
-        $now       = gmdate( 'Y-m-d H:i:s' );
 
         switch ( $event_type ) {
 
             case 'payout.created':
-                // Banco recibió la instrucción — marcar como processing si aún está en approved
-                if ( in_array( $payout['status'], [ 'approved', 'processing' ], true ) ) {
-                    // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-                    $wpdb->update(
-                        $table,
-                        [
-                            'status'      => 'processing',
-                            'gateway_ref' => $openpay_id,
-                            'updated_at'  => $now,
-                        ],
-                        [ 'id' => $payout_id ],
-                        [ '%s', '%s', '%s' ],
-                        [ '%d' ]
-                    );
-                    LTMS_Core_Logger::info(
-                        'OPENPAY_PAYOUT_PROCESSING',
-                        "Payout #{$payout_id} en procesamiento bancario. Openpay ID: {$openpay_id}"
+                // DR2-REVIEW-P0-02: transición serializada con approve/complete/fail;
+                // nunca resucita completed/rejected ni sobrescribe otra referencia.
+                if ( ! class_exists( 'LTMS_Payout_Scheduler' ) ) {
+                    return new WP_REST_Response( [ 'error' => 'Payout state manager unavailable' ], 500 );
+                }
+                $processing = LTMS_Payout_Scheduler::mark_processing( $payout_id, $openpay_id );
+                if ( empty( $processing['success'] ) ) {
+                    return new WP_REST_Response(
+                        [ 'error' => $processing['message'] ?? 'Unable to mark payout processing' ],
+                        500
                     );
                 }
+                LTMS_Core_Logger::info(
+                    'OPENPAY_PAYOUT_PROCESSING',
+                    "Payout #{$payout_id} en procesamiento bancario. Openpay ID: {$openpay_id}"
+                );
                 break;
 
             case 'payout.succeeded':
-                // Banco confirmó la acreditación — marcar como completed
-                if ( $payout['status'] !== 'completed' ) {
-                    // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-                    $wpdb->update(
-                        $table,
-                        [
-                            'status'       => 'completed',
-                            'gateway_ref'  => $openpay_id,
-                            'processed_at' => $now,
-                            'updated_at'   => $now,
-                        ],
-                        [ 'id' => $payout_id ],
-                        [ '%s', '%s', '%s', '%s' ],
-                        [ '%d' ]
+                // DR2-P0-04: el webhook es la confirmación bancaria que autoriza
+                // release+debit+completed. El scheduler serializa con payout.failed
+                // y ejecuta wallet/hooks/email una sola vez.
+                if ( ! class_exists( 'LTMS_Payout_Scheduler' ) ) {
+                    LTMS_Core_Logger::critical(
+                        'OPENPAY_PAYOUT_SETTLER_MISSING',
+                        "No se puede liquidar payout #{$payout_id}: LTMS_Payout_Scheduler no está disponible."
                     );
-
-                    // Notificar al vendedor
-                    $vendor_user = get_userdata( $vendor_id );
-                    if ( $vendor_user && $vendor_user->user_email ) {
-                        wp_mail(
-                            $vendor_user->user_email,
-                            '[Lo Tengo] ¡Tu retiro fue acreditado exitosamente!',
-                            sprintf(
-                                "Hola %s,
-
-" .
-                                "Tu retiro #%d por $%s COP fue acreditado exitosamente en tu cuenta bancaria.
-
-" .
-                                "Referencia Openpay: %s
-
-" .
-                                "Si tienes alguna pregunta, contáctanos.
-
-Equipo Lo Tengo",
-                                $vendor_user->display_name,
-                                $payout_id,
-                                number_format( (float) $payout['net_amount'], 0, ',', '.' ),
-                                $openpay_id
-                            )
-                        );
-                    }
-
-                    LTMS_Core_Logger::info(
-                        'OPENPAY_PAYOUT_COMPLETED',
-                        "Payout #{$payout_id} completado. Vendedor #{$vendor_id}. Openpay ID: {$openpay_id}",
-                        [ 'payout_id' => $payout_id, 'vendor_id' => $vendor_id, 'openpay_id' => $openpay_id ]
-                    );
-
-                    do_action( 'ltms_payout_completed', $vendor_id, (float) $payout['amount'], $payout_id );
+                    return new WP_REST_Response( [ 'error' => 'Payout settler unavailable' ], 500 );
                 }
+                $settled = LTMS_Payout_Scheduler::complete( $payout_id, 0, $openpay_id );
+                if ( empty( $settled['success'] ) ) {
+                    return new WP_REST_Response(
+                        [ 'error' => $settled['message'] ?? 'Payout settlement failed' ],
+                        500
+                    );
+                }
+                LTMS_Core_Logger::info(
+                    'OPENPAY_PAYOUT_COMPLETED',
+                    "Payout #{$payout_id} liquidado tras confirmación bancaria. Vendedor #{$vendor_id}. Openpay ID: {$openpay_id}",
+                    [ 'payout_id' => $payout_id, 'vendor_id' => $vendor_id, 'openpay_id' => $openpay_id ]
+                );
                 break;
 
             case 'payout.failed':
-                // Banco rechazó la transferencia — volver a approved para reintento
-                $error_msg = sanitize_text_field( $txn['error_message'] ?? $txn['description'] ?? 'Error bancario' );
+                // DR2-P0-04: el fallo bancario es terminal para este disbursement.
+                // Se marca rejected y se devuelve exactamente el hold; no se vuelve
+                // a approved/pending con wallet debitada ni se limpia gateway_ref.
+                $error_msg   = sanitize_text_field( $txn['error_message'] ?? $txn['description'] ?? 'Error bancario' );
+                $ref_current = (string) ( $payout['gateway_ref'] ?? '' );
+                $ref_matches = $ref_current === '' || hash_equals( $ref_current, $openpay_id );
+                $eligible    = in_array( $payout['status'], [ 'pending', 'processing', 'approved', 'rejected' ], true );
 
-                // OPENPAY-WEBHOOK-PAYOUT-GUARD (2026-11-19): el guard histórico
-                // (!== 'rejected') re-firiaba wp_mail + do_action en cada
-                // re-entrega del mismo evento: tras el primer procesamiento el
-                // payout queda en 'approved' y el guard volvía a pasar (el
-                // re-update es inofensivo, pero email/log/action se duplicaban
-                // — riesgo amplificado desde IDEMPOTENCY-RELEASE, que libera el
-                // lock de dedup ante Throwable/4xx). Guard nuevo: disparar solo
-                // si el payout está en un estado desde el que un fallo bancario
-                // es legítimo (processing/completed/approved) y las notes aún
-                // no marcan el fallo (prefijo 'Fallo bancario Openpay:'). El
-                // caso approved+notes-limpias cubre payout.created perdido;
-                // 'rejected' sigue siendo terminal.
-                // PAYOUT-RETRY-REF-MATCH (2026-11-20): la identidad del disbursement es
-                // gateway_ref, no el status. Un payout.failed VIEJO re-entregado tras un
-                // re-approve solo dispara si gateway_ref coincide con el openpay_id del
-                // evento o está vacío. En producción el lookup (find_payout_by_gateway_ref)
-                // ya neutraliza el evento stale (ref nueva ≠ id viejo → fila no encontrada
-                // → OPENPAY_PAYOUT_WEBHOOK_UNKNOWN): este guard es defense-in-depth para
-                // cuando el fallback por reference se repare (hoy es código muerto —
-                // reference='PAY-YYMMDD-XXXXXX' random vs order_id='PAY-{id}').
-                $notes           = (string) ( $payout['notes'] ?? '' );
-                $already_flagged = str_starts_with( $notes, 'Fallo bancario Openpay:' );
-                $in_flight       = in_array( $payout['status'], [ 'processing', 'completed', 'approved' ], true );
-                $ref_current     = (string) ( $payout['gateway_ref'] ?? '' );
-                $ref_is_current  = ( $ref_current === $openpay_id || $ref_current === '' );
-
-                if ( $in_flight && ! $already_flagged && $ref_is_current ) {
-                    // PAYOUT-RETRY-SAFETY (2026-11-20): el disbursement rechazado por el
-                    // banco queda muerto — se limpia gateway_ref para que un reintento
-                    // vía approve() no lo trate como "gateway ya pagado" (guard PO-CRASH-3)
-                    // y salte la re-ejecución marcando el payout como completed sin que el
-                    // banco reciba el dinero. El openpay_id muerto queda en el log ctx.
-                    // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-                    $wpdb->update(
-                        $table,
-                        [
-                            'status'      => 'approved', // devolver a approved para reintento manual
-                            'notes'       => "Fallo bancario Openpay: {$error_msg}",
-                            'gateway_ref' => '',
-                            'updated_at'  => $now,
-                        ],
-                        [ 'id' => $payout_id ],
-                        [ '%s', '%s', '%s', '%s' ],
-                        [ '%d' ]
-                    );
-
-                    // Notificar al admin
-                    $admin_email = (string) get_option( 'admin_email' );
-                    if ( $admin_email ) {
-                        wp_mail(
-                            $admin_email,
-                            "[LTMS] ⚠ Payout #{$payout_id} falló — requiere revisión",
-                            "El payout #{$payout_id} al vendedor #{$vendor_id} fue rechazado por Openpay.
-
-" .
-                            "Motivo: {$error_msg}
-" .
-                            "Openpay ID: {$openpay_id}
-
-" .
-                            "El retiro fue devuelto a estado 'approved' para reintento.
-
-" .
-                            admin_url( 'admin.php?page=ltms-payouts&status=approved' )
+                if ( $eligible && $ref_matches ) {
+                    if ( ! class_exists( 'LTMS_Payout_Scheduler' ) ) {
+                        return new WP_REST_Response( [ 'error' => 'Payout compensator unavailable' ], 500 );
+                    }
+                    $was_rejected = $payout['status'] === 'rejected';
+                    $failed       = LTMS_Payout_Scheduler::fail( $payout_id, $error_msg, $openpay_id );
+                    if ( empty( $failed['success'] ) ) {
+                        return new WP_REST_Response(
+                            [ 'error' => $failed['message'] ?? 'Payout compensation failed' ],
+                            500
                         );
+                    }
+
+                    if ( ! $was_rejected ) {
+                        $admin_email = (string) get_option( 'admin_email' );
+                        if ( $admin_email ) {
+                            wp_mail(
+                                $admin_email,
+                                "[LTMS] Payout #{$payout_id} rechazado por el banco",
+                                "El payout #{$payout_id} al vendedor #{$vendor_id} fue rechazado por Openpay.\n\n" .
+                                "Motivo: {$error_msg}\n\nOpenpay ID: {$openpay_id}\n\n" .
+                                "El retiro quedó rejected y el saldo retenido fue devuelto a la billetera del vendedor.\n\n" .
+                                admin_url( 'admin.php?page=ltms-payouts&status=rejected' )
+                            );
+                        }
                     }
 
                     LTMS_Core_Logger::error(
                         'OPENPAY_PAYOUT_FAILED',
-                        "Payout #{$payout_id} rechazado por banco. Motivo: {$error_msg}",
+                        "Payout #{$payout_id} rechazado por banco y compensado. Motivo: {$error_msg}",
                         [ 'payout_id' => $payout_id, 'vendor_id' => $vendor_id, 'error' => $error_msg, 'openpay_id' => $openpay_id ]
                     );
-
-                    do_action( 'ltms_payout_failed', $payout_id, $vendor_id, $error_msg );
                 } else {
-                    if ( class_exists( 'LTMS_Core_Logger' ) ) {
-                        LTMS_Core_Logger::info(
-                            'OPENPAY_PAYOUT_FAILED_SKIPPED',
-                            "payout.failed ignorado para payout #{$payout_id} (status={$payout['status']}, fallo ya procesado o estado terminal)."
-                        );
-                    }
+                    LTMS_Core_Logger::info(
+                        'OPENPAY_PAYOUT_FAILED_SKIPPED',
+                        "payout.failed ignorado para payout #{$payout_id} (status={$payout['status']}, referencia distinta o estado terminal)."
+                    );
                 }
                 break;
         }

@@ -936,6 +936,15 @@
                 const balance = parseFloat(ltmsDashboard.wallet_balance) || 0;
                 const $modal = $('#ltms-modal-payout');
                 if ($modal.length === 0) return;
+                // DR2-P1-01: un ID por intento; reintentos HTTP reutilizan el
+                // mismo valor y un retiro nuevo recibe otro al abrir el modal.
+                const $requestId = $('#ltms-payout-request-id');
+                if (!$requestId.val()) {
+                    const requestId = (window.crypto && typeof window.crypto.randomUUID === 'function')
+                        ? window.crypto.randomUUID()
+                        : 'payout-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+                    $requestId.val(requestId);
+                }
                 $('#ltms-payout-amount').attr('max', balance);
                 $('#ltms-payout-balance-display').text(self.formatMoney(balance));
                 // Usar LTMS.Modal si estÃ¡ disponible, sino mostrar directamente
@@ -985,10 +994,12 @@
                     amount,
                     bank_account_id: accountId,
                     method,
+                    request_id: $('#ltms-payout-request-id').val(),
                 },
                 success: (response) => {
                     LTMS.Modal.close('ltms-modal-payout');
                     if (response.success) {
+                        $('#ltms-payout-request-id').val('');
                         this.showToast('success', response.data.message);
                         this.loadView('wallet', true);
                     } else {

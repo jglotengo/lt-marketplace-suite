@@ -188,13 +188,18 @@ class TributaryAudit20261126FixesTest extends TestCase {
 		);
 	}
 
-	public function test_split_passes_product_type_to_tax_breakdown(): void {
-		// El quinto parámetro (product_type del grupo) debe fluir de process() al breakdown.
+	public function test_split_routes_vendor_items_to_tax_breakdown(): void {
+		// DR2-P1-07: el split conserva agregados homogéneos y descompone mixtos.
 		$src = $this->split_source();
 		$this->assertStringContainsString(
-			"(string) ( \$data['product_type'] ?? '' )",
+			'self::calculate_vendor_tax_breakdown(',
 			$src,
-			'TRIB-001: process() debe pasar el product_type del grupo al breakdown fiscal.'
+			'process() debe resolver el breakdown con los items reales del vendor.'
+		);
+		$this->assertStringContainsString(
+			"\$data['items']",
+			$src,
+			'Los items deben llegar al agregador para detectar tipos mixtos.'
 		);
 	}
 

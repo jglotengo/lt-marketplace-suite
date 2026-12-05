@@ -222,12 +222,11 @@ class AuditCiclo32AveonlineCitiesFixesTest extends LTMS_Unit_Test_Case {
 	}
 
 	public function test_ltms_disable_ssl_verify_constant_is_real(): void {
-		// La constante LTMS_DISABLE_SSL_VERIFY existe en bootstrap.php y en
-		// el patron INTEGRATIONS-AUDIT P1. Verificamos que esta referenciada
-		// en al menos 1 archivo del plugin (no es constante fantasma).
+		// La constante LTMS_DISABLE_SSL_VERIFY existe en el cliente abstracto real
+		// y en el patrón INTEGRATIONS-AUDIT P1. Verificamos ambas implementaciones.
 		$paths = [
 			self::API_AVEONLINE_PATH,
-			__DIR__ . '/../../tests/bootstrap.php',
+			__DIR__ . '/../../includes/api/class-ltms-abstract-api-client.php',
 		];
 		$found = 0;
 		foreach ( $paths as $path ) {

@@ -4,6 +4,69 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-04
+
+### Fixed — `DEEP-REVIEW-FIX-2026-12-04` (lote financiero crítico: payouts, wallet, split, refunds y cron)
+
+> Suite completa **5,570 tests / 12,856 assertions / 3 skipped** — OK.
+> PHP 348/348 y JS 50/50 sin errores; build JS 50/50. Sin commit, deploy ni validación SSH.
+>
+> - **Payouts:** creación atómica hold+INSERT, dedup por `request_id` y fingerprint,
+>   locks compartidos por payout, timeouts indeterminados en `processing`,
+>   liquidación diferida hasta confirmación bancaria/finanzas, release+débito en
+>   una sola outer transaction y compensación terminal exacta. Admin puede
+>   confirmar manualmente y registrar la referencia bancaria real.
+> - **Split/wallet:** hold+crédito+pending+comisión en una sola transacción;
+>   fronteras `START/COMMIT/ROLLBACK` verificadas; hooks y journal solo después
+>   del commit real; retry solo cuando el rollback es seguro.
+> - **Pago offline:** guard central `should_process_paid_order` en ReDi, referidos,
+>   TPTC, XCover, bookings y Alegra; `Completed` online impago se bloquea,
+>   `cod/bacs/cheque` siguen el flujo manual explícito.
+> - **Impuestos:** agregado exacto para tipos homogéneos y cálculo por item para
+>   mixtos; tasas efectivas, MX sobre gross, CO sobre IVA, ISH/CFDI agregados.
+> - **Refunds:** dedup global y por lock, remanente correcto en parciales,
+>   replay read-only, concurrencia por vendor+pedido, fallback revalidado,
+>   legacy freeze y serialización `reason` como string.
+> - **Consumer Protection/cron:** fila y transacción wallet validadas por separado,
+>   reparación de hold faltante sin duplicar fila; commit incierto lanza excepción
+>   para bloquear fallback ReDi; `release_single_hold()` confirma fila+wallet en
+>   la misma transacción que Refund Reversal.
+> - **Booking:** liberación de depósitos con `prepare_transaction` y guard
+>   `false|0` antes de acreditar, sin hooks ante claim/commit fallido.
+>
+> Nuevos tests: `OrderPaymentGuardTest`, `OrderSplitTransactionFailureTest`,
+> `PayoutCreateTransactionTest`, `PayoutSettlementTransactionTest`,
+> `WalletExternalBoundaryTest`, más pruebas stateful en `PayoutSchedulerTest`,
+> `OrderSplitTest`, `RefundReversalTest`, `ConsumerProtectionTest`,
+> `OpenpayWebhookDocsAlignmentTest` y ReDi.
+>
+> **Pendientes fuera de alcance:** rotación de secretos, stock ReDi, HPOS cleanup,
+> cifrado/PII, KYC update, visibilidad REST/AJAX, boot auto-escritor, stubs
+> heredados, triggers en producción, integrity ENUM, dashboard disponible,
+> desinstalación, CSP, antiabuso y deriva documental restante. Ver QA_REPORT §0.34.
+
+### Fixed — `DR2-BACKLOG-2026-12-05` (seguridad, cifrado y hardening restante)
+
+> Versión **2.9.438**. Suite local **5,602 tests / 12,987 assertions / 3 skipped** — OK.
+> Re-revisión independiente aprobada, sin P0/P1 restantes; validación SiteGround pendiente.
+>
+> - Tokens operativos fuera del código, QA embebido y auto-escritor eliminados; PAT sin
+>   persistencia en `origin`. Settings conserva secretos al re-guardar y cifra plaintext legacy.
+> - Stripe/Openpay MX/Deprisa y consumidores revisados descifran v1/v2; Openpay MX sincroniza
+>   las opciones operativas reales. PII conserva la semántica completa de metadata WordPress.
+> - ReDi restaura stock con `GET_LOCK` + transacción y marcador posterior al guardado.
+> - KYC fail-closed, HPOS, visibilidad con backorders, integrity ENUM, saldo, uninstall,
+>   CSP documental, antiabuso y metadatos alineados. Eliminados `ltms-boot-patch.php`,
+>   `deploy/ltms-qa.php` y el payload Base64 inline de arranque.
+
+### Verified — `SSH-DEPLOY-VALIDATION-2026-12-04`
+
+> Despliegue autorizado de 42 archivos en SiteGround, sin commit ni push. Plugin
+> **2.9.437** activo, OPcache/cache renovados, métodos nuevos presentes, `php -l`
+> limpio y logs sin errores. Suite en SiteGround: **5,637 tests / 13,045 assertions /
+> 3 skipped — OK**. Triggers wallet/audit: 0. Payouts pendientes: 0. Hold id=6 intacto.
+> No se ejecutaron desembolsos reales ni se forzó el cron. Detalle en QA_REPORT §0.36.
+
 ## [Unreleased] — 2026-12-01
 
 ### Fixed — `VENDOR-PANEL-AUDIT-2026-12-01` (auditoría del panel de vendedor submenu por submenu)

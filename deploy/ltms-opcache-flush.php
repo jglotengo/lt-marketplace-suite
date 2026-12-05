@@ -1,9 +1,17 @@
 <?php
 /**
  * LTMS OPcache invalidator — llamar una vez via browser, luego borrar.
- * URL: https://lo-tengo.com.co/wp-content/plugins/lt-marketplace-suite/deploy/ltms-opcache-flush.php?token=ltms_opcache_2026
+ * URL: https://lo-tengo.com.co/wp-content/plugins/lt-marketplace-suite/deploy/ltms-opcache-flush.php
+ * Autenticación: header X-Deploy-Token o parámetro token con el secreto de entorno.
  */
-if ( ( $_GET['token'] ?? '' ) !== 'ltms_opcache_2026' ) {
+$token = getenv('LTMS_OPCACHE_FLUSH_TOKEN') ?: (defined('LTMS_OPCACHE_FLUSH_TOKEN') ? constant('LTMS_OPCACHE_FLUSH_TOKEN') : '');
+$wp_config = dirname( __DIR__, 4 ) . '/wp-config.php';
+if ($token === '' && file_exists($wp_config)) {
+    @include_once $wp_config;
+    $token = defined('LTMS_OPCACHE_FLUSH_TOKEN') ? constant('LTMS_OPCACHE_FLUSH_TOKEN') : '';
+}
+$provided = (string)($_GET['token'] ?? ($_SERVER['HTTP_X_DEPLOY_TOKEN'] ?? ''));
+if ($token === '' || $provided === '' || !hash_equals($token, $provided)) {
     http_response_code( 403 );
     die( 'Forbidden' );
 }

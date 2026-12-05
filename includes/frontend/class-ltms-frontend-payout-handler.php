@@ -133,6 +133,7 @@ final class LTMS_Frontend_Payout_Handler {
         $amount          = (float) ( $_POST['amount']          ?? 0 );
         $bank_account_id = sanitize_text_field( wp_unslash( $_POST['bank_account_id'] ?? '' ) );
         $method          = sanitize_key( $_POST['method'] ?? 'bank_transfer' );
+        $request_id      = sanitize_text_field( wp_unslash( $_POST['request_id'] ?? '' ) );
         // phpcs:enable
 
         // Validación básica de campos
@@ -158,7 +159,8 @@ final class LTMS_Frontend_Payout_Handler {
                 $vendor_id,
                 $amount,
                 $bank_account_id,
-                $method
+                $method,
+                $request_id
             );
         } catch ( \Throwable $e ) {
             $this->log_error( 'ajax_request_payout: ' . $e->getMessage() );

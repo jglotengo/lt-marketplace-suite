@@ -20,6 +20,7 @@ declare(strict_types=1);
 namespace LTMS\Tests\Unit;
 
 use Brain\Monkey;
+use Brain\Monkey\Functions;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 
@@ -77,6 +78,9 @@ class ApiFactoryTest extends TestCase
     {
         parent::setUp();
         Monkey\setUp();
+        Functions\stubs([
+            'get_option' => static fn(string $key, mixed $default = null): mixed => $default,
+        ]);
         self::resetFactory();
     }
 

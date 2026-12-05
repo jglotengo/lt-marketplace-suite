@@ -71,9 +71,31 @@ final class LTMS_Payout_Scheduler {
      * @param float  $amount          Monto a retirar.
      * @param string $bank_account_id ID de la cuenta bancaria registrada.
      * @param string $method          Método de pago: 'bank_transfer', 'openpay', 'nequi'.
+     * @param string $request_id      ID único del intento HTTP para deduplicar reenvíos.
      * @return array{success: bool, message: string, payout_id: int}
      */
-    public static function create_request( int $vendor_id, float $amount, string $bank_account_id, string $method = 'bank_transfer' ): array {
+    public static function create_request( int $vendor_id, float $amount, string $bank_account_id, string $method = 'bank_transfer', string $request_id = '' ): array {
+        global $wpdb;
+        $table          = $wpdb->prefix . 'lt_payout_requests';
+        $request_id     = substr( sanitize_text_field( $request_id ), 0, 100 );
+        $external_ref   = $request_id !== '' ? $vendor_id . ':' . $request_id : '';
+
+        // DR2-REVIEW-P1-08: deduplicar ANTES de balance/KYC. Si el primer request
+        // consumió todo el disponible, el replay debe devolver la fila existente.
+        if ( $external_ref !== '' ) {
+            $existing = self::find_request_by_external_ref( $vendor_id, $external_ref );
+            if ( $existing ) {
+                if ( ! self::request_payload_matches( $existing, $amount, $bank_account_id, $method ) ) {
+                    return [ 'success' => false, 'message' => __( 'Este request_id ya fue utilizado con otros datos de retiro.', 'ltms' ), 'payout_id' => 0 ];
+                }
+                return [
+                    'success'   => true,
+                    'message'   => __( 'Esta solicitud ya estaba registrada; no se duplicó el retiro.', 'ltms' ),
+                    'payout_id' => (int) $existing['id'],
+                ];
+            }
+        }
+
         // Validar monto mínimo
         $min = self::get_minimum_payout_amount();
         if ( $amount < $min ) {
@@ -249,30 +271,52 @@ final class LTMS_Payout_Scheduler {
             ];
         }
 
-        // Poner en hold el monto en la billetera
-        try {
-            LTMS_Business_Wallet::hold( $vendor_id, $amount, 'Retiro solicitado en procesamiento' );
-        } catch ( \Throwable $e ) {
-            return [
-                'success'   => false,
-                'message'   => __( 'Error al reservar el saldo. Por favor intenta de nuevo.', 'ltms' ),
-                'payout_id' => 0,
-            ];
+        // DR2-P1-01: el request_id estabiliza reintentos HTTP. El lock cubre
+        // segundo lookup + hold + insert para serializar submits concurrentes.
+        $create_lock_name = '';
+        if ( $request_id !== '' ) {
+            $create_lock_name = 'ltms_payout_create_' . md5( $external_ref );
+            $locked = $wpdb->get_var(
+                $wpdb->prepare( 'SELECT GET_LOCK(%s, 10)', $create_lock_name )
+            );
+            if ( (int) $locked !== 1 ) {
+                return [ 'success' => false, 'message' => __( 'Ya estamos procesando esta solicitud. Espera unos segundos e intenta de nuevo.', 'ltms' ), 'payout_id' => 0 ];
+            }
+
+            $existing = self::find_request_by_external_ref( $vendor_id, $external_ref );
+            if ( $existing ) {
+                self::release_named_lock( $create_lock_name );
+                if ( ! self::request_payload_matches( $existing, $amount, $bank_account_id, $method ) ) {
+                    return [ 'success' => false, 'message' => __( 'Este request_id ya fue utilizado con otros datos de retiro.', 'ltms' ), 'payout_id' => 0 ];
+                }
+                return [
+                    'success'   => true,
+                    'message'   => __( 'Esta solicitud ya estaba registrada; no se duplicó el retiro.', 'ltms' ),
+                    'payout_id' => (int) $existing['id'],
+                ];
+            }
         }
 
-        // Registrar solicitud en la BD
-        global $wpdb;
-        $table = $wpdb->prefix . 'lt_payout_requests';
-
-        // M-9 FIX: Wrap Wallet::hold() + $wpdb->insert() in a compensating
-        // transaction. If the BD insert fails AFTER the hold succeeded, the
-        // vendor's funds would remain locked in `balance_pending` forever with
-        // no payout row to reconcile against. Reverse the hold by crediting
-        // the same amount back with an idempotency key so a retry of the same
-        // payout create cannot double-credit.
+        // DR2-REVIEW-P1-04: hold + payout INSERT comparten una sola transacción.
+        // Ya no existe compensación independiente que pueda duplicar saldo.
         $payout_id = 0;
         try {
-            // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            LTMS_Business_Wallet::prepare_transaction();
+            $started = $wpdb->query( 'START TRANSACTION' );
+            if ( $started === false ) {
+                throw new \RuntimeException( 'PAYOUT_CREATE_START_FAILED: ' . $wpdb->last_error );
+            }
+
+            LTMS_Business_Wallet::hold_within_transaction(
+                $vendor_id,
+                $amount,
+                'Retiro solicitado en procesamiento',
+                [],
+                0,
+                '',
+                'payout_create_hold_' . $vendor_id . '_' . bin2hex( random_bytes( 16 ) )
+            );
+
             $inserted = $wpdb->insert(
                 $table,
                 [
@@ -284,82 +328,72 @@ final class LTMS_Payout_Scheduler {
                     'bank_account_id' => sanitize_text_field( $bank_account_id ),
                     'status'          => 'pending',
                     'reference'       => LTMS_Utils::generate_reference( 'PAY' ),
+                    'external_ref'    => $external_ref !== '' ? $external_ref : null,
                     'created_at'      => LTMS_Utils::now_utc(),
                 ],
-                [ '%d', '%f', '%f', '%f', '%s', '%s', '%s', '%s', '%s' ]
+                [ '%d', '%f', '%f', '%f', '%s', '%s', '%s', '%s', '%s', '%s' ]
             );
-
-            if ( false === $inserted ) {
-                throw new \RuntimeException(
-                    'wpdb::insert() returned false — last_error: ' . $wpdb->last_error
-                );
+            if ( $inserted === false || $inserted === 0 ) {
+                throw new \RuntimeException( 'PAYOUT_CREATE_INSERT_FAILED: ' . $wpdb->last_error );
             }
 
             $payout_id = (int) $wpdb->insert_id;
+            if ( $payout_id <= 0 ) {
+                throw new \RuntimeException( 'PAYOUT_CREATE_INVALID_INSERT_ID' );
+            }
+
+            $committed = $wpdb->query( 'COMMIT' );
+            if ( $committed === false ) {
+                // Resultado indeterminado: no afirmar rollback ni sugerir retry.
+                throw new \RuntimeException( 'PAYOUT_CREATE_COMMIT_UNKNOWN' );
+            }
+            LTMS_Business_Wallet::commit_transaction();
         } catch ( \Throwable $insert_error ) {
-            // Compensating action: reverse the hold so the vendor's available
-            // balance is restored. Use a unique idempotency key per attempt so
-            // that retries (or duplicate calls in this exact failure path) are
-            // deduplicated by the wallet layer.
-            $idempotency_key = 'payout_create_reversal_' . $vendor_id . '_' . time() . '_' . wp_rand( 1000, 9999 );
-            try {
-                LTMS_Business_Wallet::credit(
-                    $vendor_id,
-                    $amount,
-                    'Reversión: la solicitud de retiro no pudo registrarse en BD',
-                    [
-                        'reason'      => 'payout_create_insert_failed',
-                        'amount_held' => $amount,
-                    ],
-                    0,
-                    '',
-                    $idempotency_key
+            if ( $insert_error->getMessage() === 'PAYOUT_CREATE_COMMIT_UNKNOWN' ) {
+                $wpdb->query( 'ROLLBACK' );
+                LTMS_Business_Wallet::rollback_transaction();
+                self::release_named_lock( $create_lock_name );
+                LTMS_Core_Logger::critical(
+                    'PAYOUT_CREATE_COMMIT_UNKNOWN',
+                    sprintf( 'Retiro vendor #%d: COMMIT indeterminado tras hold+insert. Reconciliar antes de cualquier retry.', $vendor_id ),
+                    [ 'vendor_id' => $vendor_id, 'amount' => $amount, 'external_ref' => $external_ref ]
                 );
-            } catch ( \Throwable $reversal_error ) {
-                // Reversal itself failed — escalate so an admin can reconcile
-                // manually. We log both the original insert failure and the
-                // reversal failure so the vendor's stuck hold is visible.
-                LTMS_Core_Logger::error(
-                    'PAYOUT_CREATE_REVERSAL_FAILED',
-                    sprintf(
-                        'Vendedor #%d: hold de %s NO pudo revertirse tras fallo de insert. Reversal error: %s',
-                        $vendor_id,
-                        LTMS_Utils::format_money( $amount ),
-                        $reversal_error->getMessage()
-                    ),
-                    [
-                        'vendor_id'         => $vendor_id,
-                        'amount'            => $amount,
-                        'idempotency_key'   => $idempotency_key,
-                        'insert_error'      => $insert_error->getMessage(),
-                        'reversal_error'    => $reversal_error->getMessage(),
-                    ]
+                return [
+                    'success'   => false,
+                    'message'   => __( 'No pudimos confirmar el resultado. Revisa el retiro en soporte antes de intentarlo de nuevo.', 'ltms' ),
+                    'payout_id' => 0,
+                ];
+            }
+
+            $rolled_back = $wpdb->query( 'ROLLBACK' );
+            LTMS_Business_Wallet::rollback_transaction();
+            self::release_named_lock( $create_lock_name );
+            if ( $rolled_back === false ) {
+                LTMS_Core_Logger::critical(
+                    'PAYOUT_CREATE_ROLLBACK_FAILED',
+                    sprintf( 'Vendor #%d: fallo insert y ROLLBACK. Reconciliación manual obligatoria.', $vendor_id ),
+                    [ 'vendor_id' => $vendor_id, 'amount' => $amount, 'external_ref' => $external_ref, 'last_error' => $wpdb->last_error ]
                 );
+                return [
+                    'success'   => false,
+                    'message'   => __( 'No pudimos confirmar la reversión. Contacta soporte antes de intentarlo de nuevo.', 'ltms' ),
+                    'payout_id' => 0,
+                ];
             }
 
             LTMS_Core_Logger::error(
                 'PAYOUT_CREATE_INSERT_FAILED',
-                sprintf(
-                    'Vendedor #%d: insert en lt_payout_requests falló tras hold exitoso de %s. Hold revertido.',
-                    $vendor_id,
-                    LTMS_Utils::format_money( $amount )
-                ),
-                [
-                    'vendor_id'       => $vendor_id,
-                    'amount'          => $amount,
-                    'method'          => $method,
-                    'insert_error'    => $insert_error->getMessage(),
-                    'reversal_key'    => $idempotency_key,
-                ]
+                sprintf( 'Vendor #%d: hold+insert revertidos en la misma transacción: %s', $vendor_id, $insert_error->getMessage() ),
+                [ 'vendor_id' => $vendor_id, 'amount' => $amount, 'method' => $method ]
             );
-
             return [
                 'success'   => false,
-                'message'   => __( 'No pudimos registrar tu solicitud de retiro. El saldo retenido fue devuelto a tu billetera. Intenta de nuevo.', 'ltms' ),
+                'message'   => __( 'No pudimos registrar tu solicitud. La operación fue revertida; intenta de nuevo.', 'ltms' ),
                 'payout_id' => 0,
             ];
         }
 
+        self::release_named_lock( $create_lock_name );
         LTMS_Core_Logger::info(
             'PAYOUT_REQUEST_CREATED',
             sprintf( 'Retiro #%d creado por vendedor #%d por %s', $payout_id, $vendor_id, LTMS_Utils::format_money( $amount ) ),
@@ -381,8 +415,112 @@ final class LTMS_Payout_Scheduler {
      * @return array{success: bool, message: string}
      */
     public static function approve( int $payout_id, int $admin_id ): array {
-        global $wpdb;
+        if ( ! self::acquire_payout_lock( $payout_id ) ) {
+            return [ 'success' => false, 'message' => __( 'El retiro está siendo procesado por otro worker. Intenta de nuevo.', 'ltms' ) ];
+        }
+        try {
+            return self::process( $payout_id, $admin_id );
+        } finally {
+            self::release_payout_lock( $payout_id );
+        }
+    }
 
+    /**
+     * DR2-REVIEW-P0-02: payout.created usa el mismo lock que todas las demás
+     * transiciones y nunca resucita una fila terminal.
+     *
+     * @return array{success: bool, message: string}
+     */
+    public static function mark_processing( int $payout_id, string $gateway_ref ): array {
+        if ( $gateway_ref === '' ) {
+            return [ 'success' => false, 'message' => __( 'Referencia de gateway requerida.', 'ltms' ) ];
+        }
+        if ( ! self::acquire_payout_lock( $payout_id ) ) {
+            return [ 'success' => false, 'message' => __( 'El retiro está siendo procesado por otro worker.', 'ltms' ) ];
+        }
+        global $wpdb;
+        try {
+            $payout = self::get_payout( $payout_id );
+            if ( ! $payout ) {
+                return [ 'success' => false, 'message' => __( 'Retiro no encontrado.', 'ltms' ) ];
+            }
+            if ( in_array( $payout['status'], [ 'completed', 'rejected', 'cancelled' ], true ) ) {
+                return [ 'success' => true, 'message' => __( 'Evento histórico ignorado: el retiro ya es terminal.', 'ltms' ) ];
+            }
+            if ( ! in_array( $payout['status'], [ 'pending', 'processing', 'approved' ], true ) ) {
+                return [ 'success' => false, 'message' => __( 'Estado no compatible con payout.created.', 'ltms' ) ];
+            }
+            $current_ref = (string) ( $payout['gateway_ref'] ?? '' );
+            if ( $current_ref !== '' && ! hash_equals( $current_ref, $gateway_ref ) ) {
+                return [ 'success' => false, 'message' => __( 'La referencia de payout.created no coincide.', 'ltms' ) ];
+            }
+            $updated = $wpdb->update(
+                $wpdb->prefix . 'lt_payout_requests',
+                [
+                    'status'      => 'processing',
+                    'gateway_ref' => $gateway_ref,
+                    'updated_at'  => LTMS_Utils::now_utc(),
+                ],
+                [ 'id' => $payout_id, 'status' => $payout['status'] ],
+                [ '%s', '%s', '%s' ],
+                [ '%d', '%s' ]
+            );
+            if ( $updated === false || $updated === 0 ) {
+                return [ 'success' => false, 'message' => __( 'El retiro cambió de estado; payout.created no se aplicó.', 'ltms' ) ];
+            }
+            return [ 'success' => true, 'message' => __( 'Desembolso en procesamiento bancario.', 'ltms' ) ];
+        } finally {
+            self::release_payout_lock( $payout_id );
+        }
+    }
+
+    /**
+     * DR2-P0-04: liquida un payout únicamente después de confirmación bancaria
+     * o de finanzas. El lock es compartido con fail() para serializar éxito/fallo.
+     *
+     * @return array{success: bool, message: string}
+     */
+    public static function complete( int $payout_id, int $admin_id = 0, string $gateway_ref = '' ): array {
+        if ( ! self::acquire_payout_lock( $payout_id ) ) {
+            return [ 'success' => false, 'message' => __( 'El retiro está siendo liquidado por otro proceso. Intenta de nuevo.', 'ltms' ) ];
+        }
+        try {
+            return self::process( $payout_id, $admin_id, true, $gateway_ref );
+        } finally {
+            self::release_payout_lock( $payout_id );
+        }
+    }
+
+    /**
+     * @return array{success: bool, message: string}
+     */
+    private static function process( int $payout_id, int $admin_id, bool $confirmed = false, string $gateway_ref = '' ): array {
+        global $wpdb;
+        $table = $wpdb->prefix . 'lt_payout_requests';
+
+        if ( $confirmed ) {
+            $payout = self::get_payout( $payout_id );
+            if ( $payout && $payout['status'] === 'completed' ) {
+                return [ 'success' => true, 'message' => __( 'El retiro ya estaba completado.', 'ltms' ) ];
+            }
+            if ( ! $payout || ! in_array( $payout['status'], [ 'processing', 'approved' ], true ) ) {
+                return [ 'success' => false, 'message' => __( 'El retiro no está pendiente de confirmación de liquidación.', 'ltms' ) ];
+            }
+            $current_ref = (string) ( $payout['gateway_ref'] ?? '' );
+            if ( ( $payout['method'] ?? '' ) !== 'bank_transfer' && $gateway_ref !== '' && $current_ref !== '' && ! hash_equals( $current_ref, $gateway_ref ) ) {
+                LTMS_Core_Logger::critical(
+                    'PAYOUT_SETTLEMENT_REF_MISMATCH',
+                    sprintf( 'Retiro #%d: la referencia de liquidación no coincide con gateway_ref.', $payout_id ),
+                    [ 'payout_id' => $payout_id, 'expected' => $current_ref, 'received' => $gateway_ref ]
+                );
+                return [ 'success' => false, 'message' => __( 'La referencia bancaria no coincide con el retiro registrado.', 'ltms' ) ];
+            }
+            $payment_result = [
+                'success'   => true,
+                'reference' => $gateway_ref !== '' ? $gateway_ref : $current_ref,
+                'message'   => 'Liquidación confirmada.',
+            ];
+        } else {
         // Step 1: Read the current payout row — fast guard that works in tests and prod.
         $payout = self::get_payout( $payout_id );
         if ( ! $payout || $payout['status'] !== 'pending' ) {
@@ -488,18 +626,31 @@ final class LTMS_Payout_Scheduler {
             // set and skip the gateway call (no double charge). The wallet ops will then run
             // with idempotency keys (PO-BUG-A) to ensure they execute exactly once.
             if ( $payment_result['success'] && ! empty( $payment_result['reference'] ) ) {
-                // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-                $wpdb->update(
+                // DR2-P1-02: gateway_ref es la evidencia anti-reejecución. Si no
+                // persiste, detenerse en processing para reconciliación; jamás
+                // resetear a pending ni reintentar el desembolso a ciegas.
+                $gateway_ref_updated = $wpdb->update(
                     $table,
                     [ 'gateway_ref' => $payment_result['reference'] ],
-                    [ 'id' => $payout_id ],
+                    [ 'id' => $payout_id, 'status' => 'processing' ],
                     [ '%s' ],
-                    [ '%d' ]
+                    [ '%d', '%s' ]
                 );
+                if ( $gateway_ref_updated === false || $gateway_ref_updated === 0 ) {
+                    LTMS_Core_Logger::critical(
+                        'PAYOUT_GATEWAY_REF_UPDATE_FAILED',
+                        sprintf( 'Retiro #%d: gateway aceptó el desembolso pero gateway_ref no persistió. Reconciliación manual obligatoria antes de cualquier retry.', $payout_id ),
+                        [ 'payout_id' => $payout_id, 'gateway_ref' => $payment_result['reference'], 'updated' => $gateway_ref_updated, 'last_error' => $wpdb->last_error ]
+                    );
+                    return [ 'success' => false, 'message' => __( 'El gateway aceptó el retiro, pero no se pudo guardar su referencia. Requiere reconciliación manual; no reintentar.', 'ltms' ) ];
+                }
             }
         }
+        } // Fin de aprobación/inicio de desembolso no confirmado.
 
-        if ( $payment_result['success'] ) {
+        // DR2-P0-04: solo complete() entra aquí tras confirmación bancaria o de
+        // finanzas. Un approve() normal nunca debita ni marca completed.
+        if ( $payment_result['success'] && $confirmed ) {
             // PO-BUG-A FIX: use idempotency keys for release + debit.
             //
             // THE BUG: On a previous attempt, gateway may have succeeded but wallet ops
@@ -522,61 +673,19 @@ final class LTMS_Payout_Scheduler {
             $release_idem_key = sprintf( 'payout_release_%d', $payout_id );
             $debit_idem_key   = sprintf( 'payout_debit_%d',   $payout_id );
 
-            // 1. Liberar el hold + debitar — envuelto en try/catch porque Wallet lanza RuntimeException
+            // DR2-REVIEW-P0-01: release + payout debit en UNA outer transaction.
             try {
-                // PO-BUG-A: explicit check for already-released state (defense in depth
-                // on top of the idempotency_key mechanism in Wallet::release()).
-                $tx_table = $wpdb->prefix . 'lt_wallet_transactions';
-                // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-                $existing_release_tx_id = (int) $wpdb->get_var(
-                    $wpdb->prepare(
-                        "SELECT id FROM `{$tx_table}` WHERE vendor_id = %d AND `reference` = %s LIMIT 1",
-                        (int) $payout['vendor_id'],
-                        $release_idem_key
-                    )
-                );
-
-                if ( $existing_release_tx_id > 0 ) {
-                    // Hold already released (previous retry or crash) — skip release, proceed to debit.
-                    LTMS_Core_Logger::warning(
-                        'PAYOUT_HOLD_ALREADY_RELEASED',
-                        sprintf( 'Hold already released for payout #%d (previous retry or crash) — skipping release, proceeding to debit.', $payout_id ),
-                        [
-                            'payout_id'              => $payout_id,
-                            'hold_id'                => $existing_release_tx_id,
-                            'vendor_id'              => $payout['vendor_id'],
-                            'existing_release_tx_id' => $existing_release_tx_id,
-                        ]
+                self::settle_wallet_atomically( $payout, $release_idem_key, $debit_idem_key );
+            } catch ( \Throwable $wallet_err ) {
+                if ( str_starts_with( $wallet_err->getMessage(), 'PAYOUT_SETTLEMENT_COMMIT_UNKNOWN:' ) || str_starts_with( $wallet_err->getMessage(), 'PAYOUT_SETTLEMENT_ROLLBACK_FAILED:' ) ) {
+                    LTMS_Core_Logger::critical(
+                        'PAYOUT_SETTLEMENT_INDETERMINATE',
+                        sprintf( 'Retiro #%d: liquidación indeterminada. Sin hooks ni retry; reconciliar ledger y banco: %s', $payout_id, $wallet_err->getMessage() ),
+                        [ 'payout_id' => $payout_id, 'vendor_id' => $payout['vendor_id'] ]
                     );
-                } else {
-                    LTMS_Business_Wallet::release(
-                        (int) $payout['vendor_id'],
-                        (float) $payout['amount'],
-                        sprintf( __( 'Hold liberado para retiro #%d', 'ltms' ), $payout_id ),
-                        [ 'payout_id' => $payout_id ],
-                        0,
-                        '',
-                        $release_idem_key
-                    );
+                    return [ 'success' => false, 'message' => __( 'No se pudo confirmar la liquidación. Requiere reconciliación manual antes de cualquier retry.', 'ltms' ) ];
                 }
 
-                // Always debit (idempotent — if already debited, returns existing tx_id, no exception).
-                // FIN-ACC-01 FIX (FIN-E2E 2026-11-27): payout_debit() escribe la
-                // COLUMNA type='payout' (accounting-compliance consulta esa columna
-                // para gastos; total_withdrawn solo incrementa con ella) y permite
-                // saldo negativo — el gateway YA envió el dinero (PO-CRASH-3), un
-                // clawback de refund previo no debe atascar el payout en
-                // 'processing' (FIN-SEAM-01).
-                LTMS_Business_Wallet::payout_debit(
-                    (int) $payout['vendor_id'],
-                    (float) $payout['amount'],
-                    sprintf( __( 'Retiro procesado #%d', 'ltms' ), $payout_id ),
-                    [ 'payout_id' => $payout_id, 'type' => 'payout' ],
-                    0,
-                    '',
-                    $debit_idem_key
-                );
-            } catch ( \Throwable $wallet_err ) {
                 // El gateway ya procesó el pago pero la billetera falló.
                 // FASE1-REAUDIT P0 FIX: previously marked status='completed' and
                 // fired ltms_payout_completed — but the wallet debit may NOT have
@@ -671,9 +780,9 @@ final class LTMS_Payout_Scheduler {
                     'gateway_ref' => $payment_result['reference'] ?? '',
                     // approved_by and processed_at already set in the atomic claim above
                 ],
-                [ 'id' => $payout_id ],
+                [ 'id' => $payout_id, 'status' => $payout['status'] ],
                 [ '%s', '%s' ],
-                [ '%d' ]
+                [ '%d', '%s' ]
             );
 
             if ( $completed_updated === false || $completed_updated === 0 ) {
@@ -761,10 +870,31 @@ Gracias por ser parte de Lo Tengo.", 'ltms' ),
                 }
             }
 
-            return [ 'success' => true, 'message' => __( 'Retiro aprobado y procesado exitosamente.', 'ltms' ) ];
+            return [ 'success' => true, 'message' => __( 'Retiro liquidado y completado exitosamente.', 'ltms' ) ];
         }
 
-        // Fallo en el gateway — resetear a 'pending' con nota de error.
+        // DR2-P0-04: la aceptación del gateway/finanzas deja el hold intacto y
+        // la fila en processing. Solo complete() puede debitar y marcar completed.
+        if ( $payment_result['success'] ) {
+            $message = $payout['method'] === 'bank_transfer'
+                ? __( 'Solicitud aprobada. La transferencia queda pendiente de ejecución y confirmación por finanzas.', 'ltms' )
+                : __( 'Desembolso iniciado. El retiro se completará cuando el banco confirme el abono.', 'ltms' );
+            return [ 'success' => true, 'message' => $message ];
+        }
+
+        // DR2-REVIEW-P0-01: timeout/5xx/conexión perdida no prueba que el gateway
+        // no aceptó el desembolso. Bloquear retry en processing hasta que un
+        // webhook autenticado o reconciliación manual determine el resultado.
+        if ( ! empty( $payment_result['indeterminate'] ) ) {
+            LTMS_Core_Logger::critical(
+                'PAYOUT_GATEWAY_RESULT_INDETERMINATE',
+                sprintf( 'Retiro #%d: resultado del gateway indeterminado (%s). Se conserva processing + hold; NO reintentar automáticamente.', $payout_id, $payment_result['message'] ),
+                [ 'payout_id' => $payout_id, 'gateway_ref' => $payment_result['reference'] ?? '' ]
+            );
+            return [ 'success' => false, 'message' => __( 'No pudimos confirmar el resultado del desembolso. Queda en revisión; no lo reintentes hasta reconciliar con el gateway.', 'ltms' ) ];
+        }
+
+        // Fallo seguro previo a aceptación — resetear a 'pending' con nota.
         // FASE1-REAUDIT P0 FIX: the previous code only appended an error note but
         // did NOT reset the status. The status was already changed to 'processing'
         // by the atomic claim (line ~394). With status stuck in 'processing',
@@ -784,14 +914,14 @@ Gracias por ser parte de Lo Tengo.", 'ltms' ),
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery
         $gateway_fail_updated = $wpdb->query(
             $wpdb->prepare(
-                "UPDATE `{$table}` SET status = 'pending', notes = CONCAT( IFNULL(notes, ''), IF( IFNULL(notes, '') = '', '', %s ), %s ) WHERE id = %d",
+                "UPDATE `{$table}` SET status = 'pending', notes = CONCAT( IFNULL(notes, ''), IF( IFNULL(notes, '') = '', '', %s ), %s ) WHERE id = %d AND status = 'processing'",
                 "\n---\n",
                 $new_notes_fragment,
                 $payout_id
             )
         );
 
-        if ( $gateway_fail_updated === false ) {
+        if ( $gateway_fail_updated === false || $gateway_fail_updated === 0 ) {
             // Error DB en el UPDATE — log critico. El payout queda en 'processing'
             // (atomic claim previo) — el cron no lo retomara hasta que un admin lo
             // resetee manualmente, pero al menos no se pierde el error en logs.
@@ -811,35 +941,132 @@ Gracias por ser parte de Lo Tengo.", 'ltms' ),
             );
         }
 
-        // FASE1-REAUDIT P0 FIX: release the held funds back to the vendor's
-        // available balance so they're not locked. The hold() at create_request
-        // moved balance→balance_pending; if the gateway failed, we must reverse it.
-        // RE-AUDIT P0 FIX: previous call passed idempotency_key (string) as 4th arg
-        // (metadata array) → TypeError → release NEVER executed → funds locked forever.
-        try {
-            $release_result = LTMS_Business_Wallet::release(
-                (int) $payout['vendor_id'],
-                (float) $payout['amount'],
-                sprintf( 'Liberación: payout #%d fallido en gateway', $payout_id ),
-                [ 'payout_id' => $payout_id, 'type' => 'gateway_fail_release' ],
-                0,
-                '',
-                'payout_release_fail_' . $payout_id
-            );
-            if ( ! $release_result ) {
-                LTMS_Core_Logger::warning(
-                    'PAYOUT_GATEWAY_FAIL_RELEASE',
-                    sprintf( 'Payout #%d: gateway failed AND wallet release returned false — funds may be stuck in balance_pending.', $payout_id )
-                );
-            }
-        } catch ( \Throwable $rel_e ) {
-            LTMS_Core_Logger::error(
-                'PAYOUT_GATEWAY_FAIL_RELEASE_ERROR',
-                sprintf( 'Payout #%d: gateway failed AND wallet release threw: %s', $payout_id, $rel_e->getMessage() )
-            );
-        }
+        // DR2-P0-04: este fallo ocurre ANTES de aceptar el desembolso. La fila
+        // vuelve a pending para retry y el hold original debe CONSERVARSE.
+        // Liberarlo aquí dejaba un payout reintentable sin fondos reservados.
+        // La compensación de un fallo bancario terminal vive exclusivamente en fail().
 
         return [ 'success' => false, 'message' => $payment_result['message'] ];
+    }
+
+    /**
+     * DR2-P0-04: compensa un fallo bancario terminal. Nunca se usa para un
+     * error técnico previo a la aceptación del desembolso.
+     *
+     * @return array{success: bool, message: string}
+     */
+    public static function fail( int $payout_id, string $reason, string $gateway_ref = '' ): array {
+        if ( ! self::acquire_payout_lock( $payout_id ) ) {
+            return [ 'success' => false, 'message' => __( 'El retiro está siendo procesado por otro worker. Intenta de nuevo.', 'ltms' ) ];
+        }
+
+        global $wpdb;
+        $table = $wpdb->prefix . 'lt_payout_requests';
+
+        try {
+            $payout = self::get_payout( $payout_id );
+            if ( ! $payout ) {
+                return [ 'success' => false, 'message' => __( 'Retiro no encontrado.', 'ltms' ) ];
+            }
+
+            $already_rejected = $payout['status'] === 'rejected';
+            // DR2-REVIEW-P0-03: rejected NO prueba que exista una compensación
+            // bancaria pendiente. Solo nuestra marca explícita habilita recovery;
+            // un rechazo administrativo jamás libera otros holds en este replay.
+            if ( $already_rejected && ( $payout['notes'] ?? '' ) !== 'PAYOUT_BANK_FAILURE_PENDING_RELEASE' ) {
+                return [ 'success' => true, 'message' => __( 'El retiro ya estaba rechazado; no se requieren movimientos.', 'ltms' ) ];
+            }
+            if ( ! $already_rejected && ! in_array( $payout['status'], [ 'pending', 'processing', 'approved' ], true ) ) {
+                return [ 'success' => false, 'message' => __( 'El retiro ya no admite compensación por fallo bancario.', 'ltms' ) ];
+            }
+
+            $current_ref = (string) ( $payout['gateway_ref'] ?? '' );
+            if ( $gateway_ref !== '' && $current_ref !== '' && ! hash_equals( $current_ref, $gateway_ref ) ) {
+                LTMS_Core_Logger::critical(
+                    'PAYOUT_FAILURE_REF_MISMATCH',
+                    sprintf( 'Retiro #%d: fallo bancario con referencia distinta; no se toca wallet.', $payout_id ),
+                    [ 'payout_id' => $payout_id, 'expected' => $current_ref, 'received' => $gateway_ref ]
+                );
+                return [ 'success' => false, 'message' => __( 'La referencia del fallo bancario no coincide.', 'ltms' ) ];
+            }
+
+            $reason = trim( $reason ) !== '' ? trim( $reason ) : __( 'Fallo bancario no especificado.', 'ltms' );
+            $reason = mb_substr( $reason, 0, 480 );
+            $previous_status = (string) $payout['status'];
+
+            if ( ! $already_rejected ) {
+                // Claim terminal antes del efecto wallet. complete() comparte el
+                // mismo lock, por lo que éxito y fallo no pueden actuar a la vez.
+                $failed_updated = $wpdb->update(
+                    $table,
+                    [
+                        'status'           => 'rejected',
+                        'rejection_reason' => $reason,
+                        'notes'            => 'PAYOUT_BANK_FAILURE_PENDING_RELEASE',
+                    ],
+                    [ 'id' => $payout_id, 'status' => $previous_status ],
+                    [ '%s', '%s' ],
+                    [ '%d', '%s' ]
+                );
+                if ( $failed_updated === false || $failed_updated === 0 ) {
+                    return [ 'success' => false, 'message' => __( 'El retiro cambió de estado; la compensación no se ejecutó.', 'ltms' ) ];
+                }
+            }
+
+            try {
+                LTMS_Business_Wallet::release(
+                    (int) $payout['vendor_id'],
+                    (float) $payout['amount'],
+                    sprintf( 'Fallo bancario definitivo del retiro #%d', $payout_id ),
+                    [ 'payout_id' => $payout_id, 'type' => 'payout_failed' ],
+                    0,
+                    '',
+                    sprintf( 'payout_failed_release_%d', $payout_id )
+                );
+            } catch ( \Throwable $release_error ) {
+                // DR2-REVIEW-P1-01: conservar rejected + PENDING_RELEASE. Solo
+                // fail() puede reintentar con la MISMA clave; no resucitar pending
+                // ni permitir que un rechazo admin cambie la identidad del hold.
+                LTMS_Core_Logger::critical(
+                    'PAYOUT_FAILED_RELEASE_FAILED',
+                    sprintf( 'Retiro #%d: fallo bancario recibido pero no se pudo liberar el hold: %s', $payout_id, $release_error->getMessage() ),
+                    [ 'payout_id' => $payout_id, 'vendor_id' => $payout['vendor_id'] ]
+                );
+                return [ 'success' => false, 'message' => __( 'No se pudo compensar el saldo retenido; se requiere reintento.', 'ltms' ) ];
+            }
+
+            // Marcar la compensación después del release. Si el proceso muere
+            // antes, la marca pending permite recuperar con la MISMA idempotency
+            // key; si muere después, el replay no vuelve a tocar wallet.
+            $compensated_updated = $wpdb->update(
+                $table,
+                [ 'notes' => 'PAYOUT_BANK_FAILURE_COMPENSATED' ],
+                [ 'id' => $payout_id, 'status' => 'rejected' ],
+                [ '%s' ],
+                [ '%d', '%s' ]
+            );
+            if ( $compensated_updated === false ) {
+                LTMS_Core_Logger::warning(
+                    'PAYOUT_COMPENSATION_MARK_UPDATE_FAILED',
+                    sprintf( 'Retiro #%d: hold liberado, pero la marca de compensación no persistió. El retry es seguro por idempotency key.', $payout_id )
+                );
+            }
+
+            if ( $already_rejected ) {
+                return [ 'success' => true, 'message' => __( 'Compensación bancaria recuperada exactamente una vez.', 'ltms' ) ];
+            }
+
+            LTMS_Core_Logger::info(
+                'PAYOUT_FAILED_COMPENSATED',
+                sprintf( 'Retiro #%d marcado rejected y hold liberado tras fallo bancario.', $payout_id ),
+                [ 'payout_id' => $payout_id, 'vendor_id' => $payout['vendor_id'] ]
+            );
+            do_action( 'ltms_payout_failed', $payout_id, (int) $payout['vendor_id'], $reason );
+
+            return [ 'success' => true, 'message' => __( 'Fallo bancario registrado y saldo devuelto a la billetera.', 'ltms' ) ];
+        } finally {
+            self::release_payout_lock( $payout_id );
+        }
     }
 
     /**
@@ -851,8 +1078,22 @@ Gracias por ser parte de Lo Tengo.", 'ltms' ),
      * @return array{success: bool, message: string}
      */
     public static function reject( int $payout_id, string $reason, int $admin_id ): array {
+        if ( ! self::acquire_payout_lock( $payout_id ) ) {
+            return [ 'success' => false, 'message' => __( 'El retiro está siendo procesado por otro worker. Intenta de nuevo.', 'ltms' ) ];
+        }
+        try {
+            return self::reject_locked( $payout_id, $reason, $admin_id );
+        } finally {
+            self::release_payout_lock( $payout_id );
+        }
+    }
+
+    private static function reject_locked( int $payout_id, string $reason, int $admin_id ): array {
         $payout = self::get_payout( $payout_id );
-        if ( ! $payout || $payout['status'] !== 'pending' ) {
+        $recovery = $payout
+            && $payout['status'] === 'rejected'
+            && ( $payout['notes'] ?? '' ) === 'PAYOUT_ADMIN_REJECT_PENDING_RELEASE';
+        if ( ! $payout || ( $payout['status'] !== 'pending' && ! $recovery ) ) {
             return [ 'success' => false, 'message' => __( 'Solicitud no encontrada o ya procesada.', 'ltms' ) ];
         }
 
@@ -868,48 +1109,6 @@ Gracias por ser parte de Lo Tengo.", 'ltms' ),
         // Limit reason length to fit in the rejection_reason column (VARCHAR 500).
         if ( mb_strlen( $reason ) > 480 ) {
             $reason = mb_substr( $reason, 0, 480 ) . '…';
-        }
-
-        // PO-BUG-C FIX: wrap Wallet::release() in try/catch.
-        //
-        // THE BUG: release() can throw RuntimeException (e.g., balance_pending < amount if
-        // the hold was partially released by a concurrent process, or DB deadlock). The old
-        // code let the exception propagate, which:
-        //   1. Broke the rejection flow — the payout stayed 'pending' forever.
-        //   2. Could leave the vendor without recourse (can't request a new payout because
-        //      the hold is still in place).
-        //   3. Leaked internal exception details to the admin UI.
-        //
-        // THE FIX: catch the exception, log it, and continue with the rejection. The payout
-        // row is marked 'rejected' regardless — the hold can be cleaned up later by the
-        // consumer protection release cron or manual admin intervention. The important thing
-        // is that the payout doesn't get stuck in 'pending' just because release failed.
-        try {
-            // B9 FIX: idempotency key para evitar doble liberación si el rechazo se reintenta.
-            $release_idem_key = sprintf( 'payout_reject_release_%d', $payout_id );
-            LTMS_Business_Wallet::release(
-                (int) $payout['vendor_id'],
-                (float) $payout['amount'],
-                'Retiro rechazado: ' . $reason,
-                [ 'payout_id' => $payout_id, 'type' => 'reject' ],
-                0,
-                '',
-                $release_idem_key
-            );
-        } catch ( \Throwable $release_err ) {
-            LTMS_Core_Logger::error(
-                'PAYOUT_REJECT_RELEASE_FAILED',
-                sprintf( 'Retiro #%d: no se pudo liberar el hold durante el rechazo — %s. El payout será marcado como rejected de todas formas; el hold puede requerir limpieza manual.', $payout_id, $release_err->getMessage() ),
-                [
-                    'payout_id' => $payout_id,
-                    'vendor_id' => $payout['vendor_id'],
-                    'amount'    => $payout['amount'],
-                    'exception' => get_class( $release_err ),
-                ]
-            );
-            // Continue with rejection — the hold can be cleaned up later by:
-            //   - The consumer protection release cron (release_eligible_holds)
-            //   - Manual admin intervention via Wallet::release() direct call
         }
 
         global $wpdb;
@@ -932,6 +1131,8 @@ Gracias por ser parte de Lo Tengo.", 'ltms' ),
         //     (mismo patron M-117 de approve()).
         $reason_clean = sanitize_textarea_field( $reason );
 
+        $rejected_rows = 1;
+        if ( ! $recovery ) {
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery
         $rejected_rows = $wpdb->update(
             $table,
@@ -940,9 +1141,10 @@ Gracias por ser parte de Lo Tengo.", 'ltms' ),
                 'rejection_reason' => $reason_clean,
                 'approved_by'      => $admin_id,
                 'processed_at'     => LTMS_Utils::now_utc(),
+                'notes'            => 'PAYOUT_ADMIN_REJECT_PENDING_RELEASE',
             ],
             [ 'id' => $payout_id, 'status' => 'pending' ],
-            [ '%s', '%s', '%d', '%s' ],
+            [ '%s', '%s', '%d', '%s', '%s' ],
             [ '%d', '%s' ]
         );
 
@@ -965,6 +1167,45 @@ Gracias por ser parte de Lo Tengo.", 'ltms' ),
                 ]
             );
             return [ 'success' => false, 'message' => __( 'La solicitud fue procesada por otro administrador simultaneamente.', 'ltms' ) ];
+        }
+        }
+
+        // DR2-P0-03: el claim rejected ya ganó; recién ahora liberar el hold.
+        // Si approve hubiera ganado, el UPDATE anterior devolvía 0 y no se tocaba
+        // wallet. Si release falla, restaurar pending para permitir retry seguro.
+        try {
+            LTMS_Business_Wallet::release(
+                (int) $payout['vendor_id'],
+                (float) $payout['amount'],
+                'Retiro rechazado: ' . $reason,
+                [ 'payout_id' => $payout_id, 'type' => 'reject' ],
+                0,
+                '',
+                sprintf( 'payout_reject_release_%d', $payout_id )
+            );
+        } catch ( \Throwable $release_err ) {
+            // DR2-REVIEW-P1-02: conservar rejected + PENDING_RELEASE; reject()
+            // reintenta con la misma clave, sin restauración SQL no verificada.
+            LTMS_Core_Logger::error(
+                'PAYOUT_REJECT_RELEASE_FAILED',
+                sprintf( 'Retiro #%d: no se pudo liberar el hold — %s. Se conserva PAYOUT_ADMIN_REJECT_PENDING_RELEASE para recuperación.', $payout_id, $release_err->getMessage() ),
+                [ 'payout_id' => $payout_id, 'vendor_id' => $payout['vendor_id'], 'amount' => $payout['amount'] ]
+            );
+            return [ 'success' => false, 'message' => __( 'No se pudo liberar el saldo retenido. El rechazo quedó pendiente de liberación; intenta de nuevo.', 'ltms' ) ];
+        }
+
+        $terminal_updated = $wpdb->update(
+            $table,
+            [ 'notes' => 'PAYOUT_ADMIN_REJECTED' ],
+            [ 'id' => $payout_id, 'status' => 'rejected' ],
+            [ '%s' ],
+            [ '%d', '%s' ]
+        );
+        if ( $terminal_updated === false ) {
+            LTMS_Core_Logger::warning(
+                'PAYOUT_ADMIN_REJECT_MARK_FAILED',
+                sprintf( 'Retiro #%d: hold liberado, pero no se pudo persistir PAYOUT_ADMIN_REJECTED. El retry conserva la misma idempotency key.', $payout_id )
+            );
         }
 
         LTMS_Core_Logger::info(
@@ -1120,6 +1361,77 @@ Puedes enviar una nueva solicitud desde tu panel.
         );
     }
 
+    /**
+     * DR2-REVIEW-P0-01: release + payout en una sola transacción InnoDB.
+     * Si débito/commit falla, el release tampoco queda disponible para gastar.
+     */
+    private static function settle_wallet_atomically( array $payout, string $release_idem_key, string $debit_idem_key ): void {
+        global $wpdb;
+        $payout_id = (int) $payout['id'];
+        $vendor_id = (int) $payout['vendor_id'];
+        $amount    = (float) $payout['amount'];
+
+        try {
+            $tx_table = $wpdb->prefix . 'lt_wallet_transactions';
+            $existing_release_tx_id = (int) $wpdb->get_var(
+                $wpdb->prepare(
+                    "SELECT id FROM `{$tx_table}` WHERE vendor_id = %d AND `reference` = %s LIMIT 1",
+                    $vendor_id,
+                    $release_idem_key
+                )
+            );
+
+            LTMS_Business_Wallet::prepare_transaction();
+            $started = $wpdb->query( 'START TRANSACTION' );
+            if ( $started === false ) {
+                throw new \RuntimeException( 'PAYOUT_SETTLEMENT_START_FAILED: ' . $wpdb->last_error );
+            }
+
+            if ( $existing_release_tx_id <= 0 ) {
+                LTMS_Business_Wallet::execute_transaction(
+                    $vendor_id,
+                    'release',
+                    $amount,
+                    sprintf( __( 'Hold liberado para retiro #%d', 'ltms' ), $payout_id ),
+                    [ 'payout_id' => $payout_id ],
+                    0,
+                    '',
+                    $release_idem_key,
+                    true
+                );
+            }
+
+            LTMS_Business_Wallet::execute_transaction(
+                $vendor_id,
+                'payout',
+                $amount,
+                sprintf( __( 'Retiro procesado #%d', 'ltms' ), $payout_id ),
+                [ 'payout_id' => $payout_id, 'type' => 'payout' ],
+                0,
+                '',
+                $debit_idem_key,
+                true,
+                true // saldo negativo permitido SOLO tras confirmación bancaria.
+            );
+
+            $committed = $wpdb->query( 'COMMIT' );
+            if ( $committed === false ) {
+                throw new \RuntimeException( 'PAYOUT_SETTLEMENT_COMMIT_UNKNOWN: resultado indeterminado.' );
+            }
+            LTMS_Business_Wallet::commit_transaction();
+        } catch ( \Throwable $e ) {
+            $rolled_back = $wpdb->query( 'ROLLBACK' );
+            LTMS_Business_Wallet::rollback_transaction();
+            if ( $rolled_back === false ) {
+                throw new \RuntimeException( 'PAYOUT_SETTLEMENT_ROLLBACK_FAILED: ' . $e->getMessage(), 0, $e );
+            }
+            if ( str_starts_with( $e->getMessage(), 'PAYOUT_SETTLEMENT_COMMIT_UNKNOWN:' ) ) {
+                throw $e;
+            }
+            throw $e;
+        }
+    }
+
     // ── Helpers privados ──────────────────────────────────────────
 
     /**
@@ -1269,18 +1581,81 @@ Puedes enviar una nueva solicitud desde tu panel.
                 'message'   => sprintf( 'Método %s no automatizado — registrado para revisión manual.', $method ),
             ];
 
+        } catch ( \InvalidArgumentException $e ) {
+            // Validación local previa al HTTP: seguro reintentar con el hold intacto.
+            return [
+                'success'      => false,
+                'reference'    => '',
+                'message'      => $e->getMessage(),
+                'indeterminate' => false,
+            ];
         } catch ( \Throwable $e ) {
-            LTMS_Core_Logger::error(
-                'PAYOUT_EXECUTE_FAILED',
-                sprintf( 'Error ejecutando payout #%d vía %s: %s', $payout_id, $method, $e->getMessage() ),
+            // DR2-REVIEW-P0-01: cualquier otro fallo puede ser timeout/5xx o una
+            // respuesta perdida tras aceptación. Fail-closed: sin retry automático.
+            LTMS_Core_Logger::critical(
+                'PAYOUT_EXECUTE_INDETERMINATE',
+                sprintf( 'Resultado indeterminado ejecutando payout #%d vía %s: %s', $payout_id, $method, $e->getMessage() ),
                 [ 'payout_id' => $payout_id, 'vendor_id' => $vendor_id, 'method' => $method ]
             );
             return [
-                'success'   => false,
-                'reference' => '',
-                'message'   => $e->getMessage(),
+                'success'       => false,
+                'reference'     => '',
+                'message'       => $e->getMessage(),
+                'indeterminate' => true,
             ];
         }
+    }
+
+    private static function find_request_by_external_ref( int $vendor_id, string $external_ref ): ?array {
+        global $wpdb;
+        $table = $wpdb->prefix . 'lt_payout_requests';
+        $row   = $wpdb->get_row(
+            $wpdb->prepare(
+                "SELECT * FROM `{$table}` WHERE vendor_id = %d AND external_ref = %s LIMIT 1",
+                $vendor_id,
+                $external_ref
+            ),
+            ARRAY_A
+        );
+        return $row ?: null;
+    }
+
+    private static function request_payload_matches( array $payout, float $amount, string $bank_account_id, string $method ): bool {
+        if ( abs( (float) $payout['amount'] - $amount ) >= 0.01 ) {
+            return false;
+        }
+        if ( (string) $payout['method'] !== $method ) {
+            return false;
+        }
+        return hash_equals( (string) ( $payout['bank_account_id'] ?? '' ), $bank_account_id );
+    }
+
+    private static function release_named_lock( string $lock_name ): void {
+        if ( $lock_name === '' ) {
+            return;
+        }
+        global $wpdb;
+        $wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock_name ) );
+    }
+
+    /**
+     * DR2-P0-04: lock MySQL por payout para serializar complete()/fail().
+     * Se libera también automáticamente si la conexión muere a mitad del proceso.
+     */
+    private static function acquire_payout_lock( int $payout_id ): bool {
+        global $wpdb;
+        $lock_name = 'ltms_payout_settle_' . $payout_id;
+        $acquired  = $wpdb->get_var(
+            $wpdb->prepare( 'SELECT GET_LOCK(%s, 10)', $lock_name )
+        );
+        return (int) $acquired === 1;
+    }
+
+    private static function release_payout_lock( int $payout_id ): void {
+        global $wpdb;
+        $wpdb->query(
+            $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', 'ltms_payout_settle_' . $payout_id )
+        );
     }
 
     /**
@@ -1318,7 +1693,7 @@ Puedes enviar una nueva solicitud desde tu panel.
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
         return (int) $wpdb->get_var(
             $wpdb->prepare(
-                "SELECT COUNT(*) FROM `{$table}` WHERE vendor_id = %d AND status IN ('pending','processing')",
+                "SELECT COUNT(*) FROM `{$table}` WHERE vendor_id = %d AND status IN ('pending','approved','processing')",
                 $vendor_id
             )
         );

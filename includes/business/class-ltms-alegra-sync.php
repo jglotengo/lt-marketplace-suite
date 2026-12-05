@@ -109,6 +109,9 @@ final class LTMS_Alegra_Sync {
         if ( ! $order ) {
             return;
         }
+        if ( ! LTMS_Order_Paid_Listener::should_process_paid_order( $order ) ) {
+            return; // DR2-P1-03: no facturar un Completed sin pago confirmado.
+        }
 
         // Idempotencia — evitar factura duplicada
         if ( $order->get_meta( '_ltms_alegra_invoice_id' ) ) {

@@ -656,4 +656,12 @@
     });
     updateBtypeNotices();
 
+    // DR2-P2-04: cierre del overlay sin onclick inline (CSP compatible).
+    document.addEventListener('click', function (event) {
+        var button = event.target.closest('[data-ltms-dismiss-registration]');
+        if (!button) return;
+        var overlay = document.getElementById('ltms-reg-success-overlay');
+        if (overlay) overlay.style.display = 'none';
+    });
+
 })();

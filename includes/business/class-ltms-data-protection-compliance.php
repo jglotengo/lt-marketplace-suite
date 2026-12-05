@@ -214,9 +214,8 @@ class LTMS_Data_Protection_Compliance {
     public const KEY_ROTATION_INTERVAL_DAYS = 365;
 
     /**
-     * CSP por defecto (HD-1).
-     * WP requiere 'unsafe-inline' para scripts y styles debido a admin-bar
-     * y plugins. En producción estricto, se debe usar nonces.
+     * CSP de compatibilidad con WordPress (HD-1), no una CSP estricta basada en
+     * nonces. WP admin-bar y plugins requieren 'unsafe-inline' para scripts/styles.
      */
     public const DEFAULT_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https:; style-src 'self' 'unsafe-inline' https:; img-src 'self' data: https:; font-src 'self' https: data:; connect-src 'self' https: wss:; frame-ancestors 'self'; base-uri 'self'; form-action 'self' https:; object-src 'none'";
 
@@ -253,6 +252,7 @@ class LTMS_Data_Protection_Compliance {
 
         // HD-8: Cifrado columnas PII.
         add_filter( 'update_user_metadata', [ __CLASS__, 'encrypt_pii_on_save' ], 10, 5 );
+        add_filter( 'add_user_metadata', [ __CLASS__, 'encrypt_pii_on_add' ], 10, 5 );
         add_filter( 'get_user_metadata', [ __CLASS__, 'decrypt_pii_on_read' ], 10, 5 );
 
         // HD-9: Rotación de claves.
@@ -628,26 +628,66 @@ class LTMS_Data_Protection_Compliance {
     // ================================================================
 
     /**
-     * Cifra PII al guardar en user_meta.
+     * Cifra una actualización de PII conservando el contrato update_metadata().
      */
     public static function encrypt_pii_on_save( $check, $user_id, $meta_key, $meta_value, $prev_value ) {
         if ( ! in_array( $meta_key, self::ENCRYPTED_PII_KEYS, true ) ) return $check;
         if ( empty( $meta_value ) || ! is_string( $meta_value ) ) return $check;
+        if ( preg_match( '/^v[12]:/', $meta_value ) ) return $check;
 
-        // Si ya está cifrado (empieza con 'v1:'), no recifrar.
-        if ( strpos( $meta_value, 'v1:' ) === 0 ) return $check;
+        return self::persist_encrypted_pii( 'update', (int) $user_id, $meta_key, $meta_value, $prev_value );
+    }
 
-        if ( class_exists( 'LTMS_Core_Security' ) ) {
-            $encrypted = LTMS_Core_Security::encrypt( $meta_value );
-            // Devolver nuevo valor — WordPress usará esto para guardar.
-            // Hook debe retornar valor modificado via filter update_user_metadata.
-            // Pero WP solo permite retornar true para "skip update" o false/null para "continue".
-            // Truco: cifrar in-place con $meta_key modificado no es posible aquí.
-            // Solución: usar acción add_action('updated_user_meta') en su lugar.
-            // Para esta implementación, marcamos con un transient para que el save posterior cifre.
-            set_transient( "ltms_pii_encrypt_{$user_id}_{$meta_key}", $encrypted, 60 );
+    /**
+     * Cifra una inserción de PII conservando el flag $unique de add_metadata().
+     */
+    public static function encrypt_pii_on_add( $check, $user_id, $meta_key, $meta_value, $unique ) {
+        if ( ! in_array( $meta_key, self::ENCRYPTED_PII_KEYS, true ) ) return $check;
+        if ( empty( $meta_value ) || ! is_string( $meta_value ) ) return $check;
+        if ( preg_match( '/^v[12]:/', $meta_value ) ) return $check;
+
+        return self::persist_encrypted_pii( 'add', (int) $user_id, $meta_key, $meta_value, (bool) $unique );
+    }
+
+    /**
+     * Delega la persistencia al API de WordPress con el filtro retirado para
+     * evitar recursión. Un retorno false también cortocircuita el filtro externo
+     * (null !== false), por lo que un fallo nunca reintenta con plaintext.
+     */
+    private static function persist_encrypted_pii( string $operation, int $user_id, string $meta_key, string $meta_value, $flag ) {
+        if ( ! class_exists( 'LTMS_Core_Security' ) ) {
+            if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                LTMS_Core_Logger::critical( 'PII_ENCRYPTION_UNAVAILABLE', 'No se pudo cifrar PII; guardado en claro bloqueado.' );
+            }
+            return false;
         }
-        return $check;
+
+        try {
+            $encrypted = LTMS_Core_Security::encrypt_if_plain( $meta_value );
+        } catch ( \Throwable $e ) {
+            if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                LTMS_Core_Logger::critical( 'PII_ENCRYPTION_FAILED', $e->getMessage() );
+            }
+            return false;
+        }
+
+        $is_add   = 'add' === $operation;
+        $hook     = $is_add ? 'add_user_metadata' : 'update_user_metadata';
+        $callback = [ __CLASS__, $is_add ? 'encrypt_pii_on_add' : 'encrypt_pii_on_save' ];
+        remove_filter( $hook, $callback, 10 );
+
+        try {
+            return $is_add
+                ? add_metadata( 'user', $user_id, $meta_key, $encrypted, (bool) $flag )
+                : update_metadata( 'user', $user_id, $meta_key, $encrypted, $flag );
+        } catch ( \Throwable $e ) {
+            if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                LTMS_Core_Logger::critical( 'PII_ENCRYPTION_FAILED', $e->getMessage() );
+            }
+            return false;
+        } finally {
+            add_filter( $hook, $callback, 10, 5 );
+        }
     }
 
     /**
@@ -658,8 +698,8 @@ class LTMS_Data_Protection_Compliance {
         if ( empty( $value ) || ! is_array( $value ) ) return $value;
 
         foreach ( $value as &$v ) {
-            if ( is_string( $v ) && strpos( $v, 'v1:' ) === 0 && class_exists( 'LTMS_Core_Security' ) ) {
-                $decrypted = LTMS_Core_Security::decrypt( $v );
+            if ( is_string( $v ) && preg_match( '/^v[12]:/', $v ) && class_exists( 'LTMS_Core_Security' ) ) {
+                $decrypted = LTMS_Core_Security::maybe_decrypt( $v );
                 if ( $decrypted !== null ) {
                     $v = $decrypted;
                 }

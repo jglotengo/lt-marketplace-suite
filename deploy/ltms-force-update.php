@@ -5,9 +5,16 @@
  * ELIMINAR después de usar.
  */
 
-define( 'SECRET', 'ltms_patch_2026_now' );
-$token = $_GET['t'] ?? '';
-if ( ! hash_equals( SECRET, $token ) ) { http_response_code(403); exit('Forbidden'); }
+$secret = getenv('LTMS_FORCE_UPDATE_TOKEN') ?: (defined('LTMS_FORCE_UPDATE_TOKEN') ? constant('LTMS_FORCE_UPDATE_TOKEN') : '');
+$wp_config = __DIR__ . '/wp-config.php';
+if ($secret === '' && file_exists($wp_config)) {
+    @include_once $wp_config;
+    $secret = defined('LTMS_FORCE_UPDATE_TOKEN') ? constant('LTMS_FORCE_UPDATE_TOKEN') : '';
+}
+$token = (string)($_GET['t'] ?? '');
+if ($secret === '' || $token === '' || !hash_equals($secret, $token)) {
+    http_response_code(403); exit('Forbidden');
+}
 
 header('Content-Type: text/plain; charset=utf-8');
 $base = __DIR__ . '/wp-content/plugins/lt-marketplace-suite';

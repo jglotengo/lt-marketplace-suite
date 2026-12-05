@@ -59,8 +59,11 @@ final class LTMS_Api_Stripe extends LTMS_Abstract_API_Client {
         if ( '' === $secret_key ) {
             [ $secret_key, $is_live ] = self::resolve_config_keys();
         }
-        $this->secret_key    = $secret_key;
-        $this->is_live       = $is_live;
+        // DR2-P1-10: el gateway puede pasar una opción cifrada explícita; el
+        // descifrado no debe limitarse al fallback resolve_config_keys().
+        $secret_key       = LTMS_Core_Security::maybe_decrypt( $secret_key );
+        $this->secret_key = $secret_key;
+        $this->is_live    = $is_live;
 
         // INTEGRATIONS-AUDIT P1 FIX: validate secret_key format and throw if
         // SDK is missing. Previously, a missing SDK produced a fatal error on

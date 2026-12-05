@@ -201,9 +201,9 @@ class LTMS_Vendor_Settings_Saver {
         // storage (products-ajax.php save_vendor_settings — stored with
         // LTMS_Core_Security::encrypt, prefixed 'v1:').
         $bank_account_raw = (string) get_user_meta( $vendor_id, 'ltms_bank_account_number', true );
-        if ( $bank_account_raw && 0 === strpos( $bank_account_raw, 'v1:' ) && class_exists( 'LTMS_Core_Security' ) ) {
+        if ( $bank_account_raw && class_exists( 'LTMS_Core_Security' ) ) {
             try {
-                $decrypted = LTMS_Core_Security::decrypt( $bank_account_raw );
+                $decrypted = LTMS_Core_Security::maybe_decrypt( $bank_account_raw );
                 if ( is_string( $decrypted ) ) {
                     $bank_account_raw = $decrypted;
                 }

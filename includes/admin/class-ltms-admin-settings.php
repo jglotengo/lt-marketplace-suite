@@ -119,15 +119,23 @@ final class LTMS_Admin_Settings {
                 'ltms_alegra_token',          // v2.1.0
                 'ltms_google_client_secret',  // v2.2.0 (M-62)
                 'ltms_deprisa_password',      // AUDIT-SHIPPING-ENGINE #5 — Deprisa password encryption.
+                'ltms_stripe_secret_key', 'ltms_stripe_webhook_secret',
+                'ltms_openpay_mx_priv_key', 'ltms_openpay_webhook_token', // DR2-P1-10
             ];
 
-            if ( in_array( $key, $encrypted_fields, true ) && ! empty( $value ) ) {
-                // Solo cifrar si no está ya cifrado (no empieza con 'v1:')
-                if ( strpos( $value, 'v1:' ) !== 0 ) {
-                    $sanitized[ $key ] = LTMS_Core_Security::encrypt( sanitize_text_field( $value ) );
-                } else {
-                    $sanitized[ $key ] = $value; // Ya cifrado, mantener
-                }
+            if ( in_array( $key, $encrypted_fields, true ) && empty( $value ) ) {
+                // DR2-P1-10: los inputs cifrados se renderizan vacíos. Conservar el
+                // valor previo; si era legacy plaintext, migrarlo en este guardado.
+                $existing = get_option( $key, '' );
+                $sanitized[ $key ] = is_string( $existing ) && $existing !== ''
+                    ? LTMS_Core_Security::encrypt_if_plain( $existing )
+                    : '';
+                continue;
+            }
+
+            if ( in_array( $key, $encrypted_fields, true ) ) {
+                // DR2-P1-08: encrypt_if_plain reconoce v1 y v2, evita doble cifrado.
+                $sanitized[ $key ] = LTMS_Core_Security::encrypt_if_plain( sanitize_text_field( $value ) );
                 continue;
             }
 
@@ -435,6 +443,41 @@ final class LTMS_Admin_Settings {
             if ( ! empty( $v ) ) { $wc_op[ $wc_key ] = $v; }
         }
         update_option( 'woocommerce_ltms_openpay_settings', $wc_op );
+
+        if ( 'payments' === $section ) {
+            // DR2-P1-10: sincronizar las opciones de la pantalla LTMS con las
+            // claves que los gateways y LTMS_Api_Openpay realmente consumen.
+            $wc_mx = get_option( 'woocommerce_ltms_openpay_mx_settings', [] );
+            $wc_mx = is_array( $wc_mx ) ? $wc_mx : [];
+            foreach ( [
+                'enabled'     => 'ltms_openpay_mx_enabled',
+                'merchant_id' => 'ltms_openpay_mx_merchant',
+                'public_key'  => 'ltms_openpay_mx_pub_key',
+                'private_key' => 'ltms_openpay_mx_priv_key',
+            ] as $wc_key => $opt_key ) {
+                $value = get_option( $opt_key, '' );
+                if ( '' !== $value ) { $wc_mx[ $wc_key ] = $value; }
+            }
+            update_option( 'woocommerce_ltms_openpay_mx_settings', $wc_mx );
+
+            $mx_merchant = (string) get_option( 'ltms_openpay_mx_merchant', '' );
+            $mx_private  = (string) get_option( 'ltms_openpay_mx_priv_key', '' );
+            if ( '' !== $mx_merchant ) { update_option( 'ltms_openpay_MX_merchant_id', $mx_merchant ); }
+            if ( '' !== $mx_private )  { update_option( 'ltms_openpay_MX_private_key', $mx_private ); }
+
+            $wc_stripe = get_option( 'woocommerce_ltms_stripe_settings', [] );
+            $wc_stripe = is_array( $wc_stripe ) ? $wc_stripe : [];
+            foreach ( [
+                'enabled'         => 'ltms_stripe_enabled',
+                'publishable_key' => 'ltms_stripe_public_key',
+                'secret_key'      => 'ltms_stripe_secret_key',
+                'webhook_secret'  => 'ltms_stripe_webhook_secret',
+            ] as $wc_key => $opt_key ) {
+                $value = get_option( $opt_key, '' );
+                if ( '' !== $value ) { $wc_stripe[ $wc_key ] = $value; }
+            }
+            update_option( 'woocommerce_ltms_stripe_settings', $wc_stripe );
+        }
 
         // Invalidar caché de config
         if ( class_exists( 'LTMS_Core_Config' ) ) {

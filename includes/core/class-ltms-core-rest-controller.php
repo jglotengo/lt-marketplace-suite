@@ -139,6 +139,14 @@ class LTMS_Core_REST_Controller {
         $data     = [];
 
         foreach ( $products as $product ) {
+            // DR2-P1-12: publish no equivale a visible ni vendible en LTMS.
+            if ( ! $product->is_visible() ) {
+                continue;
+            }
+            if ( class_exists( 'LTMS_Business_Sync_Visibility_Gate' )
+                && LTMS_Business_Sync_Visibility_Gate::is_unsellable( $product ) ) {
+                continue;
+            }
             $data[] = [
                 'id'    => $product->get_id(),
                 'name'  => $product->get_name(),

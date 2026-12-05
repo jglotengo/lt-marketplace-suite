@@ -45,7 +45,7 @@ $get_value = function( string $key, $field ): string {
 // section-payments.php AD-SET-114. El handler mantiene el valor cifrado
 // original si el input llega vacio (linea 124-130).
 $token_val = $get_value( 'ltms_alegra_token', [] );
-$token_is_encrypted = is_string( $token_val ) && str_starts_with( $token_val, 'v1:' );
+$token_is_encrypted = is_string( $token_val ) && preg_match( '/^v[12]:/', $token_val );
 $token_display = $token_is_encrypted ? '' : $token_val;
 $token_placeholder = $token_is_encrypted
     ? __( '(guardado — dejar vacío para mantener)', 'ltms' )
@@ -75,7 +75,7 @@ $test_result = get_transient( 'ltms_alegra_test_result' );
         // nuevo token al guardar (bug silencioso AD-SET-115). El handler mantiene el
         // valor cifrado original si el input llega vacio.
         $is_token_encrypted = ( $key === 'ltms_alegra_token' )
-            && is_string( $value ) && str_starts_with( $value, 'v1:' );
+            && is_string( $value ) && preg_match( '/^v[12]:/', $value );
         if ( $is_token_encrypted ) {
             $value = '';
         }

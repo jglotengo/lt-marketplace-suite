@@ -1719,6 +1719,20 @@ final class LTMS_Frontend_Checkout_Handler {
             wp_send_json_error( [ 'message' => __( 'Producto no encontrado', 'ltms' ) ], 404 );
         }
 
+        // DR2-P1-12: no añadir productos deslistados o invendibles por ID.
+        if ( ! $product->is_visible() ) {
+            wp_send_json_error( [ 'message' => __( 'Este producto no está disponible públicamente.', 'ltms' ) ], 403 );
+        }
+        if ( class_exists( 'LTMS_Business_Sync_Visibility_Gate' )
+            && LTMS_Business_Sync_Visibility_Gate::is_unsellable( $product ) ) {
+            wp_send_json_error( [ 'message' => __( 'Este producto no está disponible para la venta.', 'ltms' ) ], 422 );
+        }
+        $backordered = method_exists( $product, 'get_backorders' )
+            && in_array( $product->get_backorders(), [ 'yes', 'notify' ], true );
+        if ( ! $product->is_purchasable() || ( ! $product->is_in_stock() && ! $backordered ) ) {
+            wp_send_json_error( [ 'message' => __( 'Este producto no está disponible para la venta.', 'ltms' ) ], 422 );
+        }
+
         // Productos variables / agrupados requieren variación — no se pueden
         // añadir con un add_to_cart simple. Avisar al usuario en vez de fallar
         // silenciosamente (antes el JS mostraba "Error de conexión" genérico).

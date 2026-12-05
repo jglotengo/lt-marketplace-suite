@@ -187,6 +187,7 @@ class LTMS_XCover_Policy_Listener {
     public static function on_order_paid( int $order_id ): void {
         $order = wc_get_order( $order_id );
         if ( ! $order ) return;
+        if ( ! LTMS_Order_Paid_Listener::should_process_paid_order( $order ) ) return; // DR2-P1-03
 
         // Idempotency guard
         if ( $order->get_meta( '_ltms_insurance_policy_created' ) ) return;

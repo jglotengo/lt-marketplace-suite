@@ -35,10 +35,9 @@ final class LTMS_Business_Order_Split {
      * Ahora agrupamos items por vendor_id (via _ltms_vendor_id meta del producto
      * o post_author como fallback) y procesamos cada vendor por separado:
      *   1. Para cada vendor: calcular gross/fee/net/withholding.
-     *   2. Para cada vendor: hold_commission (si Consumer_Protection disponible).
-     *   3. UNA transacción externa para TODOS los credit + record_commission
-     *      (atomic — si cualquiera falla, ROLLBACK deshace TODOS los credits).
-     *   4. Después del COMMIT: comisiones de referidos (fuera de la tx externa
+     *   2. UNA transacción externa para TODOS los holds + credits + record_commission
+     *      (DR2-P0-05: si cualquiera falla, ROLLBACK deshace TODAS las mutaciones).
+     *   3. Después del COMMIT: comisiones de referidos (fuera de la tx externa
      *      porque Referral_Tree::distribute_commissions usa Wallet::credit que
      *      abre su propia transacción interna y rompería la outer).
      *
@@ -94,8 +93,8 @@ final class LTMS_Business_Order_Split {
 
         $country = LTMS_Core_Config::get_country();
 
-        // Phase 1: pre-compute amounts per vendor + hold_commission (outside outer tx
-        // because Wallet::hold opens its own transaction and would commit the outer).
+        // Phase 1: pre-compute amounts per vendor. DR2-P0-05: ninguna mutación
+        // wallet/hold ocurre hasta la outer transaction de la fase 2.
         $vendor_results = []; // vendor_id => [gross, platform_fee, vendor_net, withholding_total, tax_breakdown, held]
         foreach ( $vendor_totals as $vendor_id => $data ) {
             $vendor_id     = (int) $vendor_id;
@@ -120,14 +119,14 @@ final class LTMS_Business_Order_Split {
                 $platform_rate = 0.15;
             }
 
-            // TRIB-001 FIX: pasa el product_type real del grupo del vendor
-            // (resuelto desde el post meta del producto en group_items_by_vendor).
-            $tax_breakdown = self::calculate_tax_breakdown(
+            // DR2-P1-07: conserva el agregado para tipos homogéneos; si el
+            // vendor mezcla physical/booking/digital/etc., calcula por item.
+            $tax_breakdown = self::calculate_vendor_tax_breakdown(
                 $gross_amount,
+                $data['items'],
                 $order,
                 $vendor_id,
-                $country,
-                (string) ( $data['product_type'] ?? '' )
+                $country
             );
 
             $platform_fee = round( $gross_amount * $platform_rate, 2 );
@@ -138,13 +137,8 @@ final class LTMS_Business_Order_Split {
             $withholding_total = $tax_breakdown['withholding_total'] ?? $tax_breakdown['total_withholding'] ?? 0.0;
             $vendor_net        = max( 0.0, $vendor_gross - $withholding_total );
 
-            // Retener comisión durante el período de protección al consumidor (Ley 1480 Colombia).
-            // Wallet::hold() abre su propia transacción — debe llamarse FUERA de la outer tx.
-            $held = false;
-            if ( class_exists( 'LTMS_Business_Consumer_Protection' ) ) {
-                $held = LTMS_Business_Consumer_Protection::hold_commission( $vendor_id, $vendor_net, $order->get_id() );
-            }
-
+            // DR2-P0-05: aquí solo se calcula. El hold real se ejecuta dentro
+            // de la outer transaction junto con credit y record_commission.
             $vendor_results[ $vendor_id ] = [
                 'gross_amount'      => $gross_amount,
                 'platform_rate'     => $platform_rate,
@@ -152,7 +146,8 @@ final class LTMS_Business_Order_Split {
                 'vendor_net'        => $vendor_net,
                 'withholding_total' => $withholding_total,
                 'tax_breakdown'     => $tax_breakdown,
-                'held'              => $held,
+                'held'              => false,
+                'use_hold'          => class_exists( 'LTMS_Business_Consumer_Protection' ),
             ];
         }
 
@@ -217,7 +212,19 @@ final class LTMS_Business_Order_Split {
         // OS-BUG-B: credit_within_transaction does NOT open its own tx → ROLLBACK here
         // can undo ALL credits atomically if any record_commission fails.
         global $wpdb;
-        $wpdb->query( 'START TRANSACTION' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        // DR2-P0-05: dbDelta del journal debe ocurrir antes del START; un DDL
+        // dentro de la outer haría COMMIT implícito y rompería el rollback.
+        try {
+            if ( class_exists( 'LTMS_Business_Wallet' ) ) {
+                LTMS_Business_Wallet::prepare_transaction();
+            }
+            $started = $wpdb->query( 'START TRANSACTION' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            if ( $started === false ) {
+                throw new \RuntimeException( 'ORDER_SPLIT_START_FAILED: ' . $wpdb->last_error );
+            }
+        } catch ( \Throwable $e ) {
+            throw new \RuntimeException( 'ORDER_SPLIT_TX_FAILED: ' . $e->getMessage(), 0, $e );
+        }
 
         try {
             foreach ( $vendor_results as $vendor_id => $r ) {
@@ -227,9 +234,23 @@ final class LTMS_Business_Order_Split {
                 // reprocessed after a partial crash, the credit is skipped (already done).
                 $idempotency_key = sprintf( 'os_credit_o%d_v%d', $order->get_id(), $vendor_id );
 
+                // DR2-P0-05: hold row + credit + balance_pending + commission se
+                // confirman o revierten juntos. Cualquier Throwable aborta todos
+                // los vendors de esta orden antes del COMMIT.
+                if ( ! empty( $r['use_hold'] ) && $r['vendor_net'] > 0.0 ) {
+                    $r['held'] = LTMS_Business_Consumer_Protection::hold_commission_within_transaction(
+                        $vendor_id,
+                        (float) $r['vendor_net'],
+                        $order->get_id()
+                    );
+                    if ( ! $r['held'] ) {
+                        throw new \RuntimeException( sprintf( 'ORDER_SPLIT_HOLD_FAILED vendor=%d', $vendor_id ) );
+                    }
+                }
+
                 // Fallback: si Consumer Protection no está disponible o no hizo hold,
                 // acreditar directamente al vendedor.
-                if ( ! $r['held'] ) {
+                if ( ! $r['held'] && $r['vendor_net'] > 0.0 ) {
                     // OS-5 FIX (AUDIT-OS) CRÍTICO: defensive double-credit guard.
                     //
                     // hold_commission() hace dos operaciones Wallet (credit + hold)
@@ -384,16 +405,21 @@ final class LTMS_Business_Order_Split {
                 );
             }
 
-            $wpdb->query( 'COMMIT' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-
-            // RE-AUDIT P1 FIX: save order meta AFTER successful COMMIT — if the
-            // transaction had rolled back, the meta would have persisted, causing
-            // approve_dispute() to debit vendors who were never credited.
-            if ( ! empty( $pending_meta_save ) ) {
-                $order->save();
+            $committed = $wpdb->query( 'COMMIT' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            if ( $committed === false ) {
+                throw new \RuntimeException( 'ORDER_SPLIT_COMMIT_UNKNOWN: resultado indeterminado; no reintentar ni ejecutar hooks.' );
             }
+            LTMS_Business_Wallet::commit_transaction();
         } catch ( \Throwable $e ) {
-            $wpdb->query( 'ROLLBACK' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            $rolled_back = $wpdb->query( 'ROLLBACK' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            LTMS_Business_Wallet::rollback_transaction();
+
+            if ( $rolled_back === false ) {
+                throw new \RuntimeException( 'ORDER_SPLIT_ROLLBACK_FAILED: ' . $e->getMessage(), 0, $e );
+            }
+            if ( str_starts_with( $e->getMessage(), 'ORDER_SPLIT_COMMIT_UNKNOWN:' ) ) {
+                throw $e;
+            }
 
             LTMS_Core_Logger::error(
                 'ORDER_SPLIT_TX_FAILED',
@@ -410,7 +436,16 @@ final class LTMS_Business_Order_Split {
                 ]
             );
 
-            throw $e;
+            // DR2-P0-05: etiqueta que permite al listener resetear el claim SOLO
+            // para fallos transaccionales. Errores post-COMMIT no se reintentan.
+            throw new \RuntimeException( 'ORDER_SPLIT_TX_FAILED: ' . $e->getMessage(), 0, $e );
+        }
+
+        // Meta y fases post-commit quedan fuera del catch transaccional: un error
+        // aquí no puede deshacer dinero ya comprometido ni habilitar un retry ciego.
+        try {
+        if ( ! empty( $pending_meta_save ) ) {
+            $order->save();
         }
 
         // Phase 3: referral commissions — OUTSIDE the outer tx because
@@ -514,6 +549,9 @@ final class LTMS_Business_Order_Split {
                     [ 'order_id' => $order->get_id(), 'exception' => get_class( $e ) ]
                 );
             }
+        }
+        } catch ( \Throwable $e ) {
+            throw new \RuntimeException( 'ORDER_SPLIT_POST_COMMIT_FAILED: ' . $e->getMessage(), 0, $e );
         }
     }
 
@@ -669,6 +707,112 @@ final class LTMS_Business_Order_Split {
 
         set_transient( 'ltms_schema_lt_commissions_per_tax', $available, HOUR_IN_SECONDS );
         return $available;
+    }
+
+    /**
+     * DR2-P1-07: calcula por item solo cuando el vendor mezcla tipos LTMS.
+     * Pedidos homogéneos conservan la llamada agregada y su redondeo histórico.
+     *
+     * @param array<int,\WC_Order_Item> $items Items del grupo vendor.
+     */
+    private static function calculate_vendor_tax_breakdown( float $gross_amount, array $items, \WC_Order $order, int $vendor_id, string $country ): array {
+        $override = (string) $order->get_meta( '_ltms_product_type' );
+        $typed    = [];
+
+        foreach ( $items as $item ) {
+            $line_total = (float) $item->get_total();
+            if ( $line_total <= 0.0 ) {
+                continue;
+            }
+            $type = $override !== ''
+                ? self::normalize_ltms_product_type( $override )
+                : self::normalize_ltms_product_type(
+                    (string) get_post_meta( $item->get_product_id(), '_ltms_product_type', true )
+                );
+            $typed[] = [
+                'item'  => $item,
+                'gross' => $line_total,
+                'type'  => $type,
+            ];
+        }
+
+        $types = array_values( array_unique( array_column( $typed, 'type' ) ) );
+        if ( count( $typed ) <= 1 || count( $types ) <= 1 ) {
+            return self::calculate_tax_breakdown(
+                $gross_amount,
+                $order,
+                $vendor_id,
+                $country,
+                $types[0] ?? ''
+            );
+        }
+
+        $amount_keys = [
+            'gross', 'iva', 'retefuente', 'reteiva', 'reteica', 'impoconsumo',
+            'isr', 'ieps', 'retencion_iva', 'ish', 'total_taxes',
+            'total_withholding', 'net_to_vendor', 'platform_fee',
+        ];
+        $sums       = array_fill_keys( $amount_keys, 0.0 );
+        $per_item   = [];
+        $aggregate  = [];
+
+        foreach ( $typed as $entry ) {
+            $breakdown = self::calculate_tax_breakdown(
+                (float) $entry['gross'],
+                $order,
+                $vendor_id,
+                $country,
+                $entry['type']
+            );
+            if ( $aggregate === [] ) {
+                $aggregate = $breakdown; // metadata estrategia/país/moneda/uvt.
+            }
+            foreach ( $amount_keys as $key ) {
+                if ( $key === 'total_withholding' ) {
+                    $sums[ $key ] += (float) ( $breakdown['total_withholding'] ?? $breakdown['withholding_total'] ?? 0.0 );
+                } else {
+                    $sums[ $key ] += (float) ( $breakdown[ $key ] ?? 0.0 );
+                }
+            }
+            $per_item[] = [
+                'product_id'   => (int) $entry['item']->get_product_id(),
+                'product_type' => $entry['type'],
+                'gross'        => (float) $entry['gross'],
+                'breakdown'    => $breakdown,
+            ];
+        }
+
+        foreach ( $sums as $key => $value ) {
+            $aggregate[ $key ] = round( $value, 2 );
+        }
+        $aggregate['gross']             = round( $gross_amount, 2 );
+        $aggregate['withholding_total'] = round( $sums['total_withholding'], 2 );
+        $aggregate['net_to_vendor']     = round( max( 0.0, $gross_amount - $sums['total_withholding'] ), 2 );
+        $aggregate['strategy']          = 'mixed_per_item';
+        $aggregate['per_item']          = $per_item;
+
+        // Tasas efectivas: nunca sumar porcentajes. Cada una usa su base real.
+        $aggregate['iva_rate']         = $gross_amount > 0 ? round( $sums['iva'] / $gross_amount, 6 ) : 0.0;
+        $aggregate['retefuente_rate']  = $gross_amount > 0 ? round( $sums['retefuente'] / $gross_amount, 6 ) : 0.0;
+        $aggregate['reteica_rate']     = $gross_amount > 0 ? round( $sums['reteica'] / $gross_amount, 6 ) : 0.0;
+        $aggregate['impoconsumo_rate'] = $gross_amount > 0 ? round( $sums['impoconsumo'] / $gross_amount, 6 ) : 0.0;
+        $aggregate['isr_rate']         = $gross_amount > 0 ? round( $sums['isr'] / $gross_amount, 6 ) : 0.0;
+        $aggregate['ieps_rate']        = $gross_amount > 0 ? round( $sums['ieps'] / $gross_amount, 6 ) : 0.0;
+        // DR2-REVIEW-P1-07: CO define ReteIVA sobre IVA; MX la expone sobre gross.
+        $aggregate['reteiva_rate']     = $country === 'CO'
+            ? ( $sums['iva'] > 0 ? round( $sums['reteiva'] / $sums['iva'], 6 ) : 0.0 )
+            : ( $gross_amount > 0 ? round( $sums['reteiva'] / $gross_amount, 6 ) : 0.0 );
+        if ( array_key_exists( 'retencion_iva_rate', $aggregate ) ) {
+            $aggregate['retencion_iva_rate'] = $gross_amount > 0 ? round( $sums['retencion_iva'] / $gross_amount, 6 ) : 0.0;
+        }
+        if ( array_key_exists( 'ish_rate', $aggregate ) ) {
+            $aggregate['ish_rate'] = $gross_amount > 0 ? round( $sums['ish'] / $gross_amount, 6 ) : 0.0;
+        }
+        if ( isset( $aggregate['cfdi_threshold'] ) ) {
+            $aggregate['cfdi_required'] = $gross_amount >= (float) $aggregate['cfdi_threshold'];
+        }
+
+        return $aggregate;
     }
 
     /**

@@ -41,7 +41,7 @@ $fields = [
         // vaciar el value para no exponer el hash en el DOM. El handler mantiene el
         // valor original si el input llega vacio (linea 124-130 del handler central).
         $is_password_encrypted = ( ($field['type'] ?? '') === 'password' )
-            && is_string( $value ) && strpos( $value, 'v1:' ) === 0;
+            && is_string( $value ) && preg_match( '/^v[12]:/', $value );
         $display_value = $is_password_encrypted ? '' : $value;
         $display_placeholder = $is_password_encrypted
             ? __( '(guardado — dejar vacío para mantener)', 'ltms' )

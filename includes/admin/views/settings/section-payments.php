@@ -16,12 +16,8 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 // BNPL Addi (puede initiar financiamiento). Ambos leaked por el mismo view.
 // Patron identico al aplicado en section-zapsign.php AD-SET-107,
 // section-google_oauth.php AD-SET-108, section-backblaze.php AD-SET-112,
-// section-siigo.php AD-SET-113 (mismo ciclo). NOTA: los campos password de
-// Stripe (ltms_stripe_secret_key, ltms_stripe_webhook_secret) y Openpay MX
-// (ltms_openpay_mx_priv_key) NO estan en $encrypted_fields del handler —
-// presumiblemente se guardan en claro (legacy). El fix C22 no los toca (no hay
-// hash v1: en sus values). Ese es un hallazgo P2 separado (AD-SET-116) — ver
-// LECCIONES_APRENDIDAS.md.
+// section-siigo.php AD-SET-113 (mismo ciclo). AD-SET-116 / DR2-P1-10: Stripe,
+// Openpay MX y el token webhook Openpay ahora SÍ están en $encrypted_fields del handler central.
 $groups = [
     'Openpay (Colombia)' => [
         'ltms_openpay_enabled'      => [ 'label' => 'Openpay Activo',       'type' => 'checkbox' ],
@@ -29,7 +25,7 @@ $groups = [
         'ltms_openpay_public_key'   => [ 'label' => 'Public Key',           'type' => 'text' ],
         'ltms_openpay_private_key'  => [ 'label' => 'Private Key',          'type' => 'password', 'desc' => 'Se guarda encriptado.' ],
         'ltms_openpay_pse_enabled'  => [ 'label' => 'PSE Activo',           'type' => 'checkbox' ],
-        'ltms_openpay_webhook_token'=> [ 'label' => 'Token Webhook',        'type' => 'text' ],
+        'ltms_openpay_webhook_token'=> [ 'label' => 'Token Webhook',        'type' => 'password' ],
     ],
     'Addi (BNPL — Compra Ahora Paga Después)' => [
         'ltms_addi_enabled'         => [ 'label' => 'Addi Activo',          'type' => 'checkbox' ],
@@ -66,7 +62,7 @@ $groups = [
         // no matchea, se muestra como antes. El handler mantiene el valor cifrado
         // original si el input llega vacio (linea 124-130).
         $is_password_encrypted = ( ($field['type'] ?? '') === 'password' )
-            && is_string( $value ) && strpos( $value, 'v1:' ) === 0;
+            && is_string( $value ) && preg_match( '/^v[12]:/', $value );
         $display_value = $is_password_encrypted ? '' : $value;
         $display_placeholder = $is_password_encrypted
             ? __( '(guardado — dejar vacío para mantener)', 'ltms' )

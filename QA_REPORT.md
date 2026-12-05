@@ -1,11 +1,213 @@
 # LT Marketplace Suite — QA Report
 
-**Version:** 2.9.436
-**Report Date:** 2026-12-01
+**Version:** 2.9.438
+**Report Date:** 2026-12-05
 **Environment:** Ubuntu 22.04 · PHP 8.2 · MySQL 8.0 · WordPress 6.3+ · WooCommerce 8.0+
-**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01)
-**Commits:** 1,600+ (HEAD@2.9.436)
-**Audits completed:** 40+ (all 100% resolved for P0+P1+P2)
+**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05)
+**Commits:** 1,600+ (plugin 2.9.438; backlog DR2 preparado para commit; validación SiteGround pendiente)
+**Audits completed:** 40+ ciclos históricos; lote financiero y backlog DR2 revisados en dos pasadas independientes.
+
+---
+
+## 0.37. v2.9.438 — DR2-BACKLOG-2026-12-05 (seguridad, cifrado y hardening restante)
+
+**Scope:** cierre local del backlog DR2 restante y de los 8 P1 detectados por la primera segunda revisión. No se declara todavía el despliegue: la rotación efectiva de tokens y la validación SiteGround se registran al completarlas.
+
+### Correcciones verificadas
+
+- Secretos fuera del repositorio; QA legado embebido eliminado; PAT sin persistencia en `origin`; rutas `wp-config.php` corregidas. Eliminados `deploy/ltms-qa.php`, `ltms-boot-patch.php` y el payload Base64 inline del arranque.
+- Settings conserva secretos al recibir inputs vacíos y migra plaintext heredado. Cifrado real v2/GCM con compatibilidad v1 en Stripe, Openpay MX, Deprisa, Alegra, ZapSign y demás consumidores revisados; claves MX sincronizadas con WooCommerce/factory.
+- PII usa `update_metadata()`/`add_metadata()` con `$prev_value`, `$unique`, hooks/caché de WordPress y fallo cerrado sin éxito falso ni fallback en claro.
+- ReDi serializa la restauración por pedido con `GET_LOCK` y confirma stock+marcador en una transacción InnoDB; rollback ante fallos y retry sin consumir el marcador.
+- KYC fail-closed, cleanup HPOS, visibilidad REST/Plaza Viva con backorders, integrity ENUM, saldo disponible, desinstalación, CSP documental, rate limits y metadatos de versión/licencia.
+
+### Verificación local y revisión
+
+- Subconjuntos de seguridad/cifrado/metadata/ReDi/backorders: verdes.
+- Suite completa local: **5,602 tests / 12,987 assertions / 3 skipped — OK**.
+- Re-revisión independiente: **APROBADO**, sin P0/P1 restantes en los cambios. Los P2 posteriores de estado Deprisa y cliente QA legacy también fueron corregidos.
+- Inventario SSH previo: `bkr_postmeta` = **InnoDB**; `ltms-qa.php`, `deploy/ltms-qa.php` y `ltms-boot-patch.php` presentes en producción para eliminar en el deploy. Tokens OPcache/force-update/QA KYC: ausentes; deploy/GitHub: definidos (sin imprimir valores).
+
+### Pendiente operativo al redactar esta sección
+
+Rotar los cuatro tokens operativos sin exponer valores, desplegar 2.9.438, eliminar artefactos legacy, ejecutar lint/recarga/cache flush/suite SiteGround y comprobar `error_log`. No se ejecutarán payouts ni mutaciones financieras de prueba.
+
+---
+
+## 0.36. v2.9.437 — SSH-DEPLOY-VALIDATION-2026-12-04 (despliegue autorizado y validación funcional en producción)
+
+**Scope:** el usuario autorizó desplegar el working tree local. Se aplicaron los 42 archivos permitidos en `gtxm1052.siteground.biz` sin commit ni push. `git apply --check` no fue aplicable por diferencia de base; no produjo cambios. Se reconstruyeron los destinos con una lista explícita, sin borrar otros archivos del servidor.
+
+### Despliegue y recarga
+
+- `wp plugin status`: **Active**, versión **2.9.437**.
+- Se limpió OPcache (`~/.opcache` y `/tmp/php-opcache-*`), se desactivó/reactivó el plugin y se ejecutó `wp cache flush`.
+- `php -l` en main, payout scheduler, refund reversal, consumer protection y wallet del servidor desplegado: **sin errores**.
+- Comprobaciones nuevas: `hold_within_transaction`, `complete`, `hold_commission_within_transaction`, `settle_wallet_atomically`, `reverse_wallet_for_vendor` y `release_single_hold`: **todas disponibles**.
+- `error_log` tras recarga y tras suite: **0 líneas** en el filtro fatal/error/warning.
+
+### Suite en SiteGround
+
+Comando real ejecutado:
+`LTMS_UNIT_ONLY=true php -d zend.assertions=1 -d assert.active=1 vendor/bin/phpunit --configuration phpunit.xml --testsuite=unit`
+
+Resultado: **5,637 tests / 13,045 assertions / 3 skipped — OK**. La cifra difiere de la local (5,570) porque el servidor tenía una base de tests distinta; todos los tests existentes y los nuevos pasaron.
+
+### Datos y operación verificados
+
+- Triggers `bkr_lt_vendor_wallets` y `bkr_lt_audit_logs`: **0 filas** tras despliegue.
+- Payouts `pending/processing/approved`: **0**. No se ejecutó ningún desembolso ni prueba financiera real.
+- Hold `id=6`, vendor 261, order 22192, amount 130.50 sigue `held`, sin mutación manual.
+- Crons futuros: daily, process payouts, tracking y recovery; `DISABLE_WP_CRON=false`. No se forzó su ejecución durante la validación.
+- `git status` en el servidor muestra exactamente los 37 archivos modificados y 5 tests nuevos del paquete autorizado; no se copiaron secretos ni archivos temporales al repositorio.
+
+### Cierre
+
+La validación funcional del lote en producción quedó completada: despliegue 2.9.437, clases presentes, lint limpio, OPcache/cache renovados, suite verde y logs sin errores. **No hubo commit ni push**. Rotación de secretos y backlog DR2 restante siguen pendientes; no se declara el proyecto globalmente cerrado.
+
+---
+
+## 0.35. v2.9.437 — SSH-VALIDATION-2026-12-04 (validación read-only de producción; despliegue local NO coincidente)
+
+**Scope:** validación SSH solicitada por el usuario, ejecutada con OpenSSH nativo en `gtxm1052.siteground.biz`, sin subir archivos, sin cambios de código en producción y sin ejecutar payouts. El servidor no coincide con el working tree: producción tiene plugin **2.9.436** y HEAD `ca739c17761aae3ac7bad09b86a4d31ccd2b60b6`; local tiene 2.9.437 y cambios sin commit sobre `dfc6c5e1`.
+
+### Evidencia obtenida
+
+- `wp plugin status lt-marketplace-suite`: **Active**, versión **2.9.436**.
+- Clases base `LTMS_Payout_Scheduler`, `LTMS_Business_Refund_Reversal`, `LTMS_Business_Consumer_Protection`, `LTMS_Business_Order_Split`: **todas cargadas**.
+- Métodos del lote `LTMS_Business_Wallet::hold_within_transaction`, `LTMS_Payout_Scheduler::complete`, `LTMS_Business_Consumer_Protection::hold_commission_within_transaction`: **ausentes en producción**, como corresponde a código no desplegado.
+- `php -l` en el archivo principal y en `class-ltms-payout-scheduler.php`, `class-ltms-refund-reversal.php`, `class-ltms-business-consumer-protection.php` y `class-ltms-wallet.php` del servidor: **sin errores de sintaxis**.
+- `information_schema.TRIGGERS` para `bkr_lt_vendor_wallets` y `bkr_lt_audit_logs`: **0 filas**. No están instalados los triggers históricos contradictorios descritos en DR2-P1-15.
+- `bkr_lt_payout_requests`: **0** filas en `pending`, `processing` o `approved`. No hay desembolsos actuales que reconciliar ni probar.
+- Holds activos: una fila `id=6`, `vendor_id=261`, `order_id=22192`, `amount=130.50`, `status=held`, `release_at=2026-11-26 19:28:01`. Requiere liberación por flujo normal, pero no se ejecutó ninguna mutación manual durante esta validación.
+- Cron: `ltms_daily_cron` próximo 2026-12-05 01:00; `ltms_process_payouts` próximo 2026-12-05 02:00; `ltms_update_tracking` próximo 2026-12-04 22:18:56; `ltms_recover_pending_wallet_txs` próximo 2026-12-04 22:23:57. `DISABLE_WP_CRON=false`. El backlog histórico dejó de estar vencido, pero no se probó la ejecución externa del cron durante esta pasada.
+- `error_log` y `wp-content/error_log`: **0 líneas** en el filtro `fatal|uncaught|error|warning` de las últimas 50 líneas.
+- Prefijo DB confirmado: `bkr_`.
+
+### Decisiones y límites
+
+- **No se recargó el plugin ni se ejecutó `wp cache flush`**, porque eso validaría una versión distinta y podría cambiar el comportamiento de producción sin contener el lote actual.
+- **No se subió el working tree ni se hizo commit/push/deploy.** Por tanto, esta validación NO certifica que el lote financiero funcione en producción; certifica el estado actual del servidor y el bloqueo de despliegue.
+- La recarga y validación funcional del lote queda condicionada a una autorización explícita de despliegue del código local, seguida de recarga, `wp cache flush`, `class_exists`, comprobación de cron y revisión de `error_log`.
+- Rotación de secretos sigue pendiente y es requisito previo para desplegar webhooks de manera segura.
+
+---
+
+## 0.34. v2.9.437 — DEEP-REVIEW-FIX-2026-12-04 (lote financiero aplicado y verificado; pendientes fuera de alcance explícitos)
+
+**Scope:** implementación de las decisiones aprobadas por el usuario: Openpay liquida solo tras confirmación bancaria, transferencias manuales quedan `processing` hasta finanzas, política offline explícita e impuestos por item. Se añadieron las costuras encontradas por las revisiones independientes: timeouts indeterminados, liquidación atómica, locks compartidos, fronteras `START/COMMIT/ROLLBACK`, hooks diferidos, reembolsos parciales/replays, legacy holds y cron↔reembolso. **Sin commit, deploy, migraciones ni validación SSH/producción.**
+
+### Hallazgos originales corregidos
+
+- **DR2-P0-02:** `create_request()` ya no usa crédito compensatorio. Hold+INSERT se ejecutan en una sola transacción InnoDB con `prepare_transaction`, `hold_within_transaction`, verificación de inicio/commit y rollback real. Commit indeterminado exige reconciliación.
+- **DR2-P0-03:** approve/reject/complete/fail/payout.created comparten `GET_LOCK` por payout. `reject()` reclama `rejected` antes de liberar; marcadores admin/bancarios separados permiten recuperación exacta sin doble release.
+- **DR2-P0-04:** `approve()` solo inicia desembolso y conserva el hold. `complete()` liquida tras confirmación bancaria/finanzas con release+payout en la misma outer transaction y saldo negativo solo en la pierna payout. `fail()` marca rejected y devuelve el hold. Timeouts quedan `processing`, nunca `pending`. Manual acepta la referencia bancaria real distinta del placeholder `MAN-*`.
+- **DR2-P0-05:** Order Split incluye hold row+crédito+balance_pending+comisión en una outer transaction. `START`, `COMMIT` y `ROLLBACK` se validan; errores se distinguen `TX_FAILED`, `COMMIT_UNKNOWN`, `ROLLBACK_FAILED` y post-commit. El listener usa true/false/null para retry, stop indeterminado o éxito.
+- **DR2-P1-01:** `request_id` + fingerprint amount/method/account deduplica antes de balance/KYC y luego bajo lock. Un replay con balance cero devuelve la fila existente; payload distinto produce conflicto.
+- **DR2-P1-02:** `gateway_ref` se verifica antes de continuar. Si no persiste, se detiene sin wallet ni retry ciego.
+- **DR2-P1-03:** guard central `should_process_paid_order`: `payment_complete` es confiable; `Completed` exige `is_paid()` salvo `cod/bacs/cheque`; contextos desconocidos son fail-closed. Aplicado en listener principal, ReDi, referidos, TPTC, XCover, bookings y Alegra.
+- **DR2-P1-06:** depósito de booking usa `prepare_transaction`, valida inicio/commit y `false|0` antes de acreditar. Un claim SQL fallido no emite crédito ni hooks.
+- **DR2-P1-07:** pedidos homogéneos conservan cálculo agregado exacto; mixtos calculan por item con tasas efectivas y metadata `per_item`. MX usa `reteiva_rate` sobre gross, CO sobre IVA; ISH/CFDI se evalúan sobre el agregado.
+
+### Costuras adicionales corregidas durante re-auditoría
+
+- **Liquidación wallet:** release+payout débito se confirmó atómicamente; si débito falla, release también se revierte. `ltms_wallet_tx_committed` y journal se difieren hasta el COMMIT real. Callers actualizados: Order Split, Consumer Protection, cron de depósitos, Refund Reversal, FX y create_request.
+- **Wallet/FX:** `execute_transaction()` y `convert_balance()` validan inicio/commit/rollback; no se emiten hooks ni éxitos en resultados indeterminados.
+- **Reembolsos:** dedup global por release/debit/clawback, relectura `FOR UPDATE`, remanente correcto, replay read-only, concurrencia por `GET_LOCK` vendor+pedido, fallback revalidado y formatos `%f/%s`. Legacy activo sin `refund_reconciled` queda `frozen` para revisión; no se reutiliza como éxito.
+- **Consumer Protection:** fila y transacción wallet se validan por separado; fila sin tx wallet se repara sin duplicar hold ni crédito. Commit indeterminado lanza excepción para bloquear fallback ReDi.
+- **Cron:** `release_single_hold()` comparte el lock de Refund Reversal y confirma fila+wallet en la misma transacción. Secuencia cron→reembolso prueba un solo release y el hold ajeno intacto.
+
+### Verificación real de este lote
+
+- **Suite completa:** **5,570 tests / 12,856 assertions / 3 skipped** — OK.
+- `node scripts/php_check.js`: **348 PHP OK / 0 failed**.
+- `node scripts/js_check.js`: **50 JS OK / 0 failed**.
+- `npm run build:js`: **50/50 minificados, 0 errores**; solo cambió `assets/js/ltms-dashboard.min.js` entre los minificados.
+- Nuevos archivos de prueba: `OrderPaymentGuardTest.php`, `OrderSplitTransactionFailureTest.php`, `PayoutCreateTransactionTest.php`, `PayoutSettlementTransactionTest.php`, `WalletExternalBoundaryTest.php`.
+- Casos explícitos: timeout Openpay real, rollback de hold+insert, release exitoso→débito fallido→retry único, commit indeterminado sin hooks, replay admin/bancario, replay parcial y concurrente, cron→reembolso con hold ajeno, listener true/false/null y MX mixto.
+- Revisiones independientes iterativas: el último pase aprobó ReDi y cron↔reembolso **sin P0/P1 restantes en ese alcance**. `git diff --check` sin errores (solo advertencias CRLF preexistentes).
+- **No se validó producción:** sin SSH, recarga de plugin, `wp cache flush`, `error_log`, `class_exists`, comprobación de triggers, cron real ni Openpay live. La suite local no sustituye esa validación.
+
+### Pendientes originales NO cubiertos por este lote
+
+- **DR2-P0-01:** secretos hardcodeados siguen pendientes de rotación/retiro seguro y revisión de accesos.
+- **DR2-P1-04:** restauración de stock ReDi sigue sin idempotencia propia.
+- **DR2-P1-05:** cleanup de bookings sigue siendo incompatible con HPOS on/off y estados `wc-*`.
+- **DR2-P1-08 / P1-09 / P1-10:** migración cifrado `v2:`, PII sin cifrado efectivo y credenciales Stripe/Openpay MX en claro siguen abiertos.
+- **DR2-P1-11:** aprobación KYC sigue sin verificar el update principal.
+- **DR2-P1-12:** visibilidad LTMS en REST/AJAX sigue sin gate completo.
+- **DR2-P1-13:** boot auto-escritor Base64 sigue presente, actualmente dormido por `.kyc_v3_done`.
+- **DR2-P1-14:** stubs críticos del bootstrap histórico siguen existiendo; los nuevos tests son stateful y ejercitan rutas reales, pero no se reemplazaron los stubs heredados.
+- **DR2-P1-15:** presencia de triggers en producción sigue desconocida y debe verificarse antes de deploy financiero.
+- **DR2-P2-01:** integrity check sigue escribiendo `cancelled` fuera del ENUM.
+- **DR2-P2-02:** dashboard sigue restando `balance_pending` dos veces en presentación.
+- **DR2-P2-03:** desinstalación/prefijos sigue sin corregirse.
+- **DR2-P2-04:** CSP sigue con `unsafe-inline` y handlers inline.
+- **DR2-P2-05:** contacto/followers públicos siguen sin hardening antiabuso completo.
+- **DR2-P2-06:** plugin actualizado a `2.9.437`, pero `README.txt`, `composer.json`, `package.json` y otras referencias de versión/licencia siguen desalineadas.
+
+**STOP CHECK del lote:** cobertura financiera del alcance aprobado completa, suite verde y última revisión independiente sin P0/P1 en ReDi/cron↔reembolso. No se declara el backlog global cerrado ni se recomienda deploy antes de la validación SSH obligatoria y la rotación de secretos.
+
+---
+
+## 0.33. v2.9.436 — DEEP-REVIEW-2026-12-03 (segunda revisión profunda full-stack — 26 hallazgos estáticos pendientes; sin cambios de código)
+
+**Scope:** segunda revisión del proyecto después del mapa arquitectónico inicial. Se reauditaron bootstrap/autoload, endpoints, wallet, holds, payouts, refunds, ReDi, comisiones, bookings, KYC, cifrado/PII, visibilidad de productos, frontend/AJAX, esquema/triggers, desinstalación, tests, documentación y operación. HEAD revisado: `dfc6c5e1`; rama `main`; plugin `2.9.436`.
+
+**Naturaleza del ciclo:** revisión estática de solo lectura con evidencia `archivo:línea`. Los 26 hallazgos siguientes están **abiertos**: no se aplicaron fixes, no se rotaron credenciales, no se ejecutaron migraciones ni acciones en producción. Las afirmaciones históricas de “sin hallazgos” de ciclos anteriores no deben interpretarse como garantía sobre estas costuras.
+
+### P0 — exposición o consistencia financiera
+
+1. **DR2-P0-01 — Secretos de despliegue/diagnóstico hardcodeados.** Literales presentes en `ltms-deploy-webhook.php:5-6`, `deploy/ltms-opcache-flush.php:4-6`, `deploy/ltms-force-update.php:8-10`, `ltms-qa-kyc.php:7-10` y `includes/admin/views/settings/section-security.php:8`. `tests/unit/DeploySecurityTest.php:33-35` valida solamente `deploy/ltms-deploy-webhook.php`, no el webhook homónimo de raíz. Valores omitidos deliberadamente de este informe. Acción inmediata: rotar, retirar del repositorio y revisar accesos; borrar el literal no invalida el secreto.
+2. **DR2-P0-02 — Compensación incorrecta si falla el insert de payout.** Después de `Wallet::hold()`, el catch usa `Wallet::credit()` (`includes/business/class-ltms-payout-scheduler.php:252-317`). Esto crea un crédito nuevo y deja `balance_pending` intacto; una liberación posterior puede inflar el saldo. Debe revertirse exactamente el hold, no acreditar dinero independiente.
+3. **DR2-P0-03 — Carrera reject/approve.** `reject()` libera el hold antes del claim atómico (`class-ltms-payout-scheduler.php:853-898`); el `UPDATE ... status='pending'` ocurre en `:915-967`. Si approve gana después de la liberación, puede ejecutar el gateway con los fondos ya devueltos. Las claves idempotentes distintas no protegen entre operaciones.
+4. **DR2-P0-04 — Openpay confunde aceptación con liquidación y no compensa el fallo terminal.** `execute_payout_payment()` devuelve éxito incluso con `in_progress` (`class-ltms-payout-scheduler.php:1189-1203`; `includes/api/class-ltms-api-openpay.php:600-604`). `approve()` debita, marca `completed` y emite `ltms_payout_completed` (`:667-727`). `payout.failed` vuelve a `approved`, limpia la referencia y emite `ltms_payout_failed`, sin reversión wallet (`class-ltms-openpay-webhook-handler.php:966-1043`); no se encontró listener compensatorio. Además, `bank_transfer` devuelve éxito con “pendiente de ejecución por finanzas” (`class-ltms-payout-scheduler.php:1206-1262`) y entra en el mismo camino `completed`. Requiere decisión de negocio sobre el momento del débito y la confirmación manual.
+5. **DR2-P0-05 — Holds fuera de la atomicidad del split y claim sin retry.** Los holds se ejecutan antes/fuera de la transacción externa (`includes/business/class-ltms-order-split.php:97-156`); el rollback posterior (`:387-414`) no los deshace. `process_commissions()` captura la excepción sin restablecer `_ltms_commissions_processed` y continúa los efectos siguientes (`class-ltms-order-paid-listener.php:144-152,171-184`). Puede quedar un hold sin su operación principal y sin retry natural.
+
+### P1 — bugs funcionales, financieros o de cumplimiento
+
+6. **DR2-P1-01 — Creación de payout sin idempotencia de solicitud.** Hold+insert no tienen una clave estable de request (`class-ltms-payout-scheduler.php:252-298`). Dobles clics/reintentos/concurrencia pueden crear holds y filas duplicadas; la referencia `PAY` generada dentro del insert no previene esa duplicidad.
+7. **DR2-P1-02 — `gateway_ref` no verificado después del gateway.** El `UPDATE` que sustenta PO-CRASH-3 no comprueba `false`/`0` (`class-ltms-payout-scheduler.php:486-499`). Un crash puede dejar el pago externo sin la evidencia durable usada para evitar su reejecución.
+8. **DR2-P1-03 — `completed` equivale a pago sin guard explícito en varios listeners.** ReDi (`class-ltms-redi-order-listener.php:15-29,79-81`), referidos (`class-ltms-coupon-attribution-listener.php:18-27,138-153`), TPTC (`class-ltms-tptc-listener.php:26-33,42-50`), XCover (`class-ltms-xcover-policy-listener.php:187-211`), bookings (`class-ltms-booking-manager.php:30-35,710-733`) y Alegra (`class-ltms-alegra-sync.php:54-70,107-120`) no replican una política `is_paid()`/offline explícita. Impacto condicionado a la regla de negocio para marcar pedidos manualmente como Completed.
+9. **DR2-P1-04 — Restauración de stock ReDi no idempotente.** El mismo handler se registra en `cancelled` y `refunded` (`class-ltms-redi-order-listener.php:18-19`). Los débitos tienen reversión protegida, pero el stock se incrementa en cada ejecución sin marca propia (`:226-227,375-390`).
+10. **DR2-P1-05 — Cleanup de bookings incompatible con HPOS on/off.** Consulta directa a `{prefix}wc_orders` (`class-ltms-booking-manager.php:579-594`), que puede no existir con HPOS off. Con HPOS on compara contra `pending/on-hold/processing` sin el prefijo `wc-` (`:589`), pudiendo cancelar pagos asíncronos vigentes.
+11. **DR2-P1-06 — Error SQL ignorado al liberar depósito.** Solo se detecta `0 === $updated`, no `false` (`includes/core/class-ltms-core-cron-manager.php:1089-1107`). Si el update falla, el flujo puede acreditar y hacer COMMIT (`:1109-1133`) dejando la reserva en `checked_out`; la idempotencia evita duplicar el crédito, no la inconsistencia de estado.
+12. **DR2-P1-07 — Retenciones por el primer product_type del grupo.** El grupo conserva el primer tipo (`class-ltms-order-split.php:565-582`) y lo aplica al gross agregado (`:123-139`). Mezclar tipos LTMS del mismo vendor puede producir retenciones incorrectas; calcular por item o definir una regla fiscal de dominancia.
+13. **DR2-P1-08 — Migración `v2:` incompleta.** Core genera `v2:` (`includes/core/class-ltms-security.php:142-173`), pero settings solo reconoce `v1:` y recifra `v2:` (`class-ltms-admin-settings.php:113-130`). Alegra (`class-ltms-api-alegra.php:60-64`), ZapSign (`class-ltms-zapsign-webhook-handler.php:76-85`) y dashboard bancario (`class-ltms-vendor-settings-saver.php:200-216`) tienen guards exclusivos `v1:`. Las vistas solo ocultan `v1:` (`html-admin-settings.php:289-293`; `section-payments.php:61-73`), permitiendo ciphertext `v2:` en el DOM.
+14. **DR2-P1-09 — Cifrado PII sin efecto sobre el valor persistido.** Las claves declaradas están en `class-ltms-data-protection-compliance.php:164-176` y el filtro se registra en `:254-256`. La implementación solo crea un transient de 60 segundos y devuelve `$check` (`:633-650`), por lo que WordPress continúa guardando el original; no se encontró consumidor del transient.
+15. **DR2-P1-10 — Credenciales de pagos fuera del cifrado central.** El propio `section-payments.php:19-24` documenta Stripe/Openpay MX en claro. Afecta `ltms_stripe_secret_key`, `ltms_stripe_webhook_secret`, `ltms_openpay_mx_priv_key`; `ltms_openpay_webhook_token` se define como texto (`:30-50`).
+16. **DR2-P1-11 — Aprobación KYC sin verificar el update principal.** `$wpdb->update()` no se comprueba (`includes/admin/class-ltms-admin-payouts.php:243-255`), pero después se actualiza user meta y se dispara `ltms_vendor_approved` (`:257-300`). El gate de payout consulta ese user meta (`class-ltms-payout-scheduler.php:1367-1389`), por lo que tabla y permiso efectivo pueden divergir.
+17. **DR2-P1-12 — Visibilidad LTMS omitida en API/AJAX.** REST público filtra solo `publish` y devuelve nombre/precio/URL (`class-ltms-core-rest-controller.php:127-148`). Plaza Viva añade por ID sin `is_visible()`/gate LTMS (`class-ltms-frontend-checkout-handler.php:1693-1735`). Validaciones WC posteriores no garantizan la regla comercial de deslistado.
+18. **DR2-P1-13 — Código auto-escritor heredado en boot.** `ltms-boot-patch.php` se carga antes del guard ABSPATH (`lt-marketplace-suite.php:23-27`). Si falta `.kyc_v3_done`, sobrescribe dos archivos desde Base64 (`ltms-boot-patch.php:4-17`); existe una segunda copia inline (`lt-marketplace-suite.php:104-119`). Está dormido con el flag presente, pero una entrega sin el flag puede restaurar código embebido antiguo.
+19. **DR2-P1-14 — La suite sustituye clases reales críticas.** `tests/bootstrap.php:32-40` reimplementa `LTMS_Core_Config`; `:129-159` implementa una `LTMS_Core_Security` CBC/`v1` distinta de la real GCM/`v2`; `:300-319` stub de `LTMS_Abstract_API_Client`. Los resultados verdes no cubren fielmente esas implementaciones ni detectan la regresión `v2:`.
+20. **DR2-P1-15 — Triggers históricos contradicen el ledger actual (condicional).** `database_triggers.sql:64-80` prohíbe saldo negativo, permitido deliberadamente por clawback/payout; `:38-61` impide update/delete de audit logs mientras existen rutinas de retención. No se encontró instalador PHP: verificar presencia real en producción antes de refunds/payouts.
+
+### P2 — operación, hardening y documentación
+
+21. **DR2-P2-01 — Integrity check escribe un ENUM inexistente.** Usa `cancelled` (`class-ltms-core-cron-manager.php:427-442`), pero el esquema admite `pending/approved/paid/reversed/disputed` (`class-ltms-db-migrations.php:228`). El update no se verifica y el log informa éxito.
+22. **DR2-P2-02 — Dashboard resta dos veces el pendiente.** `available = balance - balance_pending` (`class-ltms-dashboard-logic.php:314-323`) aunque `balance` ya representa disponible tras los holds. Error de presentación, no mutación del ledger.
+23. **DR2-P2-03 — Desinstalación no fiable.** Las opciones se borran antes de leer `ltms_installed_pages` (`uninstall.php:45-52,75-84`), haciendo el borrado de páginas dependiente de cache. Nivel 3 usa `SHOW TABLES LIKE 'lt\_%'` (`:165-173`) y backup/drop consumen esa lista (`:174-223`), ignorando prefijos reales como `bkr_`.
+24. **DR2-P2-04 — CSP real distinta de la declarada.** El default permite `'unsafe-inline'` en scripts/styles (`class-ltms-data-protection-compliance.php:216-221`) y persisten handlers inline (`class-ltms-public-auth-handler.php:230,239`). No corresponde describirla como CSP estricta basada en nonces.
+25. **DR2-P2-05 — Antiabuso público mejorable.** Contacto vendor sin rate limit/CAPTCHA específico (`class-ltms-vendor-storefront.php:1505-1528`); followers guest basados en IP+User-Agent sin control adicional de manipulación (`class-ltms-vendor-followers.php:43-99`).
+26. **DR2-P2-06 — Deriva documental/versiones.** Plugin `2.9.436`; `README.txt:7` `2.9.35`; `composer.json:5` `2.0.0`; `package.json:3` `2.9.100`. `README.txt:8-9` declara GPLv2 y el plugin/Composer licencia propietaria. No se encontraron referencias Markdown a `FIN-REDI-01`, `FIN-REDI-02` o `DEP-01` durante la revisión.
+
+### Verificación y límites de esta revisión
+
+- `node scripts/php_check.js`: **348 PHP OK / 0 failed**.
+- `node scripts/js_check.js`: **50 JS OK / 0 failed**.
+- `php -l` adicional sin errores en `uninstall.php`, `ltms-deploy-webhook.php`, `ltms-qa-kyc.php`, `ltms-boot-patch.php`, `deploy/ltms-force-update.php` y `deploy/ltms-opcache-flush.php`.
+- Revisión puntual de minificados: acciones/assets actuales presentes; no se detectó la acción antigua `ltms_plaza_viva_quick_view` en `ltms-plaza-viva.min.js`.
+- **No se ejecutó PHPUnit completo en este ciclo de solo lectura** ni validación SSH/producción. Los resultados históricos de 5,4xx/5,5xx tests pertenecen a commits y ejecuciones anteriores; no certifican los hallazgos actuales ni la ausencia de regresiones.
+- Working tree limpio antes de esta actualización documental. Sin deploy, sin migraciones, sin rotación de secretos y sin cambios funcionales.
+
+### Decisiones y orden recomendado
+
+1. Rotar secretos y cerrar endpoints legacy antes de nuevos despliegues.
+2. Definir si el débito Openpay debe ejecutarse solo al éxito bancario (recomendado) y si transferencias manuales permanecen `processing` hasta confirmación de finanzas (recomendado).
+3. Corregir payouts/split con tests de fallo de insert, concurrencia reject/approve, crash tras gateway, `in_progress → succeeded/failed`, compensación exacta y doble submit.
+4. Definir la política de pedidos offline `Completed`; luego unificar guards, ReDi stock y HPOS.
+5. Unificar cifrado `v1:/v2:` y reparar PII; después visibilidad/KYC/triggers/desinstalación.
+6. Sustituir stubs por clases reales, ejecutar suite completa y someter los diffs financieros/KYC a segunda revisión independiente antes de commit/deploy.
 
 ---
 

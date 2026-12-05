@@ -449,6 +449,52 @@ class BookingManagerTest extends LTMS_Unit_Test_Case {
         $this->assertTrue( $ref->getValue( null ) );
     }
 
+    public function test_cleanup_pending_bookings_hpos_pending_prefix_is_not_cancelled(): void {
+        Functions\when( 'wc_get_order' )->justReturn( new class {
+            public function get_status(): string { return 'wc-pending'; }
+        } );
+        $GLOBALS['wpdb'] = $this->make_cleanup_wpdb( 'wc-pending' );
+        \LTMS_Booking_Manager::cleanup_pending_bookings();
+
+        $this->assertSame( [], $GLOBALS['wpdb']->updates, 'wc-pending conserva la reserva; no se libera el slot.' );
+        $this->assertStringNotContainsString( 'wc_orders', $GLOBALS['wpdb']->queries[0] );
+    }
+
+    public function test_cleanup_pending_bookings_hpos_cancelled_prefix_is_cancelled(): void {
+        Functions\when( 'wc_get_order' )->justReturn( new class {
+            public function get_status(): string { return 'wc-cancelled'; }
+        } );
+        $GLOBALS['wpdb'] = $this->make_cleanup_wpdb( 'wc-cancelled' );
+        \LTMS_Booking_Manager::cleanup_pending_bookings();
+
+        $this->assertNotEmpty( $GLOBALS['wpdb']->updates, 'wc-cancelled sí libera la reserva.' );
+        $this->assertSame( 'cancelled', $GLOBALS['wpdb']->updates[0]['data']['status'] );
+        $this->assertStringNotContainsString( 'wc_orders', $GLOBALS['wpdb']->queries[0] );
+    }
+
+    private function make_cleanup_wpdb( string $order_status ): object {
+        return new class( $order_status ) {
+            public string $prefix = 'wp_';
+            public array $updates = [];
+            public array $queries = [];
+            private string $order_status;
+            public function __construct( string $status ) { $this->order_status = $status; }
+            public function prepare( string $q, mixed ...$args ): string { return $q; }
+            public function get_results( mixed $q = null, string $out = 'OBJECT' ): array {
+                $this->queries[] = (string) $q;
+                return [[
+                    'id' => 1, 'product_id' => 10, 'checkin_date' => '2026-01-01',
+                    'checkout_date' => '2026-01-03', 'wc_order_id' => 55,
+                ]];
+            }
+            public function update( string $t, array $d, array $w, mixed $f = null, mixed $wf = null ): int {
+                $this->updates[] = [ 'table' => $t, 'data' => $d, 'where' => $w ];
+                return 1;
+            }
+            public function query( string $q ): int|bool { return true; }
+        };
+    }
+
     // ════════════════════════════════════════════════════════════════════════
     // SECCIÓN 9 — Lógica de noches: dataProvider extendido
     // ════════════════════════════════════════════════════════════════════════

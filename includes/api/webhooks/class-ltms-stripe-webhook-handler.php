@@ -597,13 +597,13 @@ class LTMS_Stripe_Webhook_Handler {
         // M-202: WC() puede no estar disponible en contextos tempranos (cron, WP-CLI,
         // antes de woocommerce_init). Guard defensivo para evitar fatal PHP.
         if ( ! function_exists( 'WC' ) || ! WC() || ! WC()->payment_gateways ) {
-            return LTMS_Core_Config::get( 'ltms_stripe_webhook_secret', '' );
+            return LTMS_Core_Security::maybe_decrypt( (string) LTMS_Core_Config::get( 'ltms_stripe_webhook_secret', '' ) );
         }
 
         try {
             $gateways = WC()->payment_gateways()->payment_gateways();
             if ( isset( $gateways['ltms_stripe'] ) ) {
-                return $gateways['ltms_stripe']->get_option( 'webhook_secret', '' );
+                return LTMS_Core_Security::maybe_decrypt( (string) $gateways['ltms_stripe']->get_option( 'webhook_secret', '' ) );
             }
         } catch ( \Throwable $e ) {
             LTMS_Core_Logger::warning(
@@ -613,7 +613,7 @@ class LTMS_Stripe_Webhook_Handler {
         }
 
         // Fallback: leer desde LTMS_Core_Config.
-        return LTMS_Core_Config::get( 'ltms_stripe_webhook_secret', '' );
+        return LTMS_Core_Security::maybe_decrypt( (string) LTMS_Core_Config::get( 'ltms_stripe_webhook_secret', '' ) );
     }
 
     /**

@@ -54,6 +54,7 @@ class RediIncidentComplaintTest extends LTMS_Unit_Test_Case {
 		$self = $this;
 		$this->mock_wpdb = new class( $self ) {
 			public $prefix      = 'wp_';
+			public $postmeta    = 'wp_postmeta';
 			public $insert_id   = 1;
 			public $last_error  = '';
 			private $test;
@@ -76,6 +77,9 @@ class RediIncidentComplaintTest extends LTMS_Unit_Test_Case {
 			}
 			public function get_var( $sql ) {
 				$this->test->queries[] = $sql;
+				if ( is_string( $sql ) && str_contains( $sql, 'GET_LOCK' ) ) {
+					return 1;
+				}
 				if ( is_string( $sql ) && str_contains( $sql, 'reference' ) && str_contains( $sql, 'lt_wallet_transactions' ) ) {
 					return $this->test->existing_tx;
 				}

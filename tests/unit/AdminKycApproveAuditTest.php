@@ -251,7 +251,7 @@ class AdminKycApproveAuditTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
 			public function get_row( mixed $q = null ): mixed {
 				return [ 'id' => 1, 'status' => 'pending', 'bank_name' => '', 'bank_account_number' => '' ];
 			}
-			public function update( string $t, array $d, array $w, mixed $f = null, mixed $wf = null ): int { return 0; }
+			public function update( string $t, array $d, array $w, mixed $f = null, mixed $wf = null ): int { return 1; }
 			// FIX CI-RED-BASELINE: insert() requerido porque ahora se carga la clase
 			// REAL LTMS_Legal_Compliance (no el eval stub), y log_vault_access() en el
 			// happy path llama $wpdb->insert() sobre lt_vault_access_log.
@@ -478,6 +478,52 @@ class AdminKycApproveAuditTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
 		// El callback .fail() del approve debe delegar en ltmsHttpFailReason (no inline "Error de conexión.").
 		$this->assertStringContainsString( 'ltmsShowKycError( ltmsHttpFailReason( jqXHR ) );', $src );
 		$this->assertStringNotContainsString( "ltmsShowKycError( 'Error de conexión.' );", $src, 'No debe quedar el callback .fail() inline con string fijo' );
+	}
+
+	public function test_approve_kyc_fails_closed_when_db_update_fails(): void {
+		Functions\when( 'current_user_can' )->justReturn( true );
+		Functions\when( 'check_ajax_referer' )->justReturn( true );
+		Functions\when( 'apply_filters' )->returnArg( 1 );
+		Functions\when( 'update_user_meta' )->alias(
+			static function(): void { throw new \RuntimeException( 'update_user_meta no debe ejecutarse tras fallo DB' ); }
+		);
+		Functions\when( 'do_action' )->alias(
+			static function(): void { throw new \RuntimeException( 'do_action no debe ejecutarse tras fallo DB' ); }
+		);
+
+		$_POST = [ 'kyc_id' => '42' ];
+		$GLOBALS['wpdb'] = new class {
+			public string $prefix = 'wp_';
+			public string $last_error = 'forced update failure';
+			public function prepare( string $sql, mixed ...$args ): string { return $sql; }
+			public function get_var( mixed $q = null ): mixed { return 5; }
+			public function get_row( mixed $q = null ): mixed {
+				return [ 'id' => 42, 'status' => 'pending', 'bank_name' => '', 'bank_account_number' => '' ];
+			}
+			public function update( string $t, array $d, array $w, mixed $f = null, mixed $wf = null ): int|false { return false; }
+		};
+
+		$captured_status = null;
+		$captured_payload = null;
+		Functions\when( 'wp_send_json_error' )->alias(
+			static function( mixed $data = null, int $status = null ) use ( &$captured_payload, &$captured_status ): void {
+				$captured_payload = $data;
+				$captured_status  = $status;
+				throw new \RuntimeException( 'json_error' );
+			}
+		);
+
+		$this->require_class( 'LTMS_Admin_Payouts' );
+		$payouts = new \LTMS_Admin_Payouts();
+		try {
+			$payouts->ajax_approve_kyc();
+		} catch ( \RuntimeException $e ) {
+			// esperado
+		}
+
+		$this->assertSame( 500, $captured_status );
+		$this->assertIsArray( $captured_payload );
+		$this->assertStringContainsString( 'base de datos', $captured_payload['message'] );
 	}
 
 	// ── Helper ──────────────────────────────────────────────────────────────

@@ -468,7 +468,8 @@ class AuditFunnelBuyerPaymentsFixesTest extends LTMS_Unit_Test_Case {
 
 		$this->assertStringContainsString( 'AUDIT-FUNNEL-POST-05', $source );
 		$this->assertStringContainsString( 'ORDER_PAID_UNPAID_ORDER_BLOCKED', $source );
-		$this->assertStringContainsString( "in_array( \$payment_method, [ 'cod', 'bacs', 'cheque' ], true )", $source );
+		$this->assertStringContainsString( 'should_process_paid_order', $source );
+		$this->assertStringContainsString( "return in_array( (string) \$order->get_payment_method(), [ 'cod', 'bacs', 'cheque' ], true )", $source );
 	}
 
 	public function test_vendor_dashboard_blocks_unpaid_status_transitions(): void {

@@ -66,20 +66,16 @@
  *    dejar vacío para mantener)'. El handler mantiene el valor cifrado original
  *    si el input llega vacio (linea 124-130).
  *
- * Hallazgos P2 backlog NO fixeados en C22 (4 - documentados):
+ * Hallazgos P2 documentados en C22 (3 pendientes + AD-SET-116 ya resuelto):
  *   - AD-SET-109 P2: section-analytics.php GTM/GA4/Pixel IDs sin clamping de
  *     longitud al render. Bajo riesgo (esc_attr cubre XSS en atributo).
  *   - AD-SET-110 P2: section-google_oauth.php:54 placeholder con echo literal
  *     sin esc_attr wrapper (string estatico, inconsistencia con otros campos).
  *   - AD-SET-111 P2: section-mlm.php defaults (5/2/1) duplicados vs
  *     sanitization handler (leak de fuente unica).
- *   - AD-SET-116 P2: section-payments.php ltms_stripe_secret_key,
- *     ltms_stripe_webhook_secret, ltms_openpay_mx_priv_key NO estan en
- *     $encrypted_fields del handler — se guardan en texto plano (legacy).
- *     Hallazgo derivado de la auditoria AD-SET-114. NO se fixea en C22 porque
- *     require decision de negocio/consumidor (algun servicio Stripe puede
- *     esperar el valor en claro para firmar webhooks? investigar antes de
- *     agregarlos a $encrypted_fields). Backlog C23.
+ *   - AD-SET-116 P2: resuelto posteriormente por DR2-P1-10. section-payments.php
+ *     ltms_stripe_secret_key, ltms_stripe_webhook_secret y ltms_openpay_mx_priv_key
+ *     ahora están en $encrypted_fields; los consumidores usan maybe_decrypt().
  *
  * Patron C22 confirmado: los 5 archivos settings custom restantes (zapsign,
  *   privacy, analytics, google_oauth, mlm) NO tienen el anti-patron AD-SET-100
@@ -178,9 +174,9 @@ class AuditCiclo22SettingsPasswordFieldsTest extends LTMS_Unit_Test_Case {
 
 		// La deteccion del prefijo 'v1:' debe estar presente.
 		$this->assertStringContainsString(
-			"strpos( \$api_token, 'v1:' ) === 0",
+			"preg_match( '/^v[12]:/', \$api_token )",
 			$source,
-			'AD-SET-107: section-zapsign.php debe detectar prefijo v1: para vaciar value.'
+			'AD-SET-107: section-zapsign.php debe detectar prefijos v1:/v2: para vaciar value.'
 		);
 	}
 
@@ -256,9 +252,9 @@ class AuditCiclo22SettingsPasswordFieldsTest extends LTMS_Unit_Test_Case {
 		$source = file_get_contents( self::GOOGLE_OAUTH_PATH );
 
 		$this->assertStringContainsString(
-			"strpos( \$client_secret, 'v1:' ) === 0",
+			"preg_match( '/^v[12]:/', \$client_secret )",
 			$source,
-			'AD-SET-108: section-google_oauth.php debe detectar prefijo v1: para vaciar value.'
+			'AD-SET-108: section-google_oauth.php debe detectar prefijos v1:/v2: para vaciar value.'
 		);
 	}
 
@@ -325,9 +321,9 @@ class AuditCiclo22SettingsPasswordFieldsTest extends LTMS_Unit_Test_Case {
 
 		// La llamada al cifrado debe seguir presente.
 		$this->assertStringContainsString(
-			'LTMS_Core_Security::encrypt( sanitize_text_field( $value ) )',
+			'LTMS_Core_Security::encrypt_if_plain( sanitize_text_field( $value ) )',
 			$source,
-			'AD-SET-107/AD-SET-108 cross-check: handler debe seguir invocando LTMS_Core_Security::encrypt() para campos cifrados.'
+			'AD-SET-107/AD-SET-108 cross-check: handler debe cifrar solo valores en claro y preservar v1:/v2:.'
 		);
 	}
 
@@ -344,9 +340,9 @@ class AuditCiclo22SettingsPasswordFieldsTest extends LTMS_Unit_Test_Case {
 
 		// El renderer generico debe seguir aplicando el patron (linea 290 original).
 		$this->assertStringContainsString(
-			"strpos( \$value, 'v1:' ) === 0",
+			"preg_match( '/^v[12]:/', \$value )",
 			$source,
-			'AD-SET-107/AD-SET-108 cross-check: renderer generico (html-admin-settings.php) debe seguir aplicando v1: detection para fields_map password.'
+			'AD-SET-107/AD-SET-108 cross-check: renderer generico debe ocultar valores cifrados v1:/v2:.'
 		);
 		$this->assertStringContainsString(
 			"\$value = '';",
@@ -393,9 +389,9 @@ class AuditCiclo22SettingsPasswordFieldsTest extends LTMS_Unit_Test_Case {
 		$source = file_get_contents( self::BACKBLAZE_PATH );
 
 		$this->assertStringContainsString(
-			"strpos( \$value, 'v1:' ) === 0",
+			"preg_match( '/^v[12]:/', \$value )",
 			$source,
-			'AD-SET-112: section-backblaze.php debe detectar prefijo v1: en $value para vaciar value=.'
+			'AD-SET-112: section-backblaze.php debe detectar prefijos v1:/v2: en $value para vaciar value=.'
 		);
 	}
 
@@ -457,9 +453,9 @@ class AuditCiclo22SettingsPasswordFieldsTest extends LTMS_Unit_Test_Case {
 		$source = file_get_contents( self::SIIGO_PATH );
 
 		$this->assertStringContainsString(
-			"strpos( \$value, 'v1:' ) === 0",
+			"preg_match( '/^v[12]:/', \$value )",
 			$source,
-			'AD-SET-113: section-siigo.php debe detectar prefijo v1: en $value para vaciar value=.'
+			'AD-SET-113: section-siigo.php debe detectar prefijos v1:/v2: en $value para vaciar value=.'
 		);
 	}
 
@@ -519,9 +515,9 @@ class AuditCiclo22SettingsPasswordFieldsTest extends LTMS_Unit_Test_Case {
 		$source = file_get_contents( self::PAYMENTS_PATH );
 
 		$this->assertStringContainsString(
-			"strpos( \$value, 'v1:' ) === 0",
+			"preg_match( '/^v[12]:/', \$value )",
 			$source,
-			'AD-SET-114: section-payments.php debe detectar prefijo v1: en $value para vaciar value=.'
+			'AD-SET-114: section-payments.php debe detectar prefijos v1:/v2: en $value para vaciar value=.'
 		);
 	}
 
@@ -536,22 +532,21 @@ class AuditCiclo22SettingsPasswordFieldsTest extends LTMS_Unit_Test_Case {
 		);
 	}
 
-	public function test_payments_view_docblock_documents_adset116_p2_backlog(): void {
+	public function test_payments_view_docblock_documents_adset116_resolution(): void {
 		$this->assertFileExists( self::PAYMENTS_PATH );
 		$source = file_get_contents( self::PAYMENTS_PATH );
 
-		// El docblock debe mencionar el hallazgo derivado AD-SET-116 P2:
-		// stripe_secret_key, stripe_webhook_secret y openpay_mx_priv_key
-		// no estan en $encrypted_fields (legacy, se guardan en claro).
+		// DR2-P1-10 resolvió AD-SET-116: Stripe, Openpay MX y webhook Openpay
+		// ahora pertenecen a $encrypted_fields.
 		$this->assertStringContainsString(
-			'AD-SET-116',
+			'AD-SET-116 / DR2-P1-10',
 			$source,
-			'AD-SET-114: docblock debe documentar el hallazgo P2 derivado AD-SET-116 (stripe/openpay_mx no cifrados).'
+			'AD-SET-114: docblock debe documentar la resolución de AD-SET-116 mediante cifrado.'
 		);
 		$this->assertStringContainsString(
 			'ltms_stripe_secret_key',
 			$source,
-			'AD-SET-114: docblock debe mencionar ltms_stripe_secret_key como caso P2 del hallazgo AD-SET-116.'
+			'AD-SET-114: docblock debe conservar ltms_stripe_secret_key dentro del alcance cifrado.'
 		);
 	}
 
@@ -716,21 +711,20 @@ class AuditCiclo22SettingsPasswordFieldsTest extends LTMS_Unit_Test_Case {
 		$source = file_get_contents( self::HANDLER_PATH );
 
 		$this->assertStringContainsString(
-			"// Ya cifrado, mantener",
+			'encrypt_if_plain',
 			$source,
-			'AD-SET-107~115 cross-check: handler debe mantener el valor ya cifrado (v1:) en $sanitized[$key] = $value.'
+			'AD-SET-107~115 cross-check: handler debe preservar valores ya cifrados v1:/v2:.'
 		);
+		$this->assertStringContainsString( 'reconoce v1 y v2', $source );
 	}
 
-	public function test_handler_encrypts_only_non_empty_values(): void {
+	public function test_handler_preserves_existing_secret_when_input_is_empty(): void {
 		$this->assertFileExists( self::HANDLER_PATH );
 		$source = file_get_contents( self::HANDLER_PATH );
 
-		$this->assertStringContainsString(
-			"&& ! empty( \$value )",
-			$source,
-			'AD-SET-107~115 cross-check: handler solo cifra si el campo esta en $encrypted_fields Y no esta vacio (no pisa valor existente).'
-		);
+		$this->assertStringContainsString( "in_array( \$key, \$encrypted_fields, true ) && empty( \$value )", $source );
+		$this->assertStringContainsString( "get_option( \$key, '' )", $source );
+		$this->assertStringContainsString( 'LTMS_Core_Security::encrypt_if_plain( $existing )', $source );
 	}
 
 	// ====================================================================

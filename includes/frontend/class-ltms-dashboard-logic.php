@@ -317,7 +317,8 @@ final class LTMS_Dashboard_Logic {
         wp_send_json_success([
             'balance'      => (float) $wallet['balance'],
             'held'         => (float) ( $wallet['balance_pending'] ?? $wallet['balance_reserved'] ?? 0 ),
-            'available'    => (float) $wallet['balance'] - (float) ( $wallet['balance_pending'] ?? $wallet['balance_reserved'] ?? 0 ),
+            // DR2-P2-02: balance ya es disponible tras hold(); no restar pending dos veces.
+            'available'    => (float) $wallet['balance'],
             'currency'     => LTMS_Core_Config::get_currency(),
             'formatted'    => LTMS_Utils::format_money( (float) $wallet['balance'] ),
             'transactions' => $transactions,
@@ -336,12 +337,13 @@ final class LTMS_Dashboard_Logic {
         $amount     = (float) ( $_POST['amount'] ?? 0 ); // phpcs:ignore
         $account_id = sanitize_text_field( $_POST['bank_account_id'] ?? '' ); // phpcs:ignore
         $method     = sanitize_text_field( $_POST['method'] ?? 'bank_transfer' ); // phpcs:ignore
+        $request_id = sanitize_text_field( $_POST['request_id'] ?? '' ); // phpcs:ignore
 
         if ( ! LTMS_Utils::is_ltms_vendor( $user_id ) || $amount <= 0 ) {
             wp_send_json_error( __( 'Datos inválidos.', 'ltms' ) );
         }
 
-        $result = LTMS_Payout_Scheduler::create_request( $user_id, $amount, $account_id, $method );
+        $result = LTMS_Payout_Scheduler::create_request( $user_id, $amount, $account_id, $method, $request_id );
         wp_send_json( $result );
     }
 

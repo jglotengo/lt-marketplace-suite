@@ -59,9 +59,7 @@ final class LTMS_Api_Alegra extends LTMS_Abstract_API_Client {
 
         $this->email     = (string) LTMS_Core_Config::get( 'ltms_alegra_email', '' );
         $raw_token       = (string) LTMS_Core_Config::get( 'ltms_alegra_token', '' );
-        $this->api_token = str_starts_with( $raw_token, 'v1:' )
-            ? LTMS_Core_Security::decrypt( $raw_token )
-            : $raw_token;
+        $this->api_token = LTMS_Core_Security::maybe_decrypt( $raw_token );
 
         if ( empty( $this->email ) || empty( $this->api_token ) ) {
             throw new \RuntimeException(

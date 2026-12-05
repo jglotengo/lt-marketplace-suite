@@ -75,13 +75,13 @@ class LTMS_Zapsign_Webhook_Handler {
         // 'doc_signed' con external_id = vendor_id víctima.
         $webhook_secret = LTMS_Core_Config::get( 'ltms_zapsign_webhook_secret', '' );
         if ( $webhook_secret ) {
-            $expected_token = str_starts_with( $webhook_secret, 'v1:' ) && class_exists( 'LTMS_Core_Security' )
-                ? LTMS_Core_Security::decrypt( $webhook_secret )
+            $expected_token = class_exists( 'LTMS_Core_Security' )
+                ? LTMS_Core_Security::maybe_decrypt( $webhook_secret )
                 : $webhook_secret;
         } else {
             $raw_api_token  = LTMS_Core_Config::get( 'ltms_zapsign_api_token', '' );
-            $expected_token = str_starts_with( $raw_api_token, 'v1:' ) && class_exists( 'LTMS_Core_Security' )
-                ? LTMS_Core_Security::decrypt( $raw_api_token )
+            $expected_token = class_exists( 'LTMS_Core_Security' )
+                ? LTMS_Core_Security::maybe_decrypt( $raw_api_token )
                 : $raw_api_token;
         }
 

@@ -80,6 +80,11 @@ class LTMS_Coupon_Attribution_Listener {
      * @return void
      */
     public static function credit_referrer( int $order_id ): void {
+        $order = wc_get_order( $order_id );
+        if ( ! $order || ! LTMS_Order_Paid_Listener::should_process_paid_order( $order ) ) {
+            return; // DR2-P1-03: no reclamar ni acreditar antes de pago confirmado.
+        }
+
         // AUDIT-LISTENERS-001 P1-2 FIX (Ciclo 1.5): try/catch + atomic
         // claim. Antes, get_post_meta() + update_post_meta() era no
         // atómico — dos procesos concurrentes (woocommerce_payment_complete
@@ -102,8 +107,7 @@ class LTMS_Coupon_Attribution_Listener {
         }
 
         try {
-            $order    = wc_get_order( $order_id );
-            $ref_code = $order ? $order->get_meta( '_ltms_referral_code' ) : '';
+            $ref_code = $order->get_meta( '_ltms_referral_code' );
 
             if ( ! $ref_code ) {
                 return;

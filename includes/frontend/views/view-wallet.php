@@ -216,6 +216,7 @@ $has_bank_data     = ! empty( $saved_bank_acc );
         </div>
 
         <div class="ltms-modal-error" style="display:none;color:#e74c3c;font-size:0.875rem;margin-bottom:12px;"></div>
+        <input type="hidden" id="ltms-payout-request-id" value="">
 
         <div style="margin-bottom:14px;">
             <label style="display:block;font-size:0.875rem;font-weight:500;margin-bottom:6px;"><?php esc_html_e( 'Monto a retirar', 'ltms' ); ?></label>

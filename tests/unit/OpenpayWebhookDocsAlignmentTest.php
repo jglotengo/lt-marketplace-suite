@@ -769,12 +769,16 @@ class OpenpayWebhookDocsAlignmentTest extends LTMS_Unit_Test_Case {
 	private function make_wpdb_payout( array $row, array &$updates ): object {
 		return new class( $row, $updates ) {
 			public string $prefix = 'wp_';
+			public int $insert_id = 991;
+			public string $last_error = '';
 			private array $row;
 			private array $updates;
+			private bool $was_rejected;
 
 			public function __construct( array $row, array &$updates ) {
-				$this->row     = $row;
-				$this->updates = &$updates;
+				$this->row          = $row;
+				$this->updates      = &$updates;
+				$this->was_rejected = ( $row['status'] ?? '' ) === 'rejected';
 			}
 
 			public function prepare( string $query, mixed ...$args ): string {
@@ -793,6 +797,19 @@ class OpenpayWebhookDocsAlignmentTest extends LTMS_Unit_Test_Case {
 
 			public function get_row( mixed $query = null, string $output = 'OBJECT', int $y = 0 ): mixed {
 				$q = (string) $query;
+				if ( str_contains( $q, 'lt_vendor_wallets' ) ) {
+					$wallet = [
+						'id' => 1,
+						'vendor_id' => (int) ( $this->row['vendor_id'] ?? 0 ),
+						'balance' => '0.00',
+						'balance_pending' => (string) ( $this->row['amount'] ?? '0.00' ),
+						'currency' => 'COP',
+						'is_frozen' => 0,
+						'total_earned' => '0.00',
+						'total_withdrawn' => '0.00',
+					];
+					return $output === ARRAY_A ? $wallet : (object) $wallet;
+				}
 				// Lookup 1: gateway_ref — solo matchea si el ref del row coincide.
 				if ( str_contains( $q, 'WHERE gateway_ref' ) ) {
 					preg_match( "/gateway_ref = '([^']*)'/", $q, $mm );
@@ -810,12 +827,34 @@ class OpenpayWebhookDocsAlignmentTest extends LTMS_Unit_Test_Case {
 			}
 
 			public function update( string $table, array $data, array $where, mixed $format = null, mixed $where_format = null ): int|bool {
+				if ( str_contains( $table, 'lt_payout_requests' ) ) {
+					$this->row = array_merge( $this->row, $data );
+				}
 				$this->updates[] = [ 'table' => $table, 'data' => $data, 'where' => $where ];
 				return 1;
 			}
 
 			public function get_var( mixed $query = null ): mixed {
+				$q = (string) $query;
+				if ( str_contains( $q, 'GET_LOCK' ) ) {
+					return 1;
+				}
+				if ( $this->was_rejected && str_contains( $q, 'payout_failed_release_' ) ) {
+					return 999; // La compensación previa ya existe: replay sin efectos.
+				}
 				return null;
+			}
+
+			public function query( string $query ): int|bool {
+				return 1;
+			}
+
+			public function insert( string $table, array $data, mixed $format = null ): int|bool {
+				return 1;
+			}
+
+			public function get_charset_collate(): string {
+				return 'DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci';
 			}
 
 			public function get_results( mixed $query = null, string $output = 'OBJECT' ): array {
@@ -825,8 +864,14 @@ class OpenpayWebhookDocsAlignmentTest extends LTMS_Unit_Test_Case {
 	}
 
 	private function run_payout_failed( array $payout_row, array &$updates, array &$mails, array &$actions, string $txn_id = 'po_guard_1', string $order_id = '' ): \WP_REST_Response {
+		return $this->run_payout_event( 'payout.failed', $payout_row, $updates, $mails, $actions, $txn_id, $order_id );
+	}
+
+	private function run_payout_event( string $event_type, array $payout_row, array &$updates, array &$mails, array &$actions, string $txn_id = 'po_guard_1', string $order_id = '' ): \WP_REST_Response {
 		$GLOBALS['wpdb'] = $this->make_wpdb_payout( $payout_row, $updates );
 
+		Functions\when( 'current_time' )->justReturn( '2026-12-03 00:00:00' );
+		Functions\when( 'get_userdata' )->justReturn( null );
 		Functions\when( 'admin_url' )->justReturn( 'http://localhost/wp-admin/admin.php' );
 		Functions\when( 'wp_mail' )->alias(
 			static function ( ...$args ) use ( &$mails ): bool {
@@ -847,7 +892,7 @@ class OpenpayWebhookDocsAlignmentTest extends LTMS_Unit_Test_Case {
 
 		$payload = wp_json_encode(
 			[
-				'type'        => 'payout.failed',
+				'type'        => $event_type,
 				'transaction' => [
 					'id'            => $txn_id,
 					'error_message' => 'Fondos insuficientes en cuenta destino',
@@ -878,28 +923,36 @@ class OpenpayWebhookDocsAlignmentTest extends LTMS_Unit_Test_Case {
 
 		$response = $this->run_payout_failed( $row, $updates, $mails, $actions );
 
-		$this->assertSame( 200, $response->get_status() );
-		$this->assertCount( 1, $updates, 'Debe actualizar el payout exactamente una vez.' );
-		$this->assertSame( 'approved', $updates[0]['data']['status'] );
-		$this->assertStringStartsWith( 'Fallo bancario Openpay:', (string) $updates[0]['data']['notes'] );
-		$this->assertSame( '', $updates[0]['data']['gateway_ref'], 'El disbursement muerto debe limpiarse para que el reintento no salte el gateway.' );
+		$this->assertSame( 200, $response->get_status(), var_export( $response->get_data(), true ) );
+		$payout_updates = array_values( array_filter(
+			$updates,
+			static fn( array $update ): bool => str_contains( $update['table'], 'lt_payout_requests' )
+		) );
+		$this->assertCount( 2, $payout_updates, 'Claim rejected + marca de compensación, sin updates adicionales.' );
+		$this->assertSame( 'rejected', $payout_updates[0]['data']['status'] );
+		$this->assertSame( 'PAYOUT_BANK_FAILURE_COMPENSATED', $payout_updates[1]['data']['notes'] );
+		$this->assertSame( 'Fondos insuficientes en cuenta destino', $payout_updates[0]['data']['rejection_reason'] );
+		$this->assertArrayNotHasKey( 'gateway_ref', $payout_updates[0]['data'], 'El fallo terminal no debe borrar la referencia de conciliación.' );
 		$this->assertCount( 1, $mails );
-		$this->assertCount( 1, $actions );
-		$this->assertSame( 'ltms_payout_failed', $actions[0][0] );
-		$this->assertSame( [ 7, 3, 'Fondos insuficientes en cuenta destino' ], $actions[0][1] );
+		$failed_actions = array_values( array_filter(
+			$actions,
+			static fn( array $action ): bool => $action[0] === 'ltms_payout_failed'
+		) );
+		$this->assertCount( 1, $failed_actions );
+		$this->assertSame( [ 7, 3, 'Fondos insuficientes en cuenta destino' ], $failed_actions[0][1] );
 	}
 
 	public function test_payout_failed_duplicate_delivery_is_ignored_without_refire(): void {
 		$updates = [];
 		$mails   = [];
 		$actions = [];
-		// Tras el primer procesamiento: ref limpiado ('') + notes flaggeadas. La
-		// re-entrega llega con order_id='PAY-7' y es encontrada vía el fallback
-		// PAYOUT-LOOKUP-ORDERID — el flag de notes la salta.
+		// DR2-P0-04: tras el primer procesamiento la fila queda rejected y la
+		// compensación wallet ya existe. La re-entrega no repite email ni action.
 		$row = [
 			'id'        => 7,
 			'vendor_id' => 3,
-			'status'    => 'approved',
+			'status'    => 'rejected',
+			'amount'    => '50000',
 			'notes'     => 'Fallo bancario Openpay: Fondos insuficientes',
 		];
 
@@ -909,6 +962,45 @@ class OpenpayWebhookDocsAlignmentTest extends LTMS_Unit_Test_Case {
 		$this->assertSame( [], $updates, 'Re-entrega no debe re-actualizar el payout.' );
 		$this->assertSame( [], $mails, 'Re-entrega no debe re-enviar el email.' );
 		$this->assertSame( [], $actions, 'Re-entrega no debe re-firear ltms_payout_failed.' );
+	}
+
+	public function test_payout_succeeded_settles_wallet_and_completed_once(): void {
+		$updates = [];
+		$mails   = [];
+		$actions = [];
+		$row     = [
+			'id' => 8, 'vendor_id' => 3, 'status' => 'processing',
+			'amount' => '50000', 'net_amount' => '48500', 'gateway_ref' => 'po_success_1',
+		];
+
+		$response = $this->run_payout_event( 'payout.succeeded', $row, $updates, $mails, $actions, 'po_success_1' );
+
+		$this->assertSame( 200, $response->get_status(), var_export( $response->get_data(), true ) );
+		$completed = array_values( array_filter(
+			$updates,
+			static fn( array $update ): bool => str_contains( $update['table'], 'lt_payout_requests' ) && ( $update['data']['status'] ?? '' ) === 'completed'
+		) );
+		$this->assertCount( 1, $completed );
+		$this->assertCount( 1, array_values( array_filter(
+			$actions,
+			static fn( array $action ): bool => $action[0] === 'ltms_payout_completed'
+		) ) );
+	}
+
+	public function test_payout_created_does_not_resurrect_completed_payout(): void {
+		$updates = [];
+		$mails   = [];
+		$actions = [];
+		$row     = [
+			'id' => 8, 'vendor_id' => 3, 'status' => 'completed',
+			'amount' => '50000', 'net_amount' => '48500', 'gateway_ref' => 'po_success_1',
+		];
+
+		$response = $this->run_payout_event( 'payout.created', $row, $updates, $mails, $actions, 'po_success_1' );
+
+		$this->assertSame( 200, $response->get_status(), var_export( $response->get_data(), true ) );
+		$this->assertSame( [], $updates, 'payout.created histórico no puede volver completed a processing.' );
+		$this->assertSame( [], $actions );
 	}
 
 	public function test_payout_event_without_transaction_id_is_ignored(): void {
@@ -945,17 +1037,26 @@ class OpenpayWebhookDocsAlignmentTest extends LTMS_Unit_Test_Case {
 			'id'        => 7,
 			'vendor_id' => 3,
 			'status'    => 'processing',
+			'amount'    => '50000',
 			'notes'     => '',
 		];
 
 		$response = $this->run_payout_failed( $row, $updates, $mails, $actions, 'po_x9', 'PAY-7' );
 
 		$this->assertSame( 200, $response->get_status() );
-		$this->assertCount( 1, $updates, 'El fallback por order_id debe encontrar el payout y procesar el fallo.' );
-		$this->assertSame( 'approved', $updates[0]['data']['status'] );
-		$this->assertSame( '', $updates[0]['data']['gateway_ref'] );
+		$payout_updates = array_values( array_filter(
+			$updates,
+			static fn( array $update ): bool => str_contains( $update['table'], 'lt_payout_requests' )
+		) );
+		$this->assertCount( 2, $payout_updates, 'El fallback procesa claim rejected + marca de compensación.' );
+		$this->assertSame( 'rejected', $payout_updates[0]['data']['status'] );
+		$this->assertSame( 'PAYOUT_BANK_FAILURE_COMPENSATED', $payout_updates[1]['data']['notes'] );
+		$this->assertArrayNotHasKey( 'gateway_ref', $payout_updates[0]['data'] );
 		$this->assertCount( 1, $mails );
-		$this->assertCount( 1, $actions );
+		$this->assertCount( 1, array_values( array_filter(
+			$actions,
+			static fn( array $action ): bool => $action[0] === 'ltms_payout_failed'
+		) ) );
 	}
 
 	public function test_payout_failed_terminal_rejected_is_ignored(): void {
@@ -963,21 +1064,25 @@ class OpenpayWebhookDocsAlignmentTest extends LTMS_Unit_Test_Case {
 		$mails   = [];
 		$actions = [];
 		$row     = [
-			'id'        => 7,
-			'vendor_id' => 3,
-			'status'    => 'rejected',
-			'notes'     => '',
+			'id'               => 7,
+			'vendor_id'        => 3,
+			'status'           => 'rejected',
+			'amount'           => '50000',
+			'net_amount'       => '48500',
+			'gateway_ref'      => 'po_guard_1',
+			'rejection_reason' => 'Fondos insuficientes en cuenta destino',
+			'notes'            => '',
 		];
 
 		$response = $this->run_payout_failed( $row, $updates, $mails, $actions, 'po_guard_1', 'PAY-7' );
 
-		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 200, $response->get_status(), var_export( $response->get_data(), true ) );
 		$this->assertSame( [], $updates );
 		$this->assertSame( [], $mails );
 		$this->assertSame( [], $actions );
 	}
 
-	public function test_payout_failed_on_completed_payout_still_processes(): void {
+	public function test_payout_failed_on_completed_payout_is_ignored_as_stale(): void {
 		$updates = [];
 		$mails   = [];
 		$actions = [];
@@ -992,9 +1097,9 @@ class OpenpayWebhookDocsAlignmentTest extends LTMS_Unit_Test_Case {
 		$response = $this->run_payout_failed( $row, $updates, $mails, $actions );
 
 		$this->assertSame( 200, $response->get_status() );
-		$this->assertCount( 1, $updates, 'El revert edge completed->approved debe preservarse.' );
-		$this->assertCount( 1, $mails );
-		$this->assertCount( 1, $actions );
+		$this->assertSame( [], $updates, 'DR2-P0-04: un fallo tardío no puede revertir un payout ya liquidado.' );
+		$this->assertSame( [], $mails );
+		$this->assertSame( [], $actions );
 	}
 
 	public function test_payout_failed_stale_event_with_new_disbursement_is_ignored(): void {

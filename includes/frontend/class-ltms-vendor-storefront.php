@@ -1504,6 +1504,18 @@ wp_body_open();
      */
     public static function ajax_contact_vendor(): void {
         check_ajax_referer( 'ltms_sf_nonce', 'nonce' );
+
+        // DR2-P2-05: rate limit anti-spam del formulario público de contacto.
+        $ip = class_exists( 'LTMS_Core_Security' )
+            ? LTMS_Core_Security::get_client_ip_safe()
+            : '0.0.0.0';
+        $rl_key = 'ltms_contact_vendor_rl_' . md5( $ip );
+        $rl_count = (int) get_transient( $rl_key );
+        if ( $rl_count >= 5 ) {
+            wp_send_json_error( 'Demasiados mensajes. Espera un minuto e intenta de nuevo.', 429 );
+        }
+        set_transient( $rl_key, $rl_count + 1, MINUTE_IN_SECONDS );
+
         $vendor_id = (int) ( $_POST['vendor_id'] ?? 0 );
         $name      = sanitize_text_field( wp_unslash( $_POST['name'] ?? '' ) );
         $email     = sanitize_email( wp_unslash( $_POST['email'] ?? '' ) );

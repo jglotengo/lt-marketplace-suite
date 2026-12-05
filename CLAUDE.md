@@ -29,7 +29,7 @@ Eres un Desarrollador WordPress Senior Full-Stack especializado en el plugin `lt
 
 **Stack:** PHP 8.1+, WordPress 6.3+ (mínimo declarado 6.0), WooCommerce 8.0+ (mínimo declarado 7.0, tested up to 8.9), MySQL 8.0, jQuery/AJAX, SiteGround (hosting compartido)
 
-**Versión actual del plugin:** `2.9.436` (ver cabecera de `lt-marketplace-suite.php` y `CHANGELOG.md`). 30+ auditorías completas del ciclo de vida del marketplace están completadas, con 280+ bugs fixeados (129 P0 + 100 P1 + 16 P2 + 33 CSP, acumulados v2.9.142 → v2.9.436). 100% CSP compliant (0 inline `<script>`, 0 inline onclick, 0 alert, 0 confirm en todas las views). 9/9 webhook handlers fail-closed. 0 AJAX handlers sin nonce. 0 SQL injection. OWASP Top 10 scan: all clean. 215 idempotency keys en operaciones financieras. 17 API integrations hardenadas con Idempotency-Key + sslverify + timeout + parent::__construct.
+**Versión actual del plugin:** `2.9.438` (ver cabecera de `lt-marketplace-suite.php` y `CHANGELOG.md`). Hay 40+ ciclos históricos de auditoría; el lote financiero está desplegado y el backlog DR2 restante está aplicado localmente con segunda revisión aprobada. La documentación CSP es de compatibilidad con WordPress, no una CSP estricta basada en nonces. La validación SiteGround del lote 2.9.438 se registra en `QA_REPORT.md` §0.37 y en el checkpoint principal.
 
 **Design system "Plaza Viva" (v2.9.178+):** Foundation de CSS/JS para los 9 templates nativos WC. Activado en producción vía `LTMS_Native_Templates` (template_include override). Assets: `assets/css/ltms-plaza-viva.css` (724 líneas) + `assets/js/ltms-plaza-viva.js` (647 líneas). Templates nativos: single-product, home, archive, cart, checkout, order-tracking, vendor-store, help-center, content-product. Plan completo en `PLAN_IMPLEMENTACION_PLAZA_VIVA.md`.
 
@@ -412,7 +412,7 @@ SiteGround WAF bloquea `/wp-admin/admin-ajax.php` con HTTP 403 cuando la request
 ## Lecciones aprendidas en v2.9.36 → v2.9.98 (post-audits REG/DEEP/UIUX)
 
 ### CSP Compliance (UIUX-AUDIT-001)
-- **0 inline handlers permitidos.** Reemplazar todo `onclick=""`, `onchange=""`, `onfocus=""`, `onsubmit=""`, `onload=""` por `addEventListener()` + `data-action` delegation. El plugin está listo para headers CSP estrictos.
+- **0 inline handlers permitidos.** Reemplazar todo `onclick=""`, `onchange=""`, `onfocus=""`, `onsubmit=""`, `onload=""` por `addEventListener()` + `data-action` delegation. La CSP documentada es de compatibilidad con WordPress, no una política estricta basada en nonces.
 - **0 `alert()` permitidos.** Usar el toast system (slide-in, auto-dismiss 3s, color-coded success/error/info).
 - **`location.reload()` solo cuando sea estrictamente necesario** (ej. create/edit que necesita HTML server-rendered fresco). Para toggles y deletes, actualizar el DOM inline (badge + button label + KPIs) — feedback instantáneo sin recarga.
 

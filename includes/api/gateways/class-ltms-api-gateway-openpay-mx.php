@@ -40,10 +40,30 @@ class LTMS_Api_Gateway_Openpay_MX extends WC_Payment_Gateway {
         }
     }
 
+    /**
+     * Lee y, si hace falta, migra la private key del gateway a ciphertext.
+     * Así una credencial creada desde WooCommerce no queda en claro aunque
+     * nunca se pase por la pantalla central LTMS.
+     */
+    private function get_private_key(): string {
+        $raw = (string) $this->get_option( 'private_key', '' );
+        if ( '' === $raw ) { return ''; }
+
+        $encrypted = LTMS_Core_Security::encrypt_if_plain( $raw );
+        if ( $encrypted !== $raw ) {
+            $settings = get_option( 'woocommerce_ltms_openpay_mx_settings', [] );
+            $settings = is_array( $settings ) ? $settings : [];
+            $settings['private_key'] = $encrypted;
+            update_option( 'woocommerce_ltms_openpay_mx_settings', $settings );
+        }
+
+        return LTMS_Core_Security::maybe_decrypt( $encrypted );
+    }
+
     public function maybe_show_credentials_notice(): void {
         if ( ! current_user_can( 'manage_woocommerce' ) ) { return; }
         $merchant_id = $this->get_option( 'merchant_id', '' );
-        $private_key = $this->get_option( 'private_key', '' );
+        $private_key = $this->get_private_key();
         if ( empty( $merchant_id ) || empty( $private_key ) ) {
             $url = admin_url( 'admin.php?page=wc-settings&tab=checkout&section=ltms_openpay_mx' );
             echo '<div class="notice notice-error is-dismissible"><p>' .
@@ -95,7 +115,7 @@ class LTMS_Api_Gateway_Openpay_MX extends WC_Payment_Gateway {
         $order = wc_get_order( $order_id );
         if ( ! $order ) { wc_add_notice( __( 'Pedido no encontrado.', 'ltms' ), 'error' ); return [ 'result' => 'fail' ]; }
         $merchant_id = $this->get_option( 'merchant_id', '' );
-        $private_key = $this->get_option( 'private_key', '' );
+        $private_key = $this->get_private_key();
         if ( empty( $merchant_id ) || empty( $private_key ) ) {
             wc_add_notice( __( 'Openpay MX no está configurado.', 'ltms' ), 'error' );
             return [ 'result' => 'fail' ];
@@ -115,8 +135,11 @@ class LTMS_Api_Gateway_Openpay_MX extends WC_Payment_Gateway {
         // de opciones del kernel + factory (igual que el gateway CO) y firmas
         // reales de cada método.
         try {
+            $encrypted_key = LTMS_Core_Security::encrypt_if_plain( $private_key );
             update_option( 'ltms_openpay_MX_merchant_id', $merchant_id );
-            update_option( 'ltms_openpay_MX_private_key', LTMS_Core_Security::encrypt_if_plain( $private_key ) );
+            update_option( 'ltms_openpay_MX_private_key', $encrypted_key );
+            update_option( 'ltms_openpay_mx_merchant', $merchant_id );
+            update_option( 'ltms_openpay_mx_priv_key', $encrypted_key );
             LTMS_Api_Factory::reset( 'openpay' );
             /** @var LTMS_Api_Openpay $openpay */
             $openpay = LTMS_Api_Factory::get( 'openpay' );

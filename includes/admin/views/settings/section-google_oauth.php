@@ -26,7 +26,7 @@ $redirect_uri  = add_query_arg( 'ltms_oauth', 'google', home_url( '/' ) );
 // mayor que un API token generico). Patron identico al aplicado en
 // section-zapsign.php AD-SET-107 (mismo ciclo). Si el admin deja el campo vacio,
 // el handler mantiene el valor cifrado existente.
-$client_secret_display = ( is_string( $client_secret ) && strpos( $client_secret, 'v1:' ) === 0 )
+$client_secret_display = ( is_string( $client_secret ) && preg_match( '/^v[12]:/', $client_secret ) )
     ? ''
     : $client_secret;
 ?>

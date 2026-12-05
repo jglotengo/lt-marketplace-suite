@@ -33,6 +33,7 @@ final class LTMS_Admin_Payouts {
     public static function init(): void {
         $instance = new self();
         add_action( 'wp_ajax_ltms_approve_payout',  [ $instance, 'ajax_approve_payout' ] );
+        add_action( 'wp_ajax_ltms_complete_payout', [ $instance, 'ajax_complete_payout' ] ); // DR2-P0-04
         add_action( 'wp_ajax_ltms_reject_payout',   [ $instance, 'ajax_reject_payout' ] );
         add_action( 'wp_ajax_ltms_approve_kyc',       [ $instance, 'ajax_approve_kyc' ] );
         add_action( 'wp_ajax_ltms_quick_approve_kyc', [ $instance, 'ajax_quick_approve_kyc' ] ); // A-5
@@ -76,6 +77,29 @@ final class LTMS_Admin_Payouts {
 
         $result = LTMS_Payout_Scheduler::approve( $payout_id, get_current_user_id() );
         $this->normalize_payout_result( $result, 'PAYOUT_APPROVE' );
+    }
+
+    /**
+     * DR2-P0-04: finanzas confirma que una transferencia ya fue ejecutada.
+     * Hasta este punto el payout permanece processing y el hold no se debita.
+     *
+     * @return void
+     */
+    public function ajax_complete_payout(): void {
+        check_ajax_referer( 'ltms_admin_nonce', 'nonce' );
+
+        if ( ! current_user_can( 'ltms_approve_payouts' ) ) {
+            wp_send_json_error( __( 'Permisos insuficientes.', 'ltms' ), 403 );
+        }
+
+        $payout_id   = absint( $_POST['payout_id'] ?? 0 ); // phpcs:ignore
+        $gateway_ref = sanitize_text_field( wp_unslash( $_POST['gateway_ref'] ?? '' ) ); // phpcs:ignore
+        if ( ! $payout_id ) {
+            wp_send_json_error( __( 'ID de retiro inválido.', 'ltms' ) );
+        }
+
+        $result = LTMS_Payout_Scheduler::complete( $payout_id, get_current_user_id(), $gateway_ref );
+        $this->normalize_payout_result( $result, 'PAYOUT_COMPLETE' );
     }
 
     /**
@@ -240,8 +264,8 @@ final class LTMS_Admin_Payouts {
         // in the vendor dashboard and the 'expired' status branch was unreachable.
         $expires_at = gmdate( 'Y-m-d', strtotime( '+1 year' ) );
 
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-        $wpdb->update(
+        // DR2-P1-11: no aprobar meta/hooks si la fila KYC no se actualizó.
+        $kyc_updated = $wpdb->update(
             $table,
             [
                 'status'      => 'approved',
@@ -253,6 +277,15 @@ final class LTMS_Admin_Payouts {
             [ '%s', '%d', '%s', '%s' ],
             [ '%d' ]
         );
+
+        if ( $kyc_updated === false || $kyc_updated === 0 ) {
+            LTMS_Core_Logger::critical(
+                'KYC_APPROVAL_DB_FAILED',
+                sprintf( 'KYC #%d no se pudo marcar aprobado en BD. Meta y hooks NO ejecutados. last_error=%s', $kyc_id, $wpdb->last_error ?: '(sin error)' ),
+                [ 'kyc_id' => $kyc_id, 'vendor_id' => $vendor_id, 'updated' => $kyc_updated ]
+            );
+            wp_send_json_error( [ 'message' => __( 'No se pudo persistir la aprobación KYC en la base de datos. Intenta de nuevo.', 'ltms' ) ], 500 );
+        }
 
         update_user_meta( $vendor_id, 'ltms_kyc_status', 'approved' );
         update_user_meta( $vendor_id, 'ltms_kyc_approved_at', LTMS_Utils::now_utc() );

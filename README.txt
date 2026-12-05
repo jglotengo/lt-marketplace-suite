@@ -4,9 +4,9 @@ Tags: marketplace, multi-vendor, woocommerce, colombia, mexico, wallet, mlm, kyc
 Requires at least: 6.3
 Tested up to: 6.9
 Requires PHP: 8.1
-Stable tag: 2.9.35
-License: GPLv2 or later
-License URI: https://www.gnu.org/licenses/gpl-2.0.html
+Stable tag: 2.9.438
+License: Proprietary
+License URI: https://ltmarketplace.co/eula
 
 Enterprise multi-vendor marketplace for WooCommerce with PosGold sync, TOTP 2FA, marketing banners and donation transparency. Colombia & Mexico.
 
@@ -14,7 +14,7 @@ Enterprise multi-vendor marketplace for WooCommerce with PosGold sync, TOTP 2FA,
 
 LT Marketplace Suite (LTMS) is an enterprise-grade multi-vendor WooCommerce plugin
 designed for Latin American markets, with specific support for Colombia (DIAN, SAGRILAFT)
-and Mexico (SAT, CFDI 4.0, RESICO). Version 2.9.35 introduces PosGold catalog sync,
+and Mexico (SAT, CFDI 4.0, RESICO). Version 2.9.438 includes the DR2 financial, secret-rotation and encryption hardening batches, PosGold catalog sync,
 TOTP two-factor authentication, marketing banner management and full donation transparency.
 
 = Key Features =

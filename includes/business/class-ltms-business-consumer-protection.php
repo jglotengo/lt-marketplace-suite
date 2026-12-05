@@ -88,6 +88,21 @@ class LTMS_Business_Consumer_Protection {
      * @return bool
      */
     public static function hold_commission( int $vendor_id, float $amount, int $order_id ): bool {
+        if ( class_exists( 'LTMS_Business_Wallet' ) ) {
+            LTMS_Business_Wallet::prepare_transaction();
+        }
+        return self::hold_commission_internal( $vendor_id, $amount, $order_id, false );
+    }
+
+    /**
+     * DR2-P0-05: variante para Order_Split. No abre/cierra transacciones ni
+     * compensa por fuera; propaga errores para que el caller revierta TODO.
+     */
+    public static function hold_commission_within_transaction( int $vendor_id, float $amount, int $order_id ): bool {
+        return self::hold_commission_internal( $vendor_id, $amount, $order_id, true );
+    }
+
+    private static function hold_commission_internal( int $vendor_id, float $amount, int $order_id, bool $managed_externally ): bool {
         // P2 FIX: validate amount — NaN passes <= 0.0 check, negative credits
         // negative balances. is_finite() rejects NaN and INF.
         if ( ! is_finite( $amount ) || $amount <= 0.0 ) {
@@ -144,7 +159,13 @@ class LTMS_Business_Consumer_Protection {
         // from both passing the check and both INSERTing → two hold rows →
         // release_eligible_holds releases twice (different hold_id = different
         // idempotency key) → second release fails (balance_pending=0) → stuck hold.
-        $wpdb->query( 'START TRANSACTION' );
+        if ( ! $managed_externally ) {
+            $started = $wpdb->query( 'START TRANSACTION' );
+            if ( $started === false ) {
+                LTMS_Core_Logger::critical( 'COMMISSION_HOLD_START_FAILED', 'No se pudo iniciar transacción de hold: ' . $wpdb->last_error );
+                return false;
+            }
+        }
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery
         $existing_hold_id = (int) $wpdb->get_var(
             $wpdb->prepare(
@@ -154,20 +175,41 @@ class LTMS_Business_Consumer_Protection {
             )
         );
 
-        if ( $existing_hold_id > 0 ) {
-            $wpdb->query( 'ROLLBACK' );
+        // DR2-REVIEW-P1-CP-LEGACY: fila y wallet son estados distintos.
+        $hold_idem_key      = sprintf( 'cp_hold_hold_o%d_v%d', $order_id, $vendor_id );
+        $existing_hold_tx_id = $existing_hold_id > 0
+            ? (int) $wpdb->get_var(
+                $wpdb->prepare(
+                    "SELECT id FROM `{$wpdb->prefix}lt_wallet_transactions`
+                     WHERE vendor_id = %d AND `reference` = %s LIMIT 1",
+                    $vendor_id,
+                    $hold_idem_key
+                )
+            )
+            : 0;
+        $hold_row_persisted = $existing_hold_id > 0;
+
+        if ( $hold_row_persisted && $existing_hold_tx_id > 0 ) {
+            if ( ! $managed_externally ) {
+                $wpdb->query( 'ROLLBACK' );
+                LTMS_Business_Wallet::rollback_transaction();
+            }
             if ( class_exists( 'LTMS_Core_Logger' ) ) {
                 LTMS_Core_Logger::info(
                     'COMMISSION_HOLD_ALREADY_EXISTS',
                     sprintf(
-                        'Hold o%d v%d skip — ya existe hold #%d (status=held|frozen).',
-                        $order_id, $vendor_id, $existing_hold_id
+                        'Hold o%d v%d skip — fila y wallet ya retenidos (hold #%d, tx #%d).',
+                        $order_id, $vendor_id, $existing_hold_id, $existing_hold_tx_id
                     )
                 );
             }
             return true;
         }
 
+        // Si la fila existe pero falta la tx de hold, NO insertar otra fila:
+        // se repara solo la parte wallet faltante con las mismas idempotency keys.
+        $inserted = true;
+        if ( ! $hold_row_persisted ) {
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery
         $inserted = $wpdb->insert( $table, [
             'vendor_id'  => $vendor_id,
@@ -180,10 +222,16 @@ class LTMS_Business_Consumer_Protection {
         ], [ '%d', '%f', '%d', '%s', '%s', '%s', '%s' ] );
 
         if ( ! $inserted ) {
+            if ( $managed_externally ) {
+                throw new \RuntimeException( 'COMMISSION_HOLD_INSERT_FAILED: ' . $wpdb->last_error );
+            }
             $wpdb->query( 'ROLLBACK' );
+            LTMS_Business_Wallet::rollback_transaction();
             return false;
         }
-        $wpdb->query( 'COMMIT' );
+        }
+        // DR2-P0-05: COMMIT se difiere hasta después de credit+hold. En modo
+        // managed lo controla exclusivamente Order_Split.
 
         // M-84: Acreditar y retener en wallet para que balance_pending refleje los fondos
         // retenidos y el vendedor NO los vea como disponibles hasta que venza el periodo.
@@ -208,7 +256,6 @@ class LTMS_Business_Consumer_Protection {
         if ( class_exists( 'LTMS_Business_Wallet' ) ) {
             try {
                 $credit_idem_key = sprintf( 'cp_hold_credit_o%d_v%d', $order_id, $vendor_id );
-                $hold_idem_key   = sprintf( 'cp_hold_hold_o%d_v%d', $order_id, $vendor_id );
 
                 // OS-1 BACKWARD-COMPAT (AUDIT-OS): antes de este fix, los keys eran
                 // solo `cp_hold_credit_o{order_id}` (sin vendor_id). Para órdenes
@@ -236,7 +283,7 @@ class LTMS_Business_Consumer_Protection {
                     )
                 );
 
-                if ( $prior_credit_tx > 0 ) {
+                if ( $prior_credit_tx > 0 && $existing_hold_tx_id > 0 ) {
                     // Idempotency hit — el crédito ya fue aplicado (formato nuevo o
                     // legacy). No aplicar de nuevo. No aplicar hold tampoco (si el
                     // crédito ya estaba, el hold también).
@@ -250,16 +297,10 @@ class LTMS_Business_Consumer_Protection {
                         );
                     }
                 } else {
-                    // RE-AUDIT P0 FIX (partial failure): credit and hold are separate
-                    // wallet operations. If credit SUCCEEDS but hold FAILS, the vendor
-                    // has the full amount in AVAILABLE balance (not held) — consumer
-                    // protection is bypassed, vendor can withdraw immediately.
-                    // Now: wrap both in a try, and if hold fails after credit succeeds,
-                    // attempt to reverse the credit (debit it back) so the vendor doesn't
-                    // keep unheld funds. Log critical if reversal also fails.
-                    $credit_succeeded = false;
+                    // DR2-P0-05: credit+hold comparten la transacción del hold row.
+                    if ( $prior_credit_tx <= 0 ) {
                     try {
-                        LTMS_Business_Wallet::credit(
+                        LTMS_Business_Wallet::credit_within_transaction(
                             $vendor_id,
                             $amount,
                             sprintf( 'Comision pedido #%d - en retencion (proteccion al consumidor)', $order_id ),
@@ -268,13 +309,14 @@ class LTMS_Business_Consumer_Protection {
                             '',
                             $credit_idem_key
                         );
-                        $credit_succeeded = true;
                     } catch ( \Throwable $credit_e ) {
                         throw $credit_e; // Re-throw — outer catch handles it.
                     }
+                    }
                     // Credit succeeded — now attempt hold.
+                    if ( $existing_hold_tx_id <= 0 ) {
                     try {
-                        LTMS_Business_Wallet::hold(
+                        LTMS_Business_Wallet::hold_within_transaction(
                             $vendor_id,
                             $amount,
                             sprintf( 'Retencion Ley 1480 - pedido #%d, libera: %s', $order_id, $release_at ),
@@ -284,42 +326,10 @@ class LTMS_Business_Consumer_Protection {
                             $hold_idem_key
                         );
                     } catch ( \Throwable $hold_e ) {
-                        // Hold failed after credit succeeded — vendor has unheld funds.
-                        // Attempt to reverse the credit (debit it back).
-                        if ( class_exists( 'LTMS_Core_Logger' ) ) {
-                            LTMS_Core_Logger::critical(
-                                'COMMISSION_HOLD_FAILED_AFTER_CREDIT',
-                                sprintf( 'Vendor #%d order #%d: credit succeeded but hold FAILED: %s. Attempting reversal.', $vendor_id, $order_id, $hold_e->getMessage() ),
-                                [ 'vendor_id' => $vendor_id, 'order_id' => $order_id, 'amount' => $amount ]
-                            );
-                        }
-                        try {
-                            LTMS_Business_Wallet::debit(
-                                $vendor_id,
-                                $amount,
-                                sprintf( 'Reversion: hold fallo para pedido #%d', $order_id ),
-                                [ 'type' => 'hold_reversal', 'order_id' => $order_id ],
-                                $order_id,
-                                '',
-                                $credit_idem_key . '_reversal'
-                            );
-                            if ( class_exists( 'LTMS_Core_Logger' ) ) {
-                                LTMS_Core_Logger::info(
-                                    'COMMISSION_HOLD_REVERSAL_OK',
-                                    sprintf( 'Vendor #%d order #%d: credit reversed after hold failure. Manual review required.', $vendor_id, $order_id )
-                                );
-                            }
-                        } catch ( \Throwable $reversal_e ) {
-                            // Reversal also failed — vendor has unheld funds, no hold.
-                            if ( class_exists( 'LTMS_Core_Logger' ) ) {
-                                LTMS_Core_Logger::critical(
-                                    'COMMISSION_HOLD_REVERSAL_FAILED',
-                                    sprintf( 'Vendor #%d order #%d: hold failed AND reversal failed: %s. Vendor has unheld credit $%.2f — MANUAL INTERVENTION REQUIRED.', $vendor_id, $order_id, $reversal_e->getMessage(), $amount ),
-                                    [ 'vendor_id' => $vendor_id, 'order_id' => $order_id, 'amount' => $amount ]
-                                );
-                            }
-                        }
-                        throw $hold_e; // Re-throw so outer catch returns false.
+                        // DR2-P0-05: no más débito compensatorio independiente.
+                        // El mismo ROLLBACK revierte insert + credit + hold.
+                        throw $hold_e;
+                    }
                     }
                 }
             } catch ( \Throwable $e ) {
@@ -330,8 +340,38 @@ class LTMS_Business_Consumer_Protection {
                         [ 'vendor_id' => $vendor_id, 'order_id' => $order_id, 'amount' => $amount, 'error' => $e->getMessage() ]
                     );
                 }
-                return false; // CP-BUG-4: NO reportar éxito si el crédito/hold falló.
+                if ( $managed_externally ) {
+                    throw $e;
+                }
+                $rolled_back = $wpdb->query( 'ROLLBACK' );
+                LTMS_Business_Wallet::rollback_transaction();
+                if ( $rolled_back === false ) {
+                    LTMS_Core_Logger::critical(
+                        'COMMISSION_HOLD_ROLLBACK_FAILED',
+                        sprintf( 'Rollback fallido para hold vendor #%d order #%d; reconciliación manual.', $vendor_id, $order_id )
+                    );
+                    throw new \RuntimeException( 'COMMISSION_HOLD_ROLLBACK_FAILED' );
+                }
+                return false;
             }
+        } elseif ( $managed_externally ) {
+            throw new \RuntimeException( 'COMMISSION_HOLD_WALLET_UNAVAILABLE' );
+        }
+
+        if ( ! $managed_externally ) {
+            $committed = $wpdb->query( 'COMMIT' );
+            if ( $committed === false ) {
+                $wpdb->query( 'ROLLBACK' );
+                LTMS_Business_Wallet::rollback_transaction();
+                LTMS_Core_Logger::critical(
+                    'COMMISSION_HOLD_COMMIT_UNKNOWN',
+                    sprintf( 'Commit indeterminado para hold vendor #%d order #%d; no reintentar automáticamente.', $vendor_id, $order_id )
+                );
+                // DR2-REVIEW-P0-REDI: jamás devolver "no acreditado" cuando el
+                // commit es incierto; eso disparaba otro Wallet::credit() ReDi.
+                throw new \RuntimeException( 'COMMISSION_HOLD_COMMIT_UNKNOWN' );
+            }
+            LTMS_Business_Wallet::commit_transaction();
         }
 
         if ( class_exists( 'LTMS_Core_Logger' ) ) LTMS_Core_Logger::log(
@@ -821,114 +861,100 @@ class LTMS_Business_Consumer_Protection {
         global $wpdb;
         $table = $wpdb->prefix . 'lt_wallet_holds';
 
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        // DR2-REVIEW-P1-CRON-REFUND: conocer order_id para compartir el MISMO
+        // lock que RefundReversal. Fila, wallet y commit quedan en una frontera.
         $hold = $wpdb->get_row( $wpdb->prepare(
             "SELECT * FROM `{$table}` WHERE id = %d AND vendor_id = %d AND status = 'held'",
             $hold_id,
             $vendor_id
         ) );
-
-        if ( ! $hold ) {
-            return false; // RE-AUDIT P1 FIX: return false so caller can track skipped holds.
+        if ( ! $hold || ! class_exists( 'LTMS_Business_Wallet' ) ) {
+            return false;
         }
 
-        // H-2 FIX: previously this method marked the hold as 'released' FIRST
-        // and only then called Wallet::release(). If Wallet::release() threw
-        // (insufficient balance_pending, DB error, race condition, fatal
-        // during the inner transaction) the hold was already 'released' in
-        // the DB but the vendor NEVER received the funds in their available
-        // balance → silent money loss with no way to retry (the cron would
-        // skip 'released' holds on the next run).
-        //
-        // New order: release the wallet funds FIRST; only on success do we
-        // flip the hold to 'released'. Double-release is still prevented by
-        // the idempotency key on Wallet::release() (CP2 FIX v2.8.8) — even
-        // if two concurrent processes both call release_single_hold(), only
-        // the first one actually moves funds; the second is a no-op.
-        //
-        // M-84: Liberar desde balance_pending → balance usando release() (NO credit).
-        // El dinero ya fue acreditado en hold_commission() — solo hay que moverlo
-        // de retenido a disponible para evitar doble acreditación.
-        //
-        // CP2 FIX (v2.8.8): idempotency key para prevenir doble liberación si el cron
-        // se ejecuta dos veces o si release_single_hold se reintenta.
-        if ( class_exists( 'LTMS_Business_Wallet' ) ) {
+        $lock_name = sprintf( 'ltms_refund_reversal_%d_%d', $vendor_id, (int) $hold->order_id );
+        $locked    = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 10)', $lock_name ) );
+        if ( (int) $locked !== 1 ) {
+            return false;
+        }
+
+        try {
+            LTMS_Business_Wallet::prepare_transaction();
+            $started = $wpdb->query( 'START TRANSACTION' );
+            if ( $started === false ) {
+                throw new \RuntimeException( 'HOLD_RELEASE_START_FAILED: ' . $wpdb->last_error );
+            }
+
+            // Releer y bloquear la fila. Si RefundReversal ya la canceló, no
+            // habrá release wallet; si está activa, fila+wallet se confirman juntas.
+            $hold = $wpdb->get_row( $wpdb->prepare(
+                "SELECT * FROM `{$table}` WHERE id = %d AND vendor_id = %d AND status = 'held' FOR UPDATE",
+                $hold_id,
+                $vendor_id
+            ) );
+            if ( ! $hold ) {
+                $wpdb->query( 'ROLLBACK' );
+                LTMS_Business_Wallet::rollback_transaction();
+                return false;
+            }
+
+            $updated = $wpdb->update(
+                $table,
+                [ 'status' => 'released', 'released_at' => gmdate( 'Y-m-d H:i:s' ) ],
+                [ 'id' => $hold_id, 'status' => 'held' ],
+                [ '%s', '%s' ],
+                [ '%d', '%s' ]
+            );
+            if ( $updated === false || $updated === 0 ) {
+                throw new \RuntimeException( 'HOLD_RELEASE_ROW_UPDATE_FAILED: ' . $wpdb->last_error );
+            }
+
             $release_idem_key = sprintf( 'cp_release_h%d', $hold_id );
-            try {
-                LTMS_Business_Wallet::release(
-                    $vendor_id,
-                    (float) $hold->amount,
-                    sprintf( 'Fondos liberados por vencimiento de retencion — Hold #%d, Pedido #%d', $hold_id, $hold->order_id ),
-                    [ 'hold_id' => $hold_id, 'order_id' => $hold->order_id ],
-                    0,
-                    '',
-                    $release_idem_key
-                );
-            } catch ( \Throwable $e ) {
-                // Wallet release failed. We have NOT yet changed the hold
-                // status, so it is still 'held'. Defensive: explicitly
-                // revert any partial state back to 'held' in case a
-                // concurrent process or a previous crashed attempt left
-                // the row in a transitional state, then log CRITICAL so
-                // ops can intervene. The cron will retry on the next run.
-                // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-                $wpdb->update(
-                    $table,
-                    [ 'status' => 'held' ],
-                    // P2 FIX: add WHERE status guard to prevent overwriting a
-                    // concurrent successful 'released' status.
-                    [ 'id' => $hold_id, 'status' => 'held' ],
-                    [ '%s' ],
-                    [ '%d', '%s' ]
-                );
+            LTMS_Business_Wallet::execute_transaction(
+                $vendor_id,
+                'release',
+                (float) $hold->amount,
+                sprintf( 'Fondos liberados por vencimiento de retencion — Hold #%d, Pedido #%d', $hold_id, $hold->order_id ),
+                [ 'hold_id' => $hold_id, 'order_id' => $hold->order_id ],
+                0,
+                '',
+                $release_idem_key,
+                true
+            );
+
+            $committed = $wpdb->query( 'COMMIT' );
+            if ( $committed === false ) {
+                throw new \RuntimeException( 'HOLD_RELEASE_COMMIT_UNKNOWN' );
+            }
+            LTMS_Business_Wallet::commit_transaction();
+
+            if ( class_exists( 'LTMS_Core_Logger' ) ) LTMS_Core_Logger::log(
+                'HOLD_RELEASED',
+                sprintf( 'Hold #%d liberado: %.2f para vendedor #%d', $hold_id, $hold->amount, $vendor_id )
+            );
+            return true;
+        } catch ( \Throwable $e ) {
+            $rolled_back = $wpdb->query( 'ROLLBACK' );
+            LTMS_Business_Wallet::rollback_transaction();
+            if ( $rolled_back === false ) {
                 if ( class_exists( 'LTMS_Core_Logger' ) ) {
                     LTMS_Core_Logger::critical(
-                        'HOLD_RELEASE_FAILED',
-                        sprintf(
-                            'Hold #%d (order #%d, vendor #%d) NO liberado: Wallet::release() lanzó excepción. Hold revertido a "held" para reintento. Excepción: %s',
-                            $hold_id,
-                            (int) $hold->order_id,
-                            $vendor_id,
-                            $e->getMessage()
-                        ),
-                        [
-                            'hold_id'   => $hold_id,
-                            'order_id'  => (int) $hold->order_id,
-                            'vendor_id' => $vendor_id,
-                            'amount'    => (float) $hold->amount,
-                            'exception' => $e->getMessage(),
-                        ]
+                        'HOLD_RELEASE_ROLLBACK_FAILED',
+                        sprintf( 'Hold #%d: ROLLBACK falló tras %s; reconciliación manual.', $hold_id, $e->getMessage() )
                     );
                 }
-                // Re-throw so the caller (release_eligible_holds / cron)
-                // can mark this hold as failed in its audit log and move on.
-                throw $e;
+                return false;
             }
+            if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                LTMS_Core_Logger::critical(
+                    'HOLD_RELEASE_FAILED',
+                    sprintf( 'Hold #%d no liberado; fila y wallet revertidos: %s', $hold_id, $e->getMessage() )
+                );
+            }
+            throw $e;
+        } finally {
+            $wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock_name ) );
         }
-
-        // Wallet release succeeded → NOW mark the hold as released.
-        // CP-BUG-1 FIX: the WHERE clause includes `status='held'` so two
-        // concurrent processes cannot both flip the row — the loser gets
-        // 0 rows affected and silently exits (the idempotency key on
-        // Wallet::release() already prevented any double spend).
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-        $updated = $wpdb->update(
-            $table,
-            [ 'status' => 'released', 'released_at' => gmdate( 'Y-m-d H:i:s' ) ],
-            [ 'id' => $hold_id, 'status' => 'held' ],
-            [ '%s', '%s' ],
-            [ '%d', '%s' ]
-        );
-
-        if ( ! $updated ) {
-            return false; // Already released by concurrent process.
-        }
-
-        if ( class_exists( 'LTMS_Core_Logger' ) ) LTMS_Core_Logger::log(
-            'HOLD_RELEASED',
-            sprintf( 'Hold #%d liberado: %.2f para vendedor #%d', $hold_id, $hold->amount, $vendor_id )
-        );
-        return true;
     }
 
     /**

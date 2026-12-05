@@ -4,8 +4,13 @@
  * QA: verifica almacenamiento correcto de documentos KYC
  */
 
-$token = $_GET['t'] ?? '';
-if ($token !== 'ltms_qa_kyc_2026') {
+$token = getenv('LTMS_QA_KYC_TOKEN') ?: (defined('LTMS_QA_KYC_TOKEN') ? constant('LTMS_QA_KYC_TOKEN') : '');
+if ($token === '' && file_exists(dirname(__FILE__) . '/wp-config.php')) {
+    @include_once dirname(__FILE__) . '/wp-config.php';
+    $token = defined('LTMS_QA_KYC_TOKEN') ? constant('LTMS_QA_KYC_TOKEN') : '';
+}
+$provided = (string)($_GET['t'] ?? '');
+if ($token === '' || $provided === '' || !hash_equals($token, $provided)) {
     http_response_code(403); echo "Forbidden
 "; exit;
 }

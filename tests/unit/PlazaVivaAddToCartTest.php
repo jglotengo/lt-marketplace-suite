@@ -179,4 +179,41 @@ final class PlazaVivaAddToCartTest extends LTMS_Unit_Test_Case {
             'AUDIT-FE-PV-001 regression: handler must NOT validate against ltms_ux_nonce (nonce never sent by PV.ajax)'
         );
     }
+
+    public function test_allows_out_of_stock_product_with_backorders(): void {
+        Monkey\Functions\when( 'check_ajax_referer' )->justReturn( true );
+        $product = new class {
+            public function is_visible(): bool { return true; }
+            public function is_purchasable(): bool { return true; }
+            public function is_in_stock(): bool { return false; }
+            public function get_backorders(): string { return 'notify'; }
+            public function get_image_id(): int { return 123; }
+            public function get_price(): string { return '10.00'; }
+            public function is_type( string $type ): bool { return false; }
+        };
+        $cart = new class {
+            public int $count = 0;
+            public array $calls = [];
+            public function get_cart_contents_count(): int { return $this->count; }
+            public function add_to_cart( int $product_id, int $quantity ): string {
+                $this->calls[] = [ $product_id, $quantity ];
+                $this->count += $quantity;
+                return 'cart-item-key';
+            }
+        };
+        $wc = new \stdClass();
+        $wc->cart = $cart;
+        Monkey\Functions\when( 'WC' )->justReturn( $wc );
+        Monkey\Functions\when( 'wc_get_product' )->justReturn( $product );
+        $_POST['product_id'] = '55';
+        $_POST['quantity']   = '2';
+
+        $result = $this->capture_json_success(
+            static fn() => \LTMS_Frontend_Checkout_Handler::ajax_plaza_viva_add_to_cart()
+        );
+
+        $this->assertSame( [ [ 55, 2 ] ], $cart->calls );
+        $this->assertSame( 'cart-item-key', $result['cart_key'] );
+        $this->assertSame( 2, $result['count_delta'] );
+    }
 }

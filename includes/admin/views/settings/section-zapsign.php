@@ -28,7 +28,7 @@ $is_configured      = ! empty( $api_token ) && $api_token !== '';
 // vacio, el handler mantiene el valor cifrado existente (linea 124-130 handler:
 // "Solo cifrar si no esta ya cifrado" + el checkbox-keys reseteo no aplica a
 // password fields).
-$api_token_display  = ( is_string( $api_token ) && strpos( $api_token, 'v1:' ) === 0 ) ? '' : $api_token;
+$api_token_display  = ( is_string( $api_token ) && preg_match( '/^v[12]:/', $api_token ) ) ? '' : $api_token;
 $api_token_placeholder = ( $api_token_display === '' && $is_configured )
     ? __( '(guardado — dejar vacío para mantener)', 'ltms' )
     : 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx';

@@ -37,15 +37,6 @@ class AdminSettingsTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case
         Functions\when('add_menu_page')->justReturn('');
         Functions\when('add_submenu_page')->justReturn('');
 
-        if (!class_exists('LTMS_Core_Security', false)) {
-            eval('final class LTMS_Core_Security {
-                public static function encrypt(string $v): string { return "v1:" . base64_encode($v); }
-                public static function decrypt(string $v): string {
-                    if (str_starts_with($v, "v1:")) return base64_decode(substr($v, 3));
-                    return $v;
-                }
-            }');
-        }
         if (!class_exists('LTMS_Core_Logger', false)) {
             eval('final class LTMS_Core_Logger {
                 public static function info(string $c, string $m, array $ctx = []): void {}
@@ -72,25 +63,25 @@ class AdminSettingsTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case
     public function test_sanitize_encrypts_siigo_access_key(): void
     {
         $result = $this->settings->sanitize_settings(['ltms_siigo_access_key' => 'secret123']);
-        $this->assertStringStartsWith('v1:', $result['ltms_siigo_access_key']);
+        $this->assertStringStartsWith('v2:', $result['ltms_siigo_access_key']);
     }
 
     public function test_sanitize_encrypts_openpay_private_key(): void
     {
         $result = $this->settings->sanitize_settings(['ltms_openpay_private_key' => 'sk_live_abc']);
-        $this->assertStringStartsWith('v1:', $result['ltms_openpay_private_key']);
+        $this->assertStringStartsWith('v2:', $result['ltms_openpay_private_key']);
     }
 
     public function test_sanitize_encrypts_addi_client_secret(): void
     {
         $result = $this->settings->sanitize_settings(['ltms_addi_client_secret' => 'addi-secret-xyz']);
-        $this->assertStringStartsWith('v1:', $result['ltms_addi_client_secret']);
+        $this->assertStringStartsWith('v2:', $result['ltms_addi_client_secret']);
     }
 
     public function test_sanitize_encrypts_backblaze_app_key(): void
     {
         $result = $this->settings->sanitize_settings(['ltms_backblaze_app_key' => 'backblaze-key']);
-        $this->assertStringStartsWith('v1:', $result['ltms_backblaze_app_key']);
+        $this->assertStringStartsWith('v2:', $result['ltms_backblaze_app_key']);
     }
 
     public function test_sanitize_preserves_already_encrypted_field(): void
@@ -100,26 +91,49 @@ class AdminSettingsTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case
         $this->assertSame($already, $result['ltms_siigo_access_key']);
     }
 
-    public function test_sanitize_skips_empty_encrypted_field(): void
+    public function test_sanitize_empty_encrypted_field_without_existing_value_stays_empty(): void
     {
-        // When an encrypted field is empty, the class falls through to sanitize_text_field
-        // and returns the key with an empty string value (sanitize_text_field('') = '').
-        Functions\when('sanitize_text_field')->alias(static fn(string $v): string => trim(strip_tags($v)));
+        Functions\when('get_option')->alias(static fn(string $key, mixed $default = null): mixed => $default);
         $result = $this->settings->sanitize_settings(['ltms_siigo_access_key' => '']);
         $this->assertArrayHasKey('ltms_siigo_access_key', $result);
         $this->assertSame('', $result['ltms_siigo_access_key']);
     }
 
+    public function test_sanitize_blank_encrypted_field_preserves_existing_ciphertext(): void
+    {
+        $existing = \LTMS_Core_Security::encrypt('keep-me');
+        Functions\when('get_option')->alias(
+            static fn(string $key, mixed $default = null): mixed => $key === 'ltms_stripe_secret_key' ? $existing : $default
+        );
+
+        $result = $this->settings->sanitize_settings(['ltms_stripe_secret_key' => '']);
+
+        $this->assertSame($existing, $result['ltms_stripe_secret_key']);
+        $this->assertSame('keep-me', \LTMS_Core_Security::decrypt($result['ltms_stripe_secret_key']));
+    }
+
+    public function test_sanitize_blank_encrypted_field_migrates_existing_plaintext(): void
+    {
+        Functions\when('get_option')->alias(
+            static fn(string $key, mixed $default = null): mixed => $key === 'ltms_openpay_mx_priv_key' ? 'legacy-secret' : $default
+        );
+
+        $result = $this->settings->sanitize_settings(['ltms_openpay_mx_priv_key' => '']);
+
+        $this->assertStringStartsWith('v2:', $result['ltms_openpay_mx_priv_key']);
+        $this->assertSame('legacy-secret', \LTMS_Core_Security::decrypt($result['ltms_openpay_mx_priv_key']));
+    }
+
     public function test_sanitize_encrypts_xcover_api_key(): void
     {
         $result = $this->settings->sanitize_settings(['ltms_xcover_api_key' => 'xcover-key-99']);
-        $this->assertStringStartsWith('v1:', $result['ltms_xcover_api_key']);
+        $this->assertStringStartsWith('v2:', $result['ltms_xcover_api_key']);
     }
 
     public function test_sanitize_encrypts_uber_direct_client_secret(): void
     {
         $result = $this->settings->sanitize_settings(['ltms_uber_direct_client_secret' => 'uber-secret']);
-        $this->assertStringStartsWith('v1:', $result['ltms_uber_direct_client_secret']);
+        $this->assertStringStartsWith('v2:', $result['ltms_uber_direct_client_secret']);
     }
 
     // ── SECCIÓN 2: Porcentajes ────────────────────────────────────────────────
@@ -273,7 +287,7 @@ class AdminSettingsTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case
 
         $result = $this->settings->sanitize_settings($input);
 
-        $this->assertStringStartsWith('v1:', $result['ltms_siigo_access_key']);
+        $this->assertStringStartsWith('v2:', $result['ltms_siigo_access_key']);
         $this->assertEqualsWithDelta(0.10, $result['commission_rate'], 0.001);
         $this->assertSame('yes', $result['kyc_enabled']);
         $this->assertSame(50000, $result['min_payout_amount']);
@@ -416,25 +430,25 @@ class AdminSettingsTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case
     public function test_sanitize_encrypts_aveonline_api_key(): void
     {
         $result = $this->settings->sanitize_settings(['ltms_aveonline_clave' => 'ave-key-123']);
-        $this->assertStringStartsWith('v1:', $result['ltms_aveonline_clave']);
+        $this->assertStringStartsWith('v2:', $result['ltms_aveonline_clave']);
     }
 
     public function test_sanitize_encrypts_zapsign_api_token(): void
     {
         $result = $this->settings->sanitize_settings(['ltms_zapsign_api_token' => 'zap-token-abc']);
-        $this->assertStringStartsWith('v1:', $result['ltms_zapsign_api_token']);
+        $this->assertStringStartsWith('v2:', $result['ltms_zapsign_api_token']);
     }
 
     public function test_sanitize_encrypts_tptc_api_key(): void
     {
         $result = $this->settings->sanitize_settings(['ltms_tptc_api_key' => 'tptc-key-007']);
-        $this->assertStringStartsWith('v1:', $result['ltms_tptc_api_key']);
+        $this->assertStringStartsWith('v2:', $result['ltms_tptc_api_key']);
     }
 
     public function test_sanitize_encrypts_heka_api_key(): void
     {
         $result = $this->settings->sanitize_settings(['ltms_heka_api_key' => 'heka-key-999']);
-        $this->assertStringStartsWith('v1:', $result['ltms_heka_api_key']);
+        $this->assertStringStartsWith('v2:', $result['ltms_heka_api_key']);
     }
 
     public function test_sanitize_rate_50_becomes_0_5(): void

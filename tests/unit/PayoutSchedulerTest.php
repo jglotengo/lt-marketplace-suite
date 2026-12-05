@@ -202,7 +202,7 @@ class PayoutSchedulerTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
 
         $result = LTMS_Payout_Scheduler::create_request( 5, 50000.0, 'acct_789' );
 
-        $this->assertTrue( $result['success'] );
+        $this->assertTrue( $result['success'], var_export( $result, true ) );
         $this->assertSame( 99, $result['payout_id'] );
     }
 
@@ -642,9 +642,12 @@ class PayoutSchedulerTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
         $this->assertTrue( $rm->isStatic() );
     }
 
-    public function test_create_request_has_four_parameters(): void {
+    public function test_create_request_has_five_parameters_with_optional_request_id(): void {
         $rm = new ReflectionMethod( LTMS_Payout_Scheduler::class, 'create_request' );
-        $this->assertCount( 4, $rm->getParameters() );
+        $params = $rm->getParameters();
+        $this->assertCount( 5, $params );
+        $this->assertSame( 'request_id', $params[4]->getName() );
+        $this->assertTrue( $params[4]->isOptional() );
     }
 
     public function test_create_request_method_param_has_default(): void {
@@ -661,6 +664,351 @@ class PayoutSchedulerTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
     }
 
     // -----------------------------------------------------------------------
+    // DR2-P0/P1: idempotencia, compensación y liquidación diferida
+    // -----------------------------------------------------------------------
+
+    public function test_duplicate_request_id_returns_existing_without_new_hold_or_insert(): void {
+        LTMS_Core_Config::set( 'ltms_kyc_required_for_payout', 'no' );
+        Functions\when( '__' )->returnArg();
+        Functions\when( 'sanitize_text_field' )->returnArg();
+        Functions\when( 'current_time' )->justReturn( '2026-01-01 00:00:00' );
+
+        $existing = [
+            'id' => 88, 'vendor_id' => 10, 'amount' => '100000.00',
+            'status' => 'pending', 'method' => 'bank_transfer',
+            'bank_account_id' => 'acct_ok', 'external_ref' => '10:req-duplicate',
+        ];
+        $GLOBALS['wpdb'] = $this->make_payout_wpdb(
+            balance: 0.0, // DR2-REVIEW-P1-08: dedup debe ocurrir antes del saldo.
+            payout_row: $existing
+        );
+
+        $result = LTMS_Payout_Scheduler::create_request( 10, 100000.0, 'acct_ok', 'bank_transfer', 'req-duplicate' );
+
+        $this->assertTrue( $result['success'] );
+        $this->assertSame( 88, $result['payout_id'] );
+        $this->assertSame( [], $GLOBALS['wpdb']->updates, 'Un replay no debe ejecutar hold/release/update de wallet.' );
+        $this->assertSame( [], $GLOBALS['wpdb']->inserts, 'Un replay no debe insertar otra solicitud ni movimientos.' );
+    }
+
+    public function test_duplicate_request_id_with_different_payload_is_conflict(): void {
+        LTMS_Core_Config::set( 'ltms_kyc_required_for_payout', 'no' );
+        Functions\when( '__' )->returnArg();
+        Functions\when( 'sanitize_text_field' )->returnArg();
+        $existing = [
+            'id' => 88, 'vendor_id' => 10, 'amount' => '100000.00',
+            'status' => 'pending', 'method' => 'bank_transfer',
+            'bank_account_id' => 'acct_ok', 'external_ref' => '10:req-duplicate',
+        ];
+        $GLOBALS['wpdb'] = $this->make_payout_wpdb( balance: 0.0, payout_row: $existing );
+
+        $result = LTMS_Payout_Scheduler::create_request( 10, 150000.0, 'acct_ok', 'bank_transfer', 'req-duplicate' );
+
+        $this->assertFalse( $result['success'] );
+        $this->assertSame( 0, $result['payout_id'] );
+        $this->assertSame( [], $GLOBALS['wpdb']->inserts );
+    }
+
+    public function test_admin_rejection_followed_by_bank_failure_does_not_release_twice(): void {
+        Functions\when( '__' )->returnArg();
+        Functions\when( 'get_option' )->justReturn( 'no' );
+        Functions\when( 'get_userdata' )->justReturn( false );
+        $payout = [
+            'id' => 15, 'vendor_id' => 20, 'amount' => '150000.00',
+            'status' => 'pending', 'method' => 'bank_transfer', 'bank_account_id' => 'acct_2',
+            'gateway_ref' => 'op_15',
+        ];
+        $GLOBALS['wpdb'] = $this->make_payout_wpdb(
+            balance: 300000.0,
+            payout_row: $payout,
+            balance_pending: 150000.0
+        );
+
+        $this->assertTrue( LTMS_Payout_Scheduler::reject( 15, 'Revisión administrativa', 1 )['success'] );
+        $this->assertTrue( LTMS_Payout_Scheduler::fail( 15, 'Evento bancario tardío', 'op_15' )['success'] );
+
+        $types = array_values( array_map(
+            static fn( array $insert ): string => (string) ( $insert['data']['type'] ?? '' ),
+            array_filter(
+                $GLOBALS['wpdb']->inserts,
+                static fn( array $insert ): bool => str_contains( $insert['table'], 'lt_wallet_transactions' )
+            )
+        ) );
+        $this->assertSame( [ 'release' ], $types, 'DR2-REVIEW-P0-03: rejected admin no habilita otro release bancario.' );
+    }
+
+    public function test_admin_reject_pending_release_retries_once_without_pending_resurrection(): void {
+        Functions\when( '__' )->returnArg();
+        Functions\when( 'get_option' )->justReturn( 'no' );
+        Functions\when( 'get_userdata' )->justReturn( false );
+        $payout = [
+            'id' => 15, 'vendor_id' => 20, 'amount' => '150000.00',
+            'status' => 'pending', 'method' => 'bank_transfer', 'bank_account_id' => 'acct_2',
+            'gateway_ref' => '',
+        ];
+        $GLOBALS['wpdb'] = $this->make_payout_wpdb(
+            balance: 300000.0,
+            payout_row: $payout,
+            balance_pending: 150000.0,
+            fail_next_release: true
+        );
+
+        $this->assertFalse( LTMS_Payout_Scheduler::reject( 15, 'Revisión administrativa', 1 )['success'] );
+        $this->assertSame( 'rejected', $GLOBALS['wpdb']->get_row( 'lt_payout_requests', ARRAY_A )['status'] );
+        $this->assertSame( 'PAYOUT_ADMIN_REJECT_PENDING_RELEASE', $GLOBALS['wpdb']->get_row( 'lt_payout_requests', ARRAY_A )['notes'] );
+
+        $this->assertTrue( LTMS_Payout_Scheduler::reject( 15, 'Revisión administrativa', 1 )['success'] );
+        $this->assertSame( 'PAYOUT_ADMIN_REJECTED', $GLOBALS['wpdb']->get_row( 'lt_payout_requests', ARRAY_A )['notes'] );
+
+        $types = array_values( array_map(
+            static fn( array $insert ): string => (string) ( $insert['data']['type'] ?? '' ),
+            array_filter(
+                $GLOBALS['wpdb']->inserts,
+                static fn( array $insert ): bool => str_contains( $insert['table'], 'lt_wallet_transactions' )
+            )
+        ) );
+        $this->assertSame( [ 'release' ], $types, 'La recuperación admin ejecuta exactamente una liberación.' );
+    }
+
+    public function test_pending_bank_failure_marker_recovers_release_after_crash(): void {
+        Functions\when( '__' )->returnArg();
+        Functions\when( 'current_time' )->justReturn( '2026-01-01 00:00:00' );
+        $payout = [
+            'id' => 16, 'vendor_id' => 20, 'amount' => '150000.00',
+            'status' => 'processing', 'method' => 'openpay', 'gateway_ref' => 'op_16',
+            'notes' => '', 'rejection_reason' => null,
+        ];
+        $GLOBALS['wpdb'] = $this->make_payout_wpdb(
+            balance: 0.0,
+            payout_row: $payout,
+            balance_pending: 150000.0,
+            fail_next_release: true
+        );
+
+        $this->assertFalse( LTMS_Payout_Scheduler::fail( 16, 'Timeout bancario', 'op_16' )['success'] );
+        $this->assertSame( 'rejected', $GLOBALS['wpdb']->get_row( 'lt_payout_requests', ARRAY_A )['status'] );
+        $this->assertSame( 'PAYOUT_BANK_FAILURE_PENDING_RELEASE', $GLOBALS['wpdb']->get_row( 'lt_payout_requests', ARRAY_A )['notes'] );
+
+        $this->assertTrue( LTMS_Payout_Scheduler::fail( 16, 'Timeout bancario', 'op_16' )['success'] );
+
+        $types = array_values( array_map(
+            static fn( array $insert ): string => (string) ( $insert['data']['type'] ?? '' ),
+            array_filter(
+                $GLOBALS['wpdb']->inserts,
+                static fn( array $insert ): bool => str_contains( $insert['table'], 'lt_wallet_transactions' )
+            )
+        ) );
+        $this->assertSame( [ 'release' ], $types, 'El crash entre claim y release permite una única recuperación.' );
+        $this->assertSame( 'PAYOUT_BANK_FAILURE_COMPENSATED', $GLOBALS['wpdb']->get_row( 'lt_payout_requests', ARRAY_A )['notes'] );
+    }
+
+    public function test_openpay_timeout_stays_processing_without_reset_or_wallet_release(): void {
+        LTMS_Core_Config::set( 'ltms_kyc_required_for_payout', 'no' );
+        LTMS_Core_Config::set( 'ltms_openpay_merchant_id', 'merchant_test' );
+        LTMS_Core_Config::set( 'ltms_openpay_private_key', 'private_test' );
+        LTMS_Core_Config::set( 'ltms_api_max_retries', 1 );
+        LTMS_Api_Factory::reset_all();
+
+        Functions\when( '__' )->returnArg();
+        Functions\when( 'sanitize_text_field' )->returnArg();
+        Functions\when( 'current_time' )->justReturn( '2026-01-01 00:00:00' );
+        Functions\when( 'get_userdata' )->justReturn( null );
+        Functions\when( 'get_user_meta' )->alias(
+            static fn( $uid, $key, $single = true ) => match( $key ) {
+                'ltms_bank_account_number', 'ltms_kyc_bank_account' => '12345678901',
+                'ltms_bank_code' => '123',
+                'ltms_bank_account_holder', 'ltms_kyc_bank_rep_legal' => 'Vendor Test',
+                default => 'approved',
+            }
+        );
+        Functions\when( 'wp_remote_request' )->justReturn( new \WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out' ) );
+
+        $payout = [
+            'id' => 17, 'vendor_id' => 10, 'amount' => '100000.00', 'net_amount' => '96000.00',
+            'status' => 'pending', 'method' => 'openpay', 'gateway_ref' => '', 'notes' => '',
+        ];
+        $GLOBALS['wpdb'] = $this->make_payout_wpdb(
+            balance: 400000.0,
+            balance_pending: 100000.0,
+            payout_row: $payout
+        );
+
+        $result = LTMS_Payout_Scheduler::approve( 17, 1 );
+
+        $this->assertFalse( $result['success'] );
+        $this->assertStringContainsString( 'No pudimos confirmar el resultado', $result['message'] );
+        $this->assertSame( 'processing', $GLOBALS['wpdb']->get_row( 'lt_payout_requests', ARRAY_A )['status'] );
+        $this->assertSame( [], array_values( array_filter(
+            $GLOBALS['wpdb']->updates,
+            static fn( array $update ): bool => str_contains( $update['table'], 'lt_vendor_wallets' )
+        ) ) );
+        $this->assertSame( [], array_values( array_filter(
+            $GLOBALS['wpdb']->queries,
+            static fn( string $query ): bool => str_contains( $query, "status = 'pending'" )
+        ) ), 'Timeout jamás debe volver la fila a pending para otro desembolso.' );
+    }
+
+    public function test_insert_failure_rolls_back_without_compensating_release_or_credit(): void {
+        LTMS_Core_Config::set( 'ltms_kyc_required_for_payout', 'no' );
+        Functions\when( '__' )->returnArg();
+        Functions\when( 'sanitize_text_field' )->returnArg();
+        Functions\when( 'current_time' )->justReturn( '2026-01-01 00:00:00' );
+
+        $GLOBALS['wpdb'] = $this->make_payout_wpdb(
+            balance: 500000.0,
+            balance_pending: 100000.0,
+            fail_payout_insert: true
+        );
+
+        $result = LTMS_Payout_Scheduler::create_request( 10, 100000.0, 'acct_ok' );
+
+        $this->assertFalse( $result['success'] );
+        $types = array_values( array_map(
+            static fn( array $insert ): string => (string) ( $insert['data']['type'] ?? '' ),
+            array_filter(
+                $GLOBALS['wpdb']->inserts,
+                static fn( array $insert ): bool => str_contains( $insert['table'], 'lt_wallet_transactions' )
+            )
+        ) );
+        $this->assertContains( 'hold', $types );
+        $this->assertNotContains( 'release', $types, 'DR2-REVIEW-P1-04: el ROLLBACK revierte el hold; no hay release independiente.' );
+        $this->assertNotContains( 'credit', $types, 'La compensación no puede fabricar un crédito nuevo.' );
+        $this->assertContains( 'ROLLBACK', $GLOBALS['wpdb']->queries );
+        $this->assertNotContains( 'COMMIT', $GLOBALS['wpdb']->queries );
+    }
+
+    public function test_manual_complete_accepts_actual_bank_reference(): void {
+        Functions\when( '__' )->returnArg();
+        Functions\when( 'sanitize_text_field' )->returnArg();
+        Functions\when( 'current_time' )->justReturn( '2026-01-01 00:00:00' );
+        Functions\when( 'get_userdata' )->justReturn( null );
+        Functions\when( 'get_option' )->justReturn( 'no' );
+
+        $payout = [
+            'id' => 9, 'vendor_id' => 10, 'amount' => '100000.00', 'net_amount' => '100000.00',
+            'status' => 'processing', 'method' => 'bank_transfer', 'gateway_ref' => 'MAN-OLD',
+            'notes' => '',
+        ];
+        $GLOBALS['wpdb'] = $this->make_payout_wpdb(
+            balance: 200000.0,
+            balance_pending: 100000.0,
+            payout_row: $payout
+        );
+
+        $result = LTMS_Payout_Scheduler::complete( 9, 1, 'BANK-TRX-123' );
+
+        $this->assertTrue( $result['success'], var_export( $result, true ) );
+        $this->assertSame( 'BANK-TRX-123', $GLOBALS['wpdb']->get_row( 'lt_payout_requests', ARRAY_A )['gateway_ref'] );
+        $this->assertSame( 'completed', $GLOBALS['wpdb']->get_row( 'lt_payout_requests', ARRAY_A )['status'] );
+    }
+
+    public function test_failed_payout_releases_hold_and_marks_rejected_without_payout_debit(): void {
+        Functions\when( '__' )->returnArg();
+        Functions\when( 'sanitize_text_field' )->returnArg();
+        Functions\when( 'current_time' )->justReturn( '2026-01-01 00:00:00' );
+
+        $payout = [
+            'id' => 7, 'vendor_id' => 10, 'amount' => '80.00', 'net_amount' => '80.00',
+            'status' => 'processing', 'method' => 'openpay', 'gateway_ref' => 'op_1',
+            'rejection_reason' => null,
+        ];
+        $GLOBALS['wpdb'] = $this->make_payout_wpdb(
+            balance: 20.0,
+            balance_pending: 80.0,
+            payout_row: $payout
+        );
+
+        $result = LTMS_Payout_Scheduler::fail( 7, 'Cuenta destino rechazada', 'op_1' );
+
+        $this->assertTrue( $result['success'], var_export( $result, true ) );
+        $this->assertSame( 'rejected', $GLOBALS['wpdb']->get_row( 'lt_payout_requests', ARRAY_A )['status'] );
+        $types = array_values( array_map(
+            static fn( array $insert ): string => (string) ( $insert['data']['type'] ?? '' ),
+            array_filter(
+                $GLOBALS['wpdb']->inserts,
+                static fn( array $insert ): bool => str_contains( $insert['table'], 'lt_wallet_transactions' )
+            )
+        ) );
+        $this->assertContains( 'release', $types );
+        $this->assertNotContains( 'payout', $types, 'Un fallo bancario terminal no debe debitar el payout.' );
+    }
+
+    public function test_gateway_ref_persistence_failure_stops_before_wallet_operations(): void {
+        LTMS_Core_Config::set( 'ltms_kyc_required_for_payout', 'no' );
+        Functions\when( '__' )->returnArg();
+        Functions\when( 'sanitize_text_field' )->returnArg();
+        Functions\when( 'current_time' )->justReturn( '2026-01-01 00:00:00' );
+        Functions\when( 'get_userdata' )->justReturn( null );
+        Functions\when( 'get_user_meta' )->justReturn( 'approved' );
+        Functions\stubs( [
+            'get_option' => static fn( $k, $d = null ) => ( 'admin_email' === $k ? 'admin@ltms.test' : $d ),
+            'wp_mail'    => static fn( ...$args ) => true,
+            'admin_url'  => static fn( $p = '' ) => 'https://ltms.test/wp-admin/' . $p,
+        ] );
+
+        $payout = [
+            'id' => 9, 'vendor_id' => 10, 'amount' => '100000.00', 'net_amount' => '100000.00',
+            'status' => 'pending', 'method' => 'bank_transfer', 'gateway_ref' => '', 'notes' => '',
+        ];
+        $GLOBALS['wpdb'] = $this->make_payout_wpdb(
+            balance: 400000.0,
+            balance_pending: 100000.0,
+            payout_row: $payout,
+            fail_gateway_ref_update: true
+        );
+
+        $result = LTMS_Payout_Scheduler::approve( 9, 1 );
+
+        $this->assertFalse( $result['success'] );
+        $wallet_updates = array_values( array_filter(
+            $GLOBALS['wpdb']->updates,
+            static fn( array $update ): bool => str_contains( $update['table'], 'lt_vendor_wallets' )
+        ) );
+        $this->assertSame( [], $wallet_updates, 'Sin gateway_ref durable no debe tocarse wallet ni liberarse el hold.' );
+        $this->assertStringContainsString( 'no se pudo guardar su referencia', $result['message'] );
+    }
+
+    public function test_reject_atomic_claim_precedes_wallet_release(): void {
+        Functions\when( '__' )->returnArg();
+        Functions\when( 'get_option' )->justReturn( 'no' );
+        Functions\when( 'get_userdata' )->justReturn( false );
+        $payout = [
+            'id' => 15, 'vendor_id' => 20, 'amount' => '150000.00',
+            'status' => 'pending', 'method' => 'bank_transfer', 'bank_account_id' => 'acct_2',
+        ];
+        $GLOBALS['wpdb'] = $this->make_payout_wpdb(
+            balance: 300000.0,
+            payout_row: $payout,
+            balance_pending: 150000.0
+        );
+
+        $this->assertTrue( LTMS_Payout_Scheduler::reject( 15, 'Validación fallida', 1 )['success'] );
+
+        $claim_index  = null;
+        $wallet_index = null;
+        foreach ( $GLOBALS['wpdb']->updates as $index => $update ) {
+            if ( $claim_index === null && str_contains( $update['table'], 'lt_payout_requests' ) && ( $update['data']['status'] ?? '' ) === 'rejected' ) {
+                $claim_index = $index;
+            }
+            if ( $wallet_index === null && str_contains( $update['table'], 'lt_vendor_wallets' ) ) {
+                $wallet_index = $index;
+            }
+        }
+        $this->assertNotNull( $claim_index );
+        $this->assertNotNull( $wallet_index );
+        $this->assertLessThan( $wallet_index, $claim_index, 'DR2-P0-03: rejected debe ganar antes de liberar fondos.' );
+    }
+
+    public function test_retryable_gateway_failure_has_no_legacy_release_path(): void {
+        $source = file_get_contents( dirname( __DIR__, 2 ) . '/includes/business/class-ltms-payout-scheduler.php' );
+        $this->assertStringNotContainsString(
+            'payout_release_fail_',
+            $source,
+            'Un fallo previo a aceptación debe conservar el hold para el retry; solo fail() compensa el fallo bancario terminal.'
+        );
+    }
+
+    // -----------------------------------------------------------------------
     // Helper: stub de $wpdb para Payout
     // -----------------------------------------------------------------------
 
@@ -673,13 +1021,18 @@ class PayoutSchedulerTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
         int     $insert_id       = 1,
         array   $results         = [],
         ?array  $payout_row      = null,
-        float   $balance_pending = 0.0
+        float   $balance_pending = 0.0,
+        bool    $fail_payout_insert = false,
+        bool    $fail_gateway_ref_update = false,
+        bool    $fail_next_release = false
     ): object {
-        return new class( $balance, $pending_count, $insert_id, $results, $payout_row, $balance_pending ) {
+        return new class( $balance, $pending_count, $insert_id, $results, $payout_row, $balance_pending, $fail_payout_insert, $fail_gateway_ref_update, $fail_next_release ) {
             public string $prefix     = 'wp_';
             public string $last_error = '';
             public mixed  $last_result = null;
             public array  $updates     = [];
+            public array  $inserts     = [];
+            public array  $queries     = [];
 
             public function __construct(
                 private float   $balance,
@@ -687,7 +1040,10 @@ class PayoutSchedulerTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
                 public int      $insert_id,
                 private array   $results,
                 private ?array  $payout_row,
-                private float   $balance_pending
+                private float   $balance_pending,
+                private bool    $fail_payout_insert,
+                private bool    $fail_gateway_ref_update,
+                private bool    $fail_next_release
             ) {}
 
             public function get_row( mixed $q = null, string $output = 'OBJECT', int $y = 0 ): mixed {
@@ -715,6 +1071,9 @@ class PayoutSchedulerTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
             }
 
             public function get_var( mixed $q = null ): mixed {
+                if ( is_string( $q ) && str_contains( $q, 'GET_LOCK' ) ) {
+                    return 1;
+                }
                 // KYC-AUDIT3: la query de expiración de KYC (vendor_has_approved_kyc)
                 // debe responder "sin fila vencida" — antes get_var devolvía
                 // pending_count para TODO, y el nuevo gate leía un número truthy
@@ -730,9 +1089,28 @@ class PayoutSchedulerTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
             }
 
             public function prepare( string $q, mixed ...$args ): string { return $q; }
-            public function query( string $q ): int|bool { return true; }
-            public function insert( string $t, array $d, mixed $f = null ): int|bool { return 1; }
+            public function query( string $q ): int|bool {
+                $this->queries[] = $q;
+                return true;
+            }
+            public function insert( string $t, array $d, mixed $f = null ): int|bool {
+                $this->inserts[] = [ 'table' => $t, 'data' => $d ];
+                if ( str_contains( $t, 'lt_payout_requests' ) && $this->fail_payout_insert ) {
+                    return false;
+                }
+                return 1;
+            }
             public function update( string $t, array $d, array $w, mixed $f = null, mixed $wf = null ): int|bool {
+                if ( $this->fail_next_release && str_contains( $t, 'lt_vendor_wallets' ) && (float) ( $d['balance_pending'] ?? $this->balance_pending ) < $this->balance_pending ) {
+                    $this->fail_next_release = false;
+                    return false;
+                }
+                if ( $this->fail_gateway_ref_update && array_keys( $d ) === [ 'gateway_ref' ] ) {
+                    return false;
+                }
+                if ( str_contains( $t, 'lt_payout_requests' ) && $this->payout_row !== null ) {
+                    $this->payout_row = array_merge( $this->payout_row, $d );
+                }
                 $this->updates[] = [ 'table' => $t, 'data' => $d, 'where' => $w ];
                 return 1;
             }
@@ -787,7 +1165,7 @@ class PayoutSchedulerTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
     // FIN-SEAM-01 / FIN-ACC-01 (FIN-E2E 2026-11-27)
     // -----------------------------------------------------------------------
 
-    public function test_approve_completes_with_insufficient_balance_after_clawback(): void {
+    public function test_approve_defers_and_complete_settles_with_insufficient_balance_after_clawback(): void {
         // Escenario FIN-SEAM-01: payout pendiente (hold 80 en balance_pending) +
         // clawback de refund que dejó el balance en -60… el approve ANTES lanzaba
         // "Saldo insuficiente" en el debit (Wallet::debit regular) y el payout
@@ -820,7 +1198,11 @@ class PayoutSchedulerTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
 
         $result = LTMS_Payout_Scheduler::approve( 7, 1 );
 
-        $this->assertTrue( $result['success'], 'FIN-SEAM-01: el approve debe completarse aunque el clawback dejó el saldo insuficiente (el gateway YA pagó).' );
+        $this->assertTrue( $result['success'] );
+        $this->assertSame( [], array_values( array_filter( $GLOBALS['wpdb']->updates, fn( $u ) => str_contains( (string) $u['table'], 'lt_vendor_wallets' ) ) ), 'DR2-P0-04: approve solo inicia; no toca wallet antes de confirmación.' );
+
+        $result = LTMS_Payout_Scheduler::complete( 7, 1 );
+        $this->assertTrue( $result['success'], 'La confirmación debe liquidar aunque el clawback dejó el saldo insuficiente (el banco YA pagó).' );
 
         // El débito dejó el saldo en -60 (20 + 80 release - 80 debit).
         $wallet_updates = array_values( array_filter( $GLOBALS['wpdb']->updates, fn( $u ) => str_contains( (string) $u['table'], 'lt_vendor_wallets' ) ) );

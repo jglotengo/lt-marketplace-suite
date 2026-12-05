@@ -49,6 +49,9 @@ class LTMS_TPTC_Listener {
         if ( ! $order instanceof WC_Order ) {
             return;
         }
+        if ( ! LTMS_Order_Paid_Listener::should_process_paid_order( $order ) ) {
+            return; // DR2-P1-03
+        }
 
         // Solo pedidos con vendor LTMS
         $vendor_id = (int) $order->get_meta( '_ltms_vendor_id' );

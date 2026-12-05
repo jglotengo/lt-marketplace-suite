@@ -166,8 +166,15 @@ $nonce = wp_create_nonce( 'ltms_admin_nonce' );
                                 data-nonce="<?php echo esc_attr( $nonce ); ?>">
                             ✗ Rechazar
                         </button>
+                        <?php elseif ( $payout['status'] === 'processing' && $payout['method'] === 'bank_transfer' ) : ?>
+                        <button type="button"
+                                class="ltms-btn ltms-btn-success ltms-btn-sm ltms-complete-payout"
+                                data-payout-id="<?php echo esc_attr( $payout['id'] ); ?>"
+                                data-nonce="<?php echo esc_attr( $nonce ); ?>">
+                            ✓ Confirmar transferencia
+                        </button>
                         <?php else : ?>
-                        <span style="color:#888;font-size:0.8rem">Procesado</span>
+                        <span style="color:#888;font-size:0.8rem"><?php echo $payout['status'] === 'processing' ? 'Esperando confirmación' : 'Procesado'; ?></span>
                         <?php endif; ?>
                     </td>
                 </tr>
@@ -209,6 +216,20 @@ $nonce = wp_create_nonce( 'ltms_admin_nonce' );
             <button type="button" id="ltms-approve-confirm"
                     class="ltms-btn ltms-btn-success ltms-btn-sm"
                     data-payout-id="" data-nonce="">Confirmar Aprobación</button>
+        </div>
+    </div>
+</div>
+
+<!-- DR2-P0-04: Confirmación explícita de transferencia manual -->
+<div id="ltms-complete-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:99999;align-items:center;justify-content:center;">
+    <div style="background:#fff;border-radius:8px;padding:28px;width:460px;max-width:95vw;box-shadow:0 8px 32px rgba(0,0,0,.2);">
+        <h3 style="margin:0 0 16px">Confirmar transferencia #<span id="ltms-complete-payout-id"></span></h3>
+        <p style="margin:0 0 12px;color:#555">Confirma únicamente después de verificar el abono bancario. Esta acción debitará la billetera y marcará el retiro como completado.</p>
+        <label for="ltms-complete-gateway-ref" style="display:block;margin-bottom:6px;font-weight:600">Referencia bancaria (opcional)</label>
+        <input type="text" id="ltms-complete-gateway-ref" maxlength="255" style="width:100%;box-sizing:border-box;margin-bottom:16px">
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+            <button type="button" id="ltms-complete-cancel" class="ltms-btn ltms-btn-outline ltms-btn-sm">Cancelar</button>
+            <button type="button" id="ltms-complete-confirm" class="ltms-btn ltms-btn-success ltms-btn-sm" data-payout-id="" data-nonce="">Confirmar abono</button>
         </div>
     </div>
 </div>
@@ -321,11 +342,14 @@ if ( typeof window.ltmsHttpFailReason !== 'function' ) {
             if ( res.success ) {
                 if ( $origBtn.length ) {
                     $origBtn.closest('tr').find('.ltms-actions')
-                        .html('<span style="color:green;font-weight:600">✓ Aprobado</span>');
+                        .html('<span style="color:#2271b1;font-weight:600">Esperando confirmación</span>');
                     $origBtn.closest('tr').find('.ltms-badge')
-                        .removeClass().addClass('ltms-badge ltms-badge-success').text('Aprobado');
+                        .removeClass().addClass('ltms-badge ltms-badge-info').text('Procesando');
                 }
-                ltmsNotify('success', 'Retiro #' + payoutId + ' aprobado correctamente.');
+                // DR2-P0-04: aprobado no significa completado; recargar habilita
+                // la acción "Confirmar transferencia" para el método manual.
+                ltmsNotify('success', ( res.data && res.data.message ) ? res.data.message : 'Desembolso iniciado; pendiente de confirmación.');
+                setTimeout(function(){ window.location.reload(); }, 500);
             } else {
                 // v2.9.188 ADMIN-PAYOUT-AUDIT-RE FIX: mostrar mensaje real del scheduler
                 // (res.message o res.data.message) en lugar de "Error al aprobar." sin contexto.
@@ -340,10 +364,56 @@ if ( typeof window.ltmsHttpFailReason !== 'function' ) {
         });
     });
 
+    // DR2-P0-04: confirmación de transferencia manual ya verificada.
+    $(document).on('click', '.ltms-complete-payout', function(){
+        var payoutId = $(this).data('payout-id');
+        var nonce    = $(this).data('nonce');
+        $('#ltms-complete-payout-id').text(payoutId);
+        $('#ltms-complete-gateway-ref').val('');
+        $('#ltms-complete-confirm').data('payout-id', payoutId).data('nonce', nonce);
+        $('#ltms-complete-modal').css('display', 'flex');
+    });
+
+    $('#ltms-complete-cancel').on('click', function(){
+        $('#ltms-complete-modal').hide();
+    });
+
+    $('#ltms-complete-modal').on('click', function(e){
+        if ( $(e.target).is('#ltms-complete-modal') ) $(this).hide();
+    });
+
+    $('#ltms-complete-confirm').on('click', function(){
+        var $btn     = $(this);
+        var payoutId = $btn.data('payout-id');
+        $btn.prop('disabled', true).text('Liquidando…');
+
+        $.post(ajaxurl, {
+            action:      'ltms_complete_payout',
+            nonce:       $btn.data('nonce'),
+            payout_id:   payoutId,
+            gateway_ref: $('#ltms-complete-gateway-ref').val()
+        })
+        .done(function(res){
+            $btn.prop('disabled', false).text('Confirmar abono');
+            if ( res.success ) {
+                $('#ltms-complete-modal').hide();
+                ltmsNotify('success', ( res.data && res.data.message ) ? res.data.message : 'Retiro completado.');
+                setTimeout(function(){ window.location.reload(); }, 500);
+            } else {
+                var msg = ( res && res.message ) ? res.message : ( res && res.data && res.data.message ? res.data.message : 'No se pudo completar.' );
+                ltmsNotify('error', msg);
+            }
+        })
+        .fail(function(jqXHR){
+            $btn.prop('disabled', false).text('Confirmar abono');
+            ltmsNotify('error', window.ltmsHttpFailReason( jqXHR ) );
+        });
+    });
+
     // v2.9.115 P2-1: ESC closes any open modal.
     $(document).on('keydown', function(e){
         if ( e.key === 'Escape' ) {
-            $('#ltms-approve-modal, #ltms-reject-modal').hide();
+            $('#ltms-approve-modal, #ltms-complete-modal, #ltms-reject-modal').hide();
         }
     });
 

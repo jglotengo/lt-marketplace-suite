@@ -106,7 +106,7 @@ class SecurityTest extends TestCase
         $result = \LTMS_Core_Security::encrypt('test');
         $parts  = explode(':', $result, 3);
         $this->assertCount(3, $parts);
-        $this->assertSame('v1', $parts[0]);
+        $this->assertSame('v2', $parts[0]);
     }
 
     public function test_encrypt_empty_string_returns_empty(): void

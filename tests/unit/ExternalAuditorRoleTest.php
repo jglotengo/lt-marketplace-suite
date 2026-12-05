@@ -32,6 +32,7 @@ class ExternalAuditorRoleTest extends TestCase
         Monkey\setUp();
 
         Functions\stubs([
+            'get_option'          => static fn(string $key, mixed $default = false): mixed => $default,
             'sanitize_text_field' => static fn(string $s): string => $s,
             'current_user_can'    => static fn(): bool => false,
             'update_user_meta'    => static fn(): bool => true,
@@ -219,7 +220,6 @@ class ExternalAuditorRoleTest extends TestCase
         $this->assertTrue( $called, 'update_user_meta debe llamarse para usuario con rol auditor' );
 
         \LTMS_Core_Config::flush_cache();
-        Functions\stubs(['get_option' => static fn($k, $d = false) => $d]);
     }
 
     /** enforce_2fa con 2FA='yes' establece el meta como false (sin verificar) */
@@ -246,7 +246,6 @@ class ExternalAuditorRoleTest extends TestCase
         $this->assertFalse( $capturedValue );
 
         \LTMS_Core_Config::flush_cache();
-        Functions\stubs(['get_option' => static fn($k, $d = false) => $d]);
     }
 
     /** enforce_2fa con 2FA='no' no llama update_user_meta */
@@ -271,7 +270,6 @@ class ExternalAuditorRoleTest extends TestCase
         $this->assertFalse( $called );
 
         \LTMS_Core_Config::flush_cache();
-        Functions\stubs(['get_option' => static fn($k, $d = false) => $d]);
     }
 
     // ════════════════════════════════════════════════════════════════════════

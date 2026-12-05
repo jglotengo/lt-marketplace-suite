@@ -428,6 +428,9 @@ class AuditCiclo14P1FixesTest extends LTMS_Unit_Test_Case {
         $partner_prop = $ref->getProperty( 'partner_code' );
         $partner_prop->setAccessible( true );
         $partner_prop->setValue( $client, 'legit_partner' );
+        $api_key_prop = $ref->getProperty( 'api_key' );
+        $api_key_prop->setAccessible( true );
+        $api_key_prop->setValue( $client, '' );
 
         // Set url base (necesario para perform_request del abstract).
         $parent = $ref->getParentClass();

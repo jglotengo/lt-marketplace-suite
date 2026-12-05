@@ -23,6 +23,12 @@ class LTMS_Redi_Order_Listener {
         $order = wc_get_order( $order_id );
         if ( ! $order ) return;
 
+        // DR2-P1-03: Completed manual no certifica pago salvo política offline.
+        if ( ! LTMS_Order_Paid_Listener::should_process_paid_order( $order ) ) {
+            LTMS_Core_Logger::critical( 'REDI_UNPAID_ORDER_BLOCKED', sprintf( 'Pedido ReDi #%d completed sin pago confirmado; split y stock bloqueados.', $order_id ) );
+            return;
+        }
+
         if ( ! class_exists( 'LTMS_Business_Redi_Manager' ) ) return;
 
         $redi_items = LTMS_Business_Redi_Manager::detect_redi_items( $order );
@@ -372,21 +378,92 @@ class LTMS_Redi_Order_Listener {
                 $order, [], '', false, 'reseller' );
         }
 
-        // Restore origin stock
-        if ( class_exists( 'LTMS_Business_Redi_Manager' ) ) {
-            foreach ( $order->get_items() as $item ) {
-                $pid = $item->get_product_id();
-                if ( LTMS_Business_Redi_Manager::is_redi_product( $pid ) ) {
-                    $origin_pid = LTMS_Business_Redi_Manager::get_origin_product_id( $pid );
-                    if ( $origin_pid ) {
-                        $origin_product = wc_get_product( $origin_pid );
-                        if ( $origin_product && $origin_product->managing_stock() ) {
-                            $origin_product->set_stock_quantity( $origin_product->get_stock_quantity() + $item->get_quantity() );
-                            $origin_product->save();
+        // DR2-P1-04: serializar workers por pedido. El precheck/add_post_meta
+        // anterior no era atómico sin UNIQUE(post_id, meta_key) y consumía el
+        // claim antes de guardar el stock. El marcador se confirma en la misma
+        // transacción, solo después de guardar todos los productos.
+        $lock_name = 'ltms_redi_stock_restore_' . $order_id;
+        $lock      = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 10)', $lock_name ) );
+        if ( (int) $lock !== 1 ) {
+            LTMS_Core_Logger::critical(
+                'REDI_STOCK_RESTORE_LOCK_FAILED',
+                sprintf( 'No se pudo bloquear la restauración de stock ReDi para order #%d.', $order_id )
+            );
+            return;
+        }
+
+        $transaction = false;
+        try {
+            $already_restored = $wpdb->get_var( $wpdb->prepare(
+                "SELECT MAX(CASE WHEN meta_value = '1' THEN 1 ELSE 0 END) FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s",
+                $order_id,
+                '_ltms_redi_stock_restored'
+            ) );
+            if ( (int) $already_restored === 1 ) {
+                return;
+            }
+
+            if ( $wpdb->query( 'START TRANSACTION' ) === false ) {
+                throw new \RuntimeException( 'No se pudo iniciar la transacción de stock ReDi.' );
+            }
+            $transaction = true;
+
+            if ( class_exists( 'LTMS_Business_Redi_Manager' ) ) {
+                foreach ( $order->get_items() as $item ) {
+                    $pid = $item->get_product_id();
+                    if ( LTMS_Business_Redi_Manager::is_redi_product( $pid ) ) {
+                        $origin_pid = LTMS_Business_Redi_Manager::get_origin_product_id( $pid );
+                        if ( $origin_pid ) {
+                            $origin_product = wc_get_product( $origin_pid );
+                            if ( $origin_product && $origin_product->managing_stock() ) {
+                                $origin_product->set_stock_quantity( $origin_product->get_stock_quantity() + $item->get_quantity() );
+                                if ( $origin_product->save() === false ) {
+                                    throw new \RuntimeException( "Fallo guardando stock del producto origen #{$origin_pid}." );
+                                }
+                            }
                         }
                     }
                 }
             }
+
+            $marker_id = $wpdb->get_var( $wpdb->prepare(
+                "SELECT MIN(meta_id) FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s",
+                $order_id,
+                '_ltms_redi_stock_restored'
+            ) );
+            if ( $marker_id ) {
+                $marker_result = $wpdb->update(
+                    $wpdb->postmeta,
+                    [ 'meta_value' => '1' ],
+                    [ 'meta_id' => (int) $marker_id ],
+                    [ '%s' ],
+                    [ '%d' ]
+                );
+            } else {
+                $marker_result = $wpdb->insert(
+                    $wpdb->postmeta,
+                    [ 'post_id' => $order_id, 'meta_key' => '_ltms_redi_stock_restored', 'meta_value' => '1' ],
+                    [ '%d', '%s', '%s' ]
+                );
+            }
+            if ( $marker_result === false ) {
+                throw new \RuntimeException( 'No se pudo confirmar el marcador de stock ReDi: ' . $wpdb->last_error );
+            }
+            if ( $wpdb->query( 'COMMIT' ) === false ) {
+                throw new \RuntimeException( 'No se pudo confirmar la transacción de stock ReDi.' );
+            }
+            $transaction = false;
+        } catch ( \Throwable $e ) {
+            if ( $transaction ) {
+                $wpdb->query( 'ROLLBACK' );
+            }
+            LTMS_Core_Logger::critical(
+                'REDI_STOCK_RESTORE_FAILED',
+                sprintf( 'Restauración de stock ReDi abortada para order #%d; el marcador no queda consumido: %s', $order_id, $e->getMessage() )
+            );
+            return;
+        } finally {
+            $wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock_name ) );
         }
 
         LTMS_Core_Logger::info( 'REDI_ORDER_REVERSED', sprintf( 'ReDi reversed for order #%d', $order_id ) );

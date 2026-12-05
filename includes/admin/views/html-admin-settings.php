@@ -287,7 +287,7 @@ function ltms_render_generic_settings_section( string $tab, array $tab_labels = 
         }
 
         // No mostrar contraseñas cifradas en texto plano
-        if ( ( $field['type'] ?? '' ) === 'password' && strpos( $value, 'v1:' ) === 0 ) {
+        if ( ( $field['type'] ?? '' ) === 'password' && is_string( $value ) && preg_match( '/^v[12]:/', $value ) ) {
             $value = '';
             $field['placeholder'] = __( "(guardado — dejar vacío para mantener)", "ltms" );
         }

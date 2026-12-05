@@ -86,8 +86,8 @@ class LTMS_Deprisa_Devoluciones {
         // en vez de LTMS_Deprisa_API (clase duplicada que causaba Fatal Error).
         $username = get_option( 'ltms_deprisa_username', '' );
         $password_raw = get_option( 'ltms_deprisa_password', '' );
-        $password = ( str_starts_with( $password_raw, 'v1:' ) && class_exists( 'LTMS_Core_Security' ) )
-            ? LTMS_Core_Security::decrypt( $password_raw ) : $password_raw;
+        $password = class_exists( 'LTMS_Core_Security' )
+            ? LTMS_Core_Security::maybe_decrypt( $password_raw ) : $password_raw;
         $sandbox = (bool) get_option( 'ltms_deprisa_sandbox', true );
         $api = new LTMS_Api_Deprisa( $username, $password, $sandbox );
         $payload = $api->build_devolucion_payload( $datos_pedido_original, $motivo );
@@ -277,8 +277,8 @@ class LTMS_Deprisa_Devoluciones {
                 // Re-use credentials from the create path above.
                 $username_d = get_option( 'ltms_deprisa_username', '' );
                 $password_raw_d = get_option( 'ltms_deprisa_password', '' );
-                $password_d = ( str_starts_with( $password_raw_d, 'v1:' ) && class_exists( 'LTMS_Core_Security' ) )
-                    ? LTMS_Core_Security::decrypt( $password_raw_d ) : $password_raw_d;
+                $password_d = class_exists( 'LTMS_Core_Security' )
+                    ? LTMS_Core_Security::maybe_decrypt( $password_raw_d ) : $password_raw_d;
                 $sandbox_d = (bool) get_option( 'ltms_deprisa_sandbox', true );
                 $api = new LTMS_Api_Deprisa( $username_d, $password_d, $sandbox_d );
                 $motivo_api = $dev['motivo'] ?? 'Cancelación administrativa';

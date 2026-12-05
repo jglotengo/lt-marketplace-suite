@@ -36,6 +36,7 @@ class AbstractApiClientTest extends TestCase
         Monkey\setUp();
 
         Functions\stubs([
+            'get_option'          => static fn(string $key, mixed $default = null): mixed => $default,
             'sanitize_text_field' => static fn(string $s): string => $s,
             // EXCMSG-FIX (AUDIT-EXCMSG-API-001): health_check usa esc_html($e->getMessage())
             'esc_html'            => static fn(string $s): string => $s,
@@ -207,10 +208,10 @@ class AbstractApiClientTest extends TestCase
         $this->assertSame('Juan Pérez', $result['customer_name']);
     }
 
-    public function test_preserves_email(): void
+    public function test_redacts_email_as_response_side_pii(): void
     {
         $result = $this->client->publicRedact(['email' => 'juan@example.com']);
-        $this->assertSame('juan@example.com', $result['email']);
+        $this->assertSame('[REDACTED]', $result['email']);
     }
 
     // ════════════════════════════════════════════════════════════════════════
@@ -337,10 +338,10 @@ class AbstractApiClientTest extends TestCase
         $this->assertSame('Service unavailable', $result);
     }
 
-    public function test_extract_fallback_to_http_error_when_no_known_key(): void
+    public function test_extract_fallback_includes_short_response_body_for_diagnostics(): void
     {
         $result = $this->client->publicExtractError(['code' => 'ERR_001', 'data' => []], 400);
-        $this->assertSame('HTTP Error 400', $result);
+        $this->assertSame('HTTP Error 400: {"code":"ERR_001","data":[]}', $result);
     }
 
     public function test_extract_fallback_with_empty_response(): void
@@ -349,11 +350,10 @@ class AbstractApiClientTest extends TestCase
         $this->assertSame('HTTP Error 500', $result);
     }
 
-    public function test_extract_ignores_non_string_values(): void
+    public function test_extract_flattens_array_error_messages(): void
     {
-        // 'message' existe pero no es string — no debe usarse
         $result = $this->client->publicExtractError(['message' => ['nested' => 'error']], 400);
-        $this->assertSame('HTTP Error 400', $result);
+        $this->assertSame('error', $result);
     }
 
     public function test_extract_prioritizes_message_over_error(): void

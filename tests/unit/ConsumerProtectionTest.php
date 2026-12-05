@@ -58,6 +58,9 @@ class ConsumerProtectionTest extends LTMS_Unit_Test_Case {
             }
             public function get_var($sql) {
                 $this->test->queries[] = $sql;
+                if ( str_contains( $sql, 'GET_LOCK' ) ) {
+                    return 1;
+                }
                 // Default: no existing hold.
                 return null;
             }
@@ -180,6 +183,103 @@ class ConsumerProtectionTest extends LTMS_Unit_Test_Case {
         $result = \LTMS_Business_Consumer_Protection::hold_commission(1, 100.0, 300);
         $this->assertTrue($result, 'Must return true when hold already exists (idempotent)');
         $this->assertContains('ROLLBACK', $this->queries, 'Must rollback when skipping');
+        $this->assertNotContains('COMMIT', $this->queries);
+    }
+
+    public function test_existing_hold_row_without_wallet_hold_tx_is_repaired_not_duplicated(): void {
+        $self = $this;
+        $GLOBALS['wpdb'] = new class($self) {
+            public $prefix = 'wp_';
+            public $insert_id = 1;
+            private $test;
+            public array $wallet = [
+                'id' => 1, 'vendor_id' => 1, 'balance' => '100.00', 'balance_pending' => '0.00',
+                'balance_reserved' => '0.00', 'currency' => 'COP', 'is_frozen' => 0,
+                'total_earned' => '100.00', 'total_withdrawn' => '0.00',
+            ];
+            public function __construct($test) { $this->test = $test; }
+            public function prepare($sql, ...$args) {
+                $i = 0;
+                return (string) preg_replace_callback(
+                    '/%[sdFf]/',
+                    static function (array $matches) use ($args, &$i): string {
+                        $arg = $args[$i++] ?? '';
+                        return is_int($arg) || is_float($arg) ? (string) $arg : "'" . addslashes((string) $arg) . "'";
+                    },
+                    $sql
+                );
+            }
+            public function query($sql) { $this->test->queries[] = $sql; return true; }
+            public function get_var($sql) {
+                if (str_contains($sql, 'lt_wallet_holds')) return 9; // Fila legacy activa.
+                if (str_contains($sql, 'cp_hold_credit_o100')) return 11; // Crédito previo.
+                return null; // cp_hold_hold_o100_v1 ausente: hold wallet faltante.
+            }
+            public function get_row($sql, $o = OBJECT) {
+                if (str_contains($sql, 'lt_vendor_wallets')) return $this->wallet;
+                return null;
+            }
+            public function get_results($sql, $o = OBJECT) { return []; }
+            public function insert($t, $d, $f = null) {
+                $this->test->inserts[] = ['table' => $t, 'data' => $d];
+                return 1;
+            }
+            public function update($t, $d, $w, $f = null, $wf = null) {
+                $this->test->updates[] = ['table' => $t, 'data' => $d, 'where' => $w];
+                if (str_contains($t, 'lt_vendor_wallets')) {
+                    $this->wallet = array_merge($this->wallet, $d);
+                }
+                return 1;
+            }
+            public function get_charset_collate() { return 'utf8mb4 utf8mb4_unicode_ci'; }
+        };
+
+        $this->assertTrue(\LTMS_Business_Consumer_Protection::hold_commission(1, 100.0, 100));
+
+        $hold_inserts = array_filter(
+            $this->inserts,
+            static fn($insert) => str_contains($insert['table'], 'lt_wallet_holds')
+        );
+        $this->assertSame([], $hold_inserts, 'La fila legacy no debe duplicarse.');
+        $this->assertEqualsWithDelta(0.0, $GLOBALS['wpdb']->wallet['balance'], 0.01, var_export($this->inserts, true));
+        $this->assertEqualsWithDelta(100.0, $GLOBALS['wpdb']->wallet['balance_pending'], 0.01, var_export($GLOBALS['wpdb']->wallet, true));
+    }
+
+    // ── DR2-P0-05 — caller-managed transaction ───────────────────────────
+
+    public function test_hold_commission_within_transaction_existing_hold_does_not_rollback_caller(): void {
+        $self = $this;
+        $GLOBALS['wpdb'] = new class($self) {
+            public $prefix = 'wp_';
+            private $test;
+            public function __construct($test) { $this->test = $test; }
+            public function prepare($sql, ...$args) { return $sql; }
+            public function query($sql) {
+                $this->test->queries[] = $sql;
+                return true;
+            }
+            public function get_var($sql) {
+                return ( str_contains($sql, 'lt_wallet_holds') || str_contains($sql, 'reference' ) ) ? '42' : null;
+            }
+        };
+
+        $this->assertTrue( \LTMS_Business_Consumer_Protection::hold_commission_within_transaction(1, 100.0, 300) );
+        $this->assertNotContains('START TRANSACTION', $this->queries);
+        $this->assertNotContains('ROLLBACK', $this->queries);
+        $this->assertNotContains('COMMIT', $this->queries);
+    }
+
+    public function test_hold_commission_within_transaction_propagates_wallet_failure_without_own_transaction_controls(): void {
+        $thrown = null;
+        try {
+            \LTMS_Business_Consumer_Protection::hold_commission_within_transaction(1, 100.0, 301);
+        } catch (\Throwable $e) {
+            $thrown = $e;
+        }
+
+        $this->assertInstanceOf(\Throwable::class, $thrown, 'El caller debe recibir el fallo para revertir toda la operación.');
+        $this->assertNotContains('START TRANSACTION', $this->queries);
+        $this->assertNotContains('ROLLBACK', $this->queries);
         $this->assertNotContains('COMMIT', $this->queries);
     }
 

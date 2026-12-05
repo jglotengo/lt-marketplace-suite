@@ -341,11 +341,12 @@ class AuditCiclo3WalletPayoutFixesTest extends LTMS_Unit_Test_Case {
         $this->assertStringContainsString( "'status'           => 'rejected'", $reject_block, 'PAYOUTS-EXEC-005: SET debe contener status.' );
         $this->assertStringContainsString( "'rejection_reason' => \$reason_clean", $reject_block, 'PAYOUTS-EXEC-005: SET debe contener rejection_reason.' );
 
-        // NO debe contener 'notes' en el SET.
-        $this->assertStringNotContainsString(
-            "'notes'",
+        // DR2-REVIEW-P1-02: el nuevo contrato sí escribe un marcador de
+        // recuperación; no se preserva un marcador bancario obsoleto.
+        $this->assertStringContainsString(
+            'PAYOUT_ADMIN_REJECT_PENDING_RELEASE',
             $reject_block,
-            'PAYOUTS-EXEC-005: SET del UPDATE de reject NO debe incluir notes — se preserva intacto al no tocarlo.'
+            'reject() debe marcar recuperación pendiente y luego PAYOUT_ADMIN_REJECTED.'
         );
     }
 

@@ -56,6 +56,18 @@ final class LTMS_Vendor_Followers {
             wp_send_json_error( [ 'message' => __( 'Vendedor no especificado', 'ltms' ) ], 400 );
         }
 
+        // DR2-P2-05: rate limit para evitar inflar seguidores por bots.
+        // Validar el input primero: requests inválidos no consumen el cupo de la IP.
+        $ip = class_exists( 'LTMS_Core_Security' )
+            ? LTMS_Core_Security::get_client_ip_safe()
+            : '0.0.0.0';
+        $rl_key = 'ltms_follow_vendor_rl_' . md5( $ip );
+        $rl_count = (int) get_transient( $rl_key );
+        if ( $rl_count >= 30 ) {
+            wp_send_json_error( [ 'message' => __( 'Demasiadas acciones. Espera un minuto e intenta de nuevo.', 'ltms' ) ], 429 );
+        }
+        set_transient( $rl_key, $rl_count + 1, MINUTE_IN_SECONDS );
+
         $vendor = get_userdata( $vendor_id );
         if ( ! $vendor ) {
             wp_send_json_error( [ 'message' => __( 'Vendedor no encontrado', 'ltms' ) ], 404 );

@@ -538,7 +538,7 @@ class LTMS_Deprisa_Order_Metabox {
 		// Pedirla a Deprisa
 		try {
 			$username = get_option( 'ltms_deprisa_username', '' );
-			$password = get_option( 'ltms_deprisa_password', '' );
+			$password = LTMS_Core_Security::maybe_decrypt( (string) get_option( 'ltms_deprisa_password', '' ) );
 			$sandbox  = (bool) get_option( 'ltms_deprisa_sandbox', true );
 			$api      = new LTMS_Api_Deprisa( $username, $password, $sandbox );
 
@@ -645,7 +645,7 @@ class LTMS_Deprisa_Order_Metabox {
 
 		try {
 			$username = get_option( 'ltms_deprisa_username', '' );
-			$password = get_option( 'ltms_deprisa_password', '' );
+			$password = LTMS_Core_Security::maybe_decrypt( (string) get_option( 'ltms_deprisa_password', '' ) );
 			$sandbox  = (bool) get_option( 'ltms_deprisa_sandbox', true );
 			$api      = new LTMS_Api_Deprisa( $username, $password, $sandbox );
 

@@ -42,6 +42,9 @@ if ( defined( 'LTMS_UNINSTALL_DELETE_ALL_DATA' ) && true === LTMS_UNINSTALL_DELE
 function ltms_uninstall_level2(): void {
     global $wpdb;
 
+    // DR2-P2-03: leer páginas ANTES de borrar sus opciones.
+    $installed_pages = get_option( 'ltms_installed_pages', [] );
+
     // 1. Borrar todas las opciones wp_options con prefijo 'ltms_'
     // phpcs:ignore WordPress.DB.DirectDatabaseQuery
     $wpdb->query(
@@ -74,7 +77,6 @@ function ltms_uninstall_level2(): void {
 
     // 3. Borrar páginas creadas por el plugin.
     // ltms_installed_pages puede ser un array indexado o asociativo según versión.
-    $installed_pages = get_option( 'ltms_installed_pages', [] );
     if ( is_array( $installed_pages ) ) {
         foreach ( $installed_pages as $page_id ) {
             $page_id = absint( $page_id );
@@ -169,7 +171,9 @@ function ltms_uninstall_level3(): void {
 
     // ── Generar backup SQL antes de eliminar ───────────────────────────────────
     // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared
-    $tables = $wpdb->get_col( "SHOW TABLES LIKE 'lt\\_%'" );
+    $tables = $wpdb->get_col(
+        $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $wpdb->prefix . 'lt_' ) . '%' )
+    );
 
     if ( ! empty( $tables ) ) {
         $sql_backup = "-- LTMS Backup SQL\n";
