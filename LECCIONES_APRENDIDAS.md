@@ -1,7 +1,7 @@
 # Lecciones Aprendidas — LT Marketplace Suite
 
 > **Última actualización:** 2026-12-05 (CRON-AUDIT)
-> **Total de lecciones:** 255 (+ 5 del ciclo CRON-AUDIT, #251-255; historial completo conservado)
+> **Total de lecciones:** 256 (+ 6 del ciclo CRON-AUDIT, #251-256; historial completo conservado)
 
 ---
 
@@ -5673,3 +5673,8 @@ deben ocultarse (con aviso), no mostrarse inertes. Validación client-side que e
 
 1. **Caso real:** `ltms_yearly_cron` estaba ausente porque el intervalo solo se registraba en activation. Dropi dejaba su lock si el orquestador lanzaba antes de `delete_transient`.
 2. **Regla preventiva:** registrar intervalos en un filtro persistente, auto-programar el próximo límite futuro sin ejecutar backlog inmediato y liberar locks en `finally`. El self-heal debe comprobar también que el callback existe; las recurrencias legacy sin receptor se desprograman.
+
+### Lección #256: WP reagenda el recurrente antes del listener y una migración solo se confirma al completarse
+
+1. **Caso real:** el primer modelo single-event conservaba el recurrente debido para no perderlo, pero WP creaba el sucesor antes del listener 999. El guard `wp_next_scheduled()` veía ese sucesor y no programaba el single event. Además, una `wp_unschedule_event()` fallida dejaba el recurrente activo mientras la migración se marcaba exitosa.
+2. **Regla preventiva:** el listener 999 debe reemplazar explícitamente el sucesor (`wp_unschedule_event` + `wp_schedule_single_event`), no solo retornar si ya existe. Verificar ambos retornos: si cualquiera falla, dejar la migración en `0` y no duplicar. Usar una versión de migración (`2`) que solo se escribe al completar, y cubrir evento debido, sucesor recurrente, unschedule fallido y schedule fallido.

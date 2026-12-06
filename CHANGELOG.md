@@ -45,13 +45,16 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 > heredados, triggers en producción, integrity ENUM, dashboard disponible,
 > desinstalación, CSP, antiabuso y deriva documental restante. Ver QA_REPORT §0.34.
 
-### Fixed — `CRON-AUDIT-2026-12-05` (inventario completo, QA y E2E local)
+### Fixed — `CRON-AUDIT-2026-12-05` (inventario completo, QA, E2E y despliegue)
 
-> Auditoría de 74 callbacks y todos los eventos LTMS en SiteGround. Sin commit ni deploy.
-> Focalizado: **86 tests / 230 assertions**; familia cron/financiera: **351 / 887**.
-> Suite local: **5,755 tests / 13,414 assertions / 3 skipped** — OK; segunda revisión aprobada.
+> Auditoría de 74 callbacks y todos los eventos LTMS en SiteGround. Deploy: `527e7efd`.
+> Focalizado: **91 tests / 251 assertions**; familia cron/financiera: **351 / 887**.
+> Suite local: **5,760 tests / 13,435 assertions / 3 skipped** — OK.
+> SiteGround: **5,760 tests / 13,427 assertions / 3 skipped** — OK; segunda revisión aprobada.
 >
 > - Callback balance-due inexistente corregido; monthly/yearly persistentes con self-heal futuro.
+> - Compliance migra a **single events calendario v2**: sin deriva 30/365 días, sin cancelar
+>   ocurrencias debidas y sin marcar migración si `wp_unschedule_event`/`wp_schedule_single_event` falla.
 > - Integrity HPOS usa `wc_get_order`; retención distingue HPOS activo de tabla existente.
 > - Notificaciones reclaman `sent_at` atómicamente; quarterly solo ene/abr/jul/oct con override manual.
 > - Desactivación completa, hooks huérfanos desprogramados y locks Dropi con `finally`.

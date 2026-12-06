@@ -44,7 +44,7 @@ LT Marketplace Suite (LTMS) transforms WooCommerce into a full-featured enterpri
 - **DR2 hardening:** operational tokens rotated, legacy QA/self-writers removed, v1/v2 decryption traced to real consumers, WordPress metadata semantics preserved, ReDi stock protected by named lock + transaction, valid backorders supported.
 - **Verification:** independent re-review approved with no remaining P0/P1; home HTTP 200, Dropi feed 401, deploy/OPcache endpoints 403 and legacy QA 404. No financial mutations were executed.
 - **Evidence:** `QA_REPORT.md` §0.37, `CHANGELOG.md` DR2-BACKLOG and checkpoint v36. Non-blocking P2 items remain documented there.
-- **Cron audit (working tree):** 74 callbacks reviewed; HPOS integrity/retention fixed, notification claims hardened, monthly/yearly self-heal, quarterly boundary enforced and Dropi locks released with `finally`. Local suite **5,755 / 13,414 assertions / 3 skipped**; E2E idempotency green. Not committed or deployed yet; see `QA_REPORT.md` §0.38 and checkpoint v37.
+- **Cron audit deployed (`527e7efd`):** 74 callbacks reviewed; HPOS integrity/retention fixed, notification claims hardened, quarterly boundary enforced and Dropi locks released with `finally`. Monthly/yearly migrated to **single events calendario v2**, without cancelling due events or fixed-interval drift. Local **5,760 / 13,435 assertions / 3 skipped**; SiteGround **5,760 / 13,427 / 3 skipped**; see `QA_REPORT.md` §0.38 and checkpoint v37.
 
 ---
 

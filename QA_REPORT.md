@@ -4,14 +4,14 @@
 **Report Date:** 2026-12-05
 **Environment:** Ubuntu 22.04 · PHP 8.2 · MySQL 8.0 · WordPress 6.3+ · WooCommerce 8.0+
 **Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05)
-**Commits:** `457e986c` (DR2) + `8db23681` (merge Dropi) + `e0c57748` (guías), en `origin/main`; auditoría cron 2026-12-05 en working tree, sin commit ni deploy.
+**Commits:** `0d908df4` (cron) + `e0371b83` (hotfix) + `527e7efd` (single events v2), en `origin/main` y desplegados; cierre documental posterior.
 **Audits completed:** 40+ ciclos históricos; lote financiero y backlog DR2 revisados en dos pasadas independientes.
 
 ---
 
 ## 0.38. v2.9.439 — CRON-AUDIT-2026-12-05 (inventario completo, QA y E2E)
 
-**Scope:** auditoría de todos los hooks WP-Cron LTMS, callbacks, recurrencias, desactivación, idempotencia, concurrencia, HPOS y efectos externos. Sin payouts, cargos, emails reales ni mutaciones financieras. Cambios locales sin commit/push/deploy.
+**Scope:** auditoría de todos los hooks WP-Cron LTMS, callbacks, recurrencias, desactivación, idempotencia, concurrencia, HPOS y efectos externos, ya corregidos y desplegados en `527e7efd`. Sin payouts, cargos, emails reales ni mutaciones financieras.
 
 ### Inventario y hallazgos resueltos
 
@@ -30,11 +30,13 @@
 - `CronReliabilityTest` + `CronFlowE2ETest`: callback válido, schedules futuros, integrity HPOS, retención con HPOS desactivado, claims de notificación, trimestre, desactivación y locks.
 - E2E notificaciones: 2 pendientes → 2 despachos → segundo run 0, sin duplicados y cursor limpio.
 - E2E integrity: pedido válido preservado; cancelled/failed → reversed; segundo run sin nuevas mutaciones.
-- Focalizado cron: **86 tests / 230 assertions**. Familia cron/financiera: **351 tests / 887 assertions**.
-- Suite completa local: **5,755 tests / 13,414 assertions / 3 skipped — OK**. Lint de 8 archivos: OK; `git diff --check`: limpio.
+- Focalizado cron: **91 tests / 251 assertions**. Familia cron/financiera: **351 tests / 887 assertions**.
+- Suite completa local: **5,760 tests / 13,435 assertions / 3 skipped — OK**. Lint de 8 archivos: OK; `git diff --check`: limpio.
 - Segunda revisión independiente: **APROBADO**, sin P0/P1 restantes. Se retiró un experimento de test aislado Dropi incompatible con el runner; la verificación estructural de `finally` quedó verde.
+- Revisión de recurrencia: se detectaron y corrigieron dos problemas adicionales — cancelación de ocurrencias debidas y deriva de intervalos 30/365 días. El modelo final usa **single events calendario** con listener 999 que reemplaza el sucesor recurrente, verifica `wp_unschedule_event`/`wp_schedule_single_event` y solo confirma migración v2 al completarla.
+- SiteGround: `ltms_monthly_cron` y `ltms_yearly_cron` = **Non-repeating**, próximos **2027-01-01 03:30 UTC** y **2027-01-01 04:30 UTC**, `ltms_calendar_cron_migrated=2`; `ltms_retention_sweep` y `ltms_daily_maintenance` ausentes. Suite SG: **5,760 tests / 13,427 assertions / 3 skipped — OK**.
 
-### P2 documentados, no desplegados
+### P2 documentados, no bloqueantes
 
 - Locks basados en transients no son atómicos entre workers; revisar si se requiere dureza distribuida adicional.
 - `detect_stuck_shipments()` aún consulta `wp_posts` para alertas HPOS (no afecta la reversión corregida).
@@ -42,7 +44,7 @@
 - Onboarding Aveonline limita a 500 usuarios por ciclo; requiere paginación si crece ese volumen.
 - El test Dropi de `finally` es estructural; no se conservó el test aislado con doble de orquestador por incompatibilidad del runner.
 
-**Estado:** listo para revisión de commit/deploy, pero **no commiteado, no pusheado y no desplegado**. Producción sigue en `e0c57748` / plugin 2.9.438; los nuevos schedules self-heal aún no se han aplicado allí.
+**Estado:** **commiteado, pusheado y desplegado** en `527e7efd`, plugin 2.9.439 activo. Payouts pendientes: 0; hold `id=6` intacto; home 200 y Dropi 401. Los P2 restantes se documentan abajo sin bloquear el cierre.
 
 ---
 
