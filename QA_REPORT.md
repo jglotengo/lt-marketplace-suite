@@ -3,15 +3,39 @@
 **Version:** 2.9.440
 **Report Date:** 2026-12-06
 **Environment:** Ubuntu 22.04 · PHP 8.2 · MySQL 8.0 · WordPress 6.3+ · WooCommerce 8.0+
-**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06)
-**Commits:** `7f8b4cf6` (cron P2) en `origin/main` y desplegado; cierre documental posterior. `FULL-QA-2026-12-06` permanece local, sin commit ni deploy.
+**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06, PROD-CRON-HOTFIX-2026-12-06)
+**Commits:** `590242ad` (FULL-QA) y `77da02eb` (PROD-CRON-HOTFIX) en `origin/main` y desplegados; cierre documental posterior.
 **Audits completed:** 40+ ciclos históricos; lote financiero y backlog DR2 revisados en dos pasadas independientes.
 
 ---
 
-## 0.40. Working tree — FULL-QA-2026-12-06 (APIs, webhooks, KYC, productos y navegador)
+## 0.41. v2.9.440 — PROD-CRON-HOTFIX-2026-12-06 (hallazgos de logs y cierre de deploy)
 
-**Scope:** auditoría y corrección local de credenciales externas, reintentos de webhooks, rechazo KYC y publicación de productos; smoke HTTP y navegador público real; E2E controlado de registro y settings admin. Sin commit, push, deploy, pagos, registros ni emails reales.
+**Scope:** cuatro fallos reales encontrados en `public_html/php_errorlog` durante la validación SSH del deploy `590242ad`. Corrección, prueba y despliegue en `77da02eb`; sin forzar crons, enviar emails, crear cupones ni anonimizar datos.
+
+### Hallazgos y correcciones
+
+- **P1 — recuperación de carritos:** `WC_Coupon::set_expiry_date()` no existe y abortaba `detect_abandoned_carts()` cada 15 minutos. Se reemplazó por `set_date_expires()`; runtime confirma que el método existe.
+- **P1 — retención:** cinco `UPDATE` comparaban `retention_anonymized_at` DATETIME con `''`, rechazado por MySQL estricto. El predicado ahora es `IS NULL`.
+- **P1 — expiración KYC:** `expires_at != ''` impedía la consulta DATE y por tanto la transición `approved → expired`. Se conserva `expires_at IS NOT NULL` y se eliminó la comparación inválida.
+- **P1 — newsletter:** el cron leía `bkr_lt_newsletter_subscribers` antes de que existiera. Ahora usa `SHOW TABLES LIKE` y retorna sin error; el alta sigue creando la tabla bajo demanda.
+
+### Verificación local y SiteGround
+
+- `ProductionCronHotfixTest`: **4 tests / 19 assertions**, todos fallaban con el código anterior y pasan con el fix. Ejercen los métodos reales, el SQL generado y un stub estricto de `WC_Coupon` sin `__call` permisivo.
+- Suite local: **5,797 tests / 13,533 assertions / 3 skipped — OK**. SiteGround: **5,797 tests / 13,525 assertions / 3 skipped — OK**.
+- Deploy: **`77da02eb`**, `origin/main` y SiteGround en el mismo SHA; working trees limpios. Plugin **2.9.440 active**.
+- Lint de los cinco PHP del commit: limpio. OPcache reset, deactivate/activate y `wp cache flush`: correctos. Las cuatro clases y `WC_Coupon::set_date_expires` están disponibles; tabla newsletter confirmada `missing` y cubierta por el guard.
+- HTTP posterior: home, tienda, producto, login, registro y dashboard **200**; Alegra **403**, ZapSign **400** por payload vacío y Dropi **401**, todos enrutados.
+- El log tenía **8,171 líneas** al desplegar el hotfix y conservaba exactamente **8,171** al finalizar la suite y las sondas (21:31 UTC): **0 entradas nuevas**. Los errores históricos quedaron documentados, no borrados.
+
+**Estado:** **commiteado, pusheado y desplegado** en `77da02eb`. No se ejecutaron crons manualmente porque sus efectos reales incluyen emails/cupones/anonimización. Las pruebas autenticadas vendor/admin y pagos/registros productivos siguen fuera de esta validación.
+
+---
+
+## 0.40. v2.9.440 — FULL-QA-2026-12-06 (APIs, webhooks, KYC, productos y navegador)
+
+**Scope:** auditoría de credenciales externas, reintentos de webhooks, rechazo KYC y publicación de productos; smoke HTTP y navegador público real; E2E controlado de registro y settings admin. El ciclo comenzó local y se desplegó como `590242ad`; sin pagos, registros ni emails reales.
 
 ### Hallazgos y correcciones
 
@@ -39,7 +63,7 @@
 
 ### Límites y estado
 
-No se ejecutaron pagos, payouts, registros productivos, emails ni operaciones autenticadas de vendor/admin. El E2E de esos dos últimos perfiles es controlado con mocks; falta su smoke autenticado y la validación SSH del lote. **Estado: correcciones y documentación locales verificadas; pendiente autorización explícita para commit/push/deploy.**
+No se ejecutaron pagos, payouts, registros productivos, emails ni operaciones autenticadas de vendor/admin; esos perfiles se probaron con mocks. **Estado: `590242ad` commiteado, pusheado y desplegado; suite SiteGround 5,793 tests / 13,506 assertions / 3 skipped — OK.** La revisión del log detectó cuatro fallos cron adicionales, corregidos y validados en §0.41. Falta únicamente el smoke autenticado y las operaciones reales deliberadamente no ejecutadas.
 
 ---
 

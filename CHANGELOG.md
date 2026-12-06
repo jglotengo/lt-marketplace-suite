@@ -6,11 +6,28 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased] — 2026-12-06
 
+### Fixed — `PROD-CRON-HOTFIX-2026-12-06` (errores reales detectados en logs)
+
+> Cuatro fallos de cron encontrados durante la validación del primer deploy y
+> corregidos en `77da02eb`. Suite local: **5,797 tests / 13,533 assertions /
+> 3 skipped — OK**; SiteGround: **5,797 / 13,525 / 3 skipped — OK**.
+>
+> - Recuperación de carritos usa la API real `WC_Coupon::set_date_expires()`;
+>   `set_expiry_date()` provocaba un fatal cada 15 minutos.
+> - Retención y expiración KYC eliminan comparaciones DATE/DATETIME con `''`
+>   incompatibles con MySQL estricto; se conserva el filtro `IS NOT NULL`.
+> - Newsletter comprueba que `lt_newsletter_subscribers` exista antes de leerla;
+>   la tabla sigue creándose en el primer alta.
+> - `ProductionCronHotfixTest`: 4 regresiones / 19 assertions que fallaban antes
+>   del fix. Recarga, OPcache, cache, clases y HTTP verificados. El log quedó en
+>   8,171 líneas, sin entradas nuevas tras la validación. No se forzaron crons.
+
 ### Fixed — `FULL-QA-2026-12-06` (credenciales, webhooks, KYC y QA público)
 
-> Cinco hallazgos P1 corregidos, sin P0. Suite local final: **5,793 tests /
-> 13,514 assertions / 3 skipped — OK** (+22 tests). Sin commit, push, deploy,
-> llamadas financieras reales ni mutaciones administrativas en producción.
+> Cinco hallazgos P1 corregidos, sin P0. Suite local: **5,793 tests /
+> 13,514 assertions / 3 skipped — OK** (+22 tests); SiteGround: **5,793 /
+> 13,506 / 3 skipped — OK**. Commit `590242ad` desplegado. Sin llamadas
+> financieras reales ni mutaciones administrativas en producción.
 >
 > - Siigo, Aveonline, Backblaze, Uber Direct, ZapSign, TPTC y XCover aceptan
 >   credenciales plaintext legacy y ciphertext v1/v2 mediante `maybe_decrypt()`.
@@ -25,9 +42,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 > - Nuevos E2E controlados de registro y settings admin; QA real de navegador
 >   home → tienda → producto → carrito → checkout, desktop/mobile, sin comprar.
 >
-> **Pendientes:** smoke autenticado de vendor/admin, pago/registro reales y
-> validación SSH del lote. El UA exacto Chrome 131 recibe 502 desde el borde;
-> Chrome 132/140, Firefox y Safari responden 200. Detalle en QA_REPORT §0.40.
+> **Pendientes:** smoke autenticado de vendor/admin y pagos/registros reales.
+> La validación SSH reveló cuatro fallos cron adicionales, cerrados en
+> `77da02eb` (ver arriba y QA_REPORT §0.41). El UA exacto Chrome 131 recibe 502
+> desde el borde; Chrome 132/140, Firefox y Safari responden 200.
 
 ## [Unreleased] — 2026-12-04
 

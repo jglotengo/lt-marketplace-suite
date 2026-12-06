@@ -5688,3 +5688,15 @@ deben ocultarse (con aviso), no mostrarse inertes. Validación client-side que e
 
 1. **Caso real:** alertas de envíos se limitaban a 5,000 pedidos y onboarding a 50,000 vendedores. Los límites evitan timeouts, pero cualquier excedente quedaba invisible sin log.
 2. **Regla preventiva:** paginar hasta agotar en el caso normal y, si se alcanza el techo defensivo, registrar un evento específico (`STUCK_SHIPMENTS_SCAN_LIMIT`, `AVE_ONBOARDING_PAGINATION_LIMIT`) con el total del límite y necesidad de revisión. Probar el caso 501 para demostrar que la paginación normal no se detiene en 500.
+
+## 40. FULL-QA + PROD-CRON-HOTFIX — APIs externas y precondiciones MySQL
+
+### Lección #259: un stub con `__call` permisivo oculta métodos inexistentes de WooCommerce
+
+1. **Caso real:** `WC_Coupon::set_expiry_date()` llegó a producción y abortó la recuperación de carritos cada 15 minutos. El patrón ya se había visto con otro método inexistente de producto; un stub genérico puede aceptar cualquier llamada y hacer creer que la integración está cubierta.
+2. **Regla preventiva:** para probar llamadas a APIs externas, usar stubs estrictos que declaren únicamente métodos reales y evitar `__call` comodín en ese camino. El test debe ejecutar el handler real y fallar con `undefined method` antes del fix. Complementar con `method_exists()` en runtime y revisión del `php_errorlog` posterior al deploy.
+
+### Lección #260: `IS NULL` no es intercambiable con `= ''` en DATE/DATETIME ni una tabla opcional existe siempre
+
+1. **Caso real:** retención y expiración KYC usaban `columna = ''`/`columna != ''` sobre DATE/DATETIME; MySQL estricto rechazaba cada consulta. Newsletter además leía su tabla antes del primer alta que la crea.
+2. **Regla preventiva:** para columnas temporales nullable usar `IS NULL`/`IS NOT NULL` y nunca cadena vacía como centinela. Antes de consultar una tabla creada bajo demanda, comprobar su existencia y salir sin efectos. Cubrir el SQL generado y el caso de tabla ausente ejecutando el método real; no ejecutar el cron productivo solo para validar.
