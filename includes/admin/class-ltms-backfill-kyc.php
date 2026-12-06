@@ -271,7 +271,6 @@ class LTMS_KYC_Guard {
                 "SELECT id, vendor_id, expires_at FROM `{$kyc_table}`
                   WHERE status = 'approved'
                     AND expires_at IS NOT NULL
-                    AND expires_at != ''
                     AND expires_at < %s",
                 $today
             )

@@ -267,7 +267,8 @@ class LTMS_Sales_Booster {
             $coupon->set_amount( $discount_pct );
             $coupon->set_individual_use( false );
             $coupon->set_usage_limit( 1 );
-            $coupon->set_expiry_date( gmdate( 'Y-m-d', time() + ( 7 * DAY_IN_SECONDS ) ) );
+            // PROD-CRON-HOTFIX-2026-12-06: API real de WC_Coupon (set_expiry_date no existe).
+            $coupon->set_date_expires( gmdate( 'Y-m-d', time() + ( 7 * DAY_IN_SECONDS ) ) );
             $coupon->save();
         }
 

@@ -569,6 +569,11 @@ class LTMS_Traffic_Booster {
 
         global $wpdb;
         $table = $wpdb->prefix . 'lt_newsletter_subscribers';
+        // PROD-CRON-HOTFIX-2026-12-06: la tabla se crea al primer alta; no consultarla antes.
+        $table_exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) );
+        if ( $table_exists !== $table ) {
+            return;
+        }
         $subscribers = $wpdb->get_col(
             "SELECT email FROM `{$table}` WHERE unsubscribed_at IS NULL LIMIT 5000"
         );

@@ -733,9 +733,10 @@ class LTMS_Privacy_Toolkit {
 
             // Only anonymize rows that haven't been anonymized yet.
             $sql = $wpdb->prepare(
+                // PROD-CRON-HOTFIX-2026-12-06: DATETIME NOT NULL no admite comparación con ''.
                 "UPDATE `{$full}` SET " . implode( ', ', $sets ) . "
                   WHERE created_at < %s
-                    AND (`retention_anonymized_at` IS NULL OR `retention_anonymized_at` = '')",
+                    AND `retention_anonymized_at` IS NULL",
                 $params
             );
 
