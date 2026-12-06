@@ -88,7 +88,7 @@ class LTMS_Api_Backblaze extends LTMS_Abstract_API_Client {
 
         $encrypted_app_key = LTMS_Core_Config::get( 'ltms_backblaze_app_key', '' );
         $this->app_key     = ! empty( $encrypted_app_key )
-            ? LTMS_Core_Security::decrypt( $encrypted_app_key )
+            ? LTMS_Core_Security::maybe_decrypt( $encrypted_app_key )
             : '';
 
         // INTEGRATIONS-AUDIT P1 FIX: validate credentials presence — empty

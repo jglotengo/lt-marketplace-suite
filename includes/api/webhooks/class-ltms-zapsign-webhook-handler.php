@@ -133,6 +133,7 @@ class LTMS_Zapsign_Webhook_Handler {
         }
         set_transient( $seen_key, 1, HOUR_IN_SECONDS );
 
+        try {
         // El external_id almacena el vendor_id
         $vendor_id = absint( $signer['external_id'] ?? 0 );
 
@@ -190,6 +191,10 @@ class LTMS_Zapsign_Webhook_Handler {
 
         if ( class_exists( 'LTMS_Core_Logger' ) ) {
             LTMS_Core_Logger::info( 'ZAPSIGN_WEBHOOK', "event={$event}, vendor={$vendor_id}, doc={$doc_token}" );
+        }
+        } catch ( \Throwable $e ) {
+            delete_transient( $seen_key );
+            throw $e;
         }
 
         return new WP_REST_Response( [ 'received' => true ], 200 );

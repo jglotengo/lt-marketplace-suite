@@ -4,6 +4,31 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-06
+
+### Fixed — `FULL-QA-2026-12-06` (credenciales, webhooks, KYC y QA público)
+
+> Cinco hallazgos P1 corregidos, sin P0. Suite local final: **5,793 tests /
+> 13,514 assertions / 3 skipped — OK** (+22 tests). Sin commit, push, deploy,
+> llamadas financieras reales ni mutaciones administrativas en producción.
+>
+> - Siigo, Aveonline, Backblaze, Uber Direct, ZapSign, TPTC y XCover aceptan
+>   credenciales plaintext legacy y ciphertext v1/v2 mediante `maybe_decrypt()`.
+> - Alegra libera la marca de idempotencia ante excepción o respuesta `>=400`;
+>   ZapSign la libera ante excepción para no perder los reintentos del proveedor.
+> - Rechazo KYC fail-closed: si el `UPDATE` falla o no afecta filas no se
+>   actualizan metas ni se ejecutan hooks/emails de rechazo.
+> - `update_product()` fuerza `pending` al intentar publicar sin KYC aprobado,
+>   igual que `create_product()`. La re-auditoría preservó variaciones en
+>   `publish`: el padre `pending` bloquea la venta y las variaciones siguen
+>   disponibles cuando el producto sea aprobado.
+> - Nuevos E2E controlados de registro y settings admin; QA real de navegador
+>   home → tienda → producto → carrito → checkout, desktop/mobile, sin comprar.
+>
+> **Pendientes:** smoke autenticado de vendor/admin, pago/registro reales y
+> validación SSH del lote. El UA exacto Chrome 131 recibe 502 desde el borde;
+> Chrome 132/140, Firefox y Safari responden 200. Detalle en QA_REPORT §0.40.
+
 ## [Unreleased] — 2026-12-04
 
 ### Fixed — `DEEP-REVIEW-FIX-2026-12-04` (lote financiero crítico: payouts, wallet, split, refunds y cron)

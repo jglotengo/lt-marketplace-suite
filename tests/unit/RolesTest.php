@@ -17,6 +17,14 @@ namespace {
                 $this->ID    = $id;
                 $this->roles = $roles;
             }
+            public function add_role(string $role): void {
+                if (!in_array($role, $this->roles, true)) {
+                    $this->roles[] = $role;
+                }
+            }
+            public function set_role(string $role): void {
+                $this->roles = [$role];
+            }
         }
     }
 }

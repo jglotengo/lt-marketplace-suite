@@ -318,6 +318,9 @@ class LTMS_Products_Ajax {
         } else {
             $product->set_sale_price( '' ); // limpiar oferta si se dejó vacío
         }
+        if ( $status === 'publish' && get_user_meta( get_current_user_id(), 'ltms_kyc_status', true ) !== 'approved' ) {
+            $status = 'pending'; // PROD-KYC-01: create y update comparten la misma regla.
+        }
         $product->set_status( $status );
         if ( in_array( $catalog_visibility, [ 'visible', 'catalog', 'search', 'hidden' ], true ) ) {
             $product->set_catalog_visibility( $catalog_visibility );
@@ -1096,6 +1099,8 @@ class LTMS_Products_Ajax {
                             $variation = new WC_Product_Variation();
                             $variation->set_parent_id( $product_id );
                             $variation->set_regular_price( (string) $base_price );
+                            // PROD-KYC-01 re-auditoría: el padre pending bloquea la venta;
+                            // la variación debe seguir publish para funcionar al aprobarlo.
                             $variation->set_status( 'publish' );
 
                             // Asignar el atributo a la variación

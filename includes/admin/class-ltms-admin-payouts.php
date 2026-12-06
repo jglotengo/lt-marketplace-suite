@@ -483,7 +483,7 @@ final class LTMS_Admin_Payouts {
         }
 
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-        $wpdb->update(
+        $rejected_updated = $wpdb->update(
             $table,
             [
                 'status'           => 'rejected',
@@ -496,6 +496,15 @@ final class LTMS_Admin_Payouts {
             [ '%s', '%s', '%s', '%d', '%s' ],
             [ '%d' ]
         );
+
+        if ( $rejected_updated === false || $rejected_updated === 0 ) {
+            LTMS_Core_Logger::critical(
+                'KYC_REJECTION_DB_FAILED',
+                sprintf( 'KYC #%d no se pudo marcar rechazado en BD. Meta, hooks y email NO ejecutados. last_error=%s', $kyc_id, $wpdb->last_error ?: '(sin error)' ),
+                [ 'kyc_id' => $kyc_id, 'vendor_id' => $vendor_id, 'updated' => $rejected_updated ]
+            );
+            wp_send_json_error( [ 'message' => __( 'No se pudo persistir el rechazo KYC en la base de datos. Intenta de nuevo.', 'ltms' ) ], 500 );
+        }
 
         update_user_meta( $vendor_id, 'ltms_kyc_status', 'rejected' );
 

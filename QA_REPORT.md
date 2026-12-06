@@ -1,11 +1,45 @@
 # LT Marketplace Suite — QA Report
 
 **Version:** 2.9.440
-**Report Date:** 2026-12-05
+**Report Date:** 2026-12-06
 **Environment:** Ubuntu 22.04 · PHP 8.2 · MySQL 8.0 · WordPress 6.3+ · WooCommerce 8.0+
-**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05)
-**Commits:** `7f8b4cf6` (cron P2) en `origin/main` y desplegado; cierre documental posterior.
+**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06)
+**Commits:** `7f8b4cf6` (cron P2) en `origin/main` y desplegado; cierre documental posterior. `FULL-QA-2026-12-06` permanece local, sin commit ni deploy.
 **Audits completed:** 40+ ciclos históricos; lote financiero y backlog DR2 revisados en dos pasadas independientes.
+
+---
+
+## 0.40. Working tree — FULL-QA-2026-12-06 (APIs, webhooks, KYC, productos y navegador)
+
+**Scope:** auditoría y corrección local de credenciales externas, reintentos de webhooks, rechazo KYC y publicación de productos; smoke HTTP y navegador público real; E2E controlado de registro y settings admin. Sin commit, push, deploy, pagos, registros ni emails reales.
+
+### Hallazgos y correcciones
+
+- **P1 — compatibilidad de credenciales:** siete clientes llamaban `decrypt()` de forma incondicional y podían fallar con secretos plaintext legacy. Siigo, Aveonline, Backblaze, Uber Direct, ZapSign, TPTC y XCover usan ahora `maybe_decrypt()`, conservando descifrado v1/v2 y rechazo de ciphertext corrupto.
+- **P1 — retry Alegra:** la marca `ltms_wh_seen_alegra_*` se escribía antes del handler y no se liberaba ante excepción/4xx; un evento fallido podía descartarse como duplicado durante una hora. Ahora se libera ante excepción o respuesta `>=400`.
+- **P1 — retry ZapSign:** una excepción posterior a la marca de idempotencia impedía el reprocesamiento. El bloque de despacho libera la marca y relanza la excepción.
+- **P1 — rechazo KYC inconsistente:** `ajax_reject_kyc()` continuaba con meta/hooks/email cuando el `UPDATE` retornaba `false|0`. Ahora responde 500 y no ejecuta efectos posteriores.
+- **P1 — bypass KYC en edición:** `update_product()` aceptaba `status=publish` sin KYC aprobado aunque `create_product()` ya lo bloqueaba. Ambos caminos fuerzan ahora `pending`.
+- **Re-auditoría:** la primera corrección hacía `pending` también las variaciones y no existe una transición que las reactive al aprobar el padre. Se revirtió ese efecto: el padre queda `pending`, las variaciones conservan `publish` como en WooCommerce y en el flujo de edición. El test cubre ambos invariantes.
+
+### Verificación automatizada
+
+- Nuevos **22 tests**: `ApiCredentialsCompatibilityTest` (14), `KycRejectFailClosedTest` (1), `ProductsKycPublishGuardTest` (2), `RegistrationAdminFlowTest` (3) y `WebhookIdempotencyRetryTest` (2).
+- Los tests instancian los clientes/handlers reales. Registro ejercita `LTMS_Public_Auth_Handler` y la plantilla real de bienvenida; settings ejerce el guardado/cifrado/sincronización real sin contactar gateways.
+- Suite completa final: **5,793 tests / 13,514 assertions / 3 skipped — OK**. `git diff --check` y lint de los archivos tocados por la re-auditoría: limpios.
+- Segunda pasada manual completada tras dos intentos fallidos del revisor independiente por indisponibilidad del servicio. Sin P0/P1 abiertos en el diff después de corregir el estado de variaciones.
+
+### QA HTTP y navegador real
+
+- HTTP 200 y contenido esperado en home, tienda, producto, vendedor, carrito, checkout, login y registro. El panel instalado es `/ltms-dashboard/` y muestra acceso restringido sin sesión; `/panel-vendedor/` no es el slug instalado y su 404 no se clasificó como bug.
+- Navegador Chrome 140: home → tienda → producto → añadir una unidad → carrito → checkout. Carrito con 1 item y total **COP 74.000**; checkout con resumen, envío, CTA y sin errores visibles. No se enviaron datos ni se confirmó el pedido.
+- Desktop y mobile 390×844: sin imágenes rotas ni overflow horizontal en las páginas comprobadas.
+- Incidencia de borde reproducible: el UA exacto **Chrome/131.0.0.0** recibe **502** en home; Chrome 132/140, Firefox 133, Safari iOS y el cliente HTTP por defecto reciben **200**. Se documenta como P2 externo para revisar WAF/borde, sin modificar LTMS.
+- Backlog P2 visible: home sin `h1` y categorías públicas `NO APLICA`/`UNCATEGORIZED`; requieren decisión SEO/contenido, no un parche técnico automático.
+
+### Límites y estado
+
+No se ejecutaron pagos, payouts, registros productivos, emails ni operaciones autenticadas de vendor/admin. El E2E de esos dos últimos perfiles es controlado con mocks; falta su smoke autenticado y la validación SSH del lote. **Estado: correcciones y documentación locales verificadas; pendiente autorización explícita para commit/push/deploy.**
 
 ---
 

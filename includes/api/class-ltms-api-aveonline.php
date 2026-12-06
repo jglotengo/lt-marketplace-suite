@@ -98,12 +98,12 @@ class LTMS_Api_Aveonline extends LTMS_Abstract_API_Client {
         // principal, pero un loader externo del cliente sin la constante fataría.
         $this->api_url         = LTMS_Core_Config::is_production() ? self::API_BASE_LIVE : self::API_BASE_SANDBOX;
         $this->usuario         = LTMS_Core_Config::get( 'ltms_aveonline_usuario', '' );
-        $this->clave           = LTMS_Core_Security::decrypt( LTMS_Core_Config::get( 'ltms_aveonline_clave', '' ) );
+        $this->clave           = LTMS_Core_Security::maybe_decrypt( LTMS_Core_Config::get( 'ltms_aveonline_clave', '' ) );
         $this->idempresa       = (int) LTMS_Core_Config::get( 'ltms_aveonline_idempresa', 0 );
         $this->idagente        = (string) LTMS_Core_Config::get( 'ltms_aveonline_idagente', '' );
         $this->idtransportador = (string) LTMS_Core_Config::get( 'ltms_aveonline_idtransportador', '' );
         $this->codigo_guia     = LTMS_Core_Config::get( 'ltms_aveonline_codigo', '' );
-        $this->clave_guia      = LTMS_Core_Security::decrypt( LTMS_Core_Config::get( 'ltms_aveonline_clave_guia', '' ) );
+        $this->clave_guia      = LTMS_Core_Security::maybe_decrypt( LTMS_Core_Config::get( 'ltms_aveonline_clave_guia', '' ) );
         parent::__construct();
     }
 

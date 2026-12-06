@@ -12,6 +12,7 @@
 if ( ! class_exists( 'WC_Product_Attribute' ) ) {
 	class WC_Product_Attribute {
 		private $data = [];
+		public function set_id( $id ) { $this->data['id'] = $id; return $this; }
 		public function set_name( string $n ) { $this->data['name'] = $n; return $this; }
 		public function set_options( array $o ) { $this->data['options'] = $o; return $this; }
 		public function set_position( int $p ) { $this->data['position'] = $p; return $this; }
@@ -23,7 +24,12 @@ if ( ! class_exists( 'WC_Product_Attribute' ) ) {
 if ( ! class_exists( 'WC_Product_Simple' ) ) {
 	class WC_Product_Simple extends \WC_Product {
 		public static $last_sku = '';
+		public static array $statuses = [];
 		private $data = [];
+
+		public function set_status( string $status ): void {
+			self::$statuses[] = $status;
+		}
 
 		public function __call( $name, $args ) {
 			if ( strpos( $name, 'set_' ) === 0 ) {

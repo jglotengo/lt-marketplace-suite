@@ -63,7 +63,7 @@ class LTMS_Api_Uber extends LTMS_Abstract_API_Client {
 
         $encrypted_secret    = LTMS_Core_Config::get( 'ltms_uber_direct_client_secret', '' );
         $this->client_secret = ! empty( $encrypted_secret )
-            ? LTMS_Core_Security::decrypt( $encrypted_secret )
+            ? LTMS_Core_Security::maybe_decrypt( $encrypted_secret )
             : '';
 
         if ( empty( $this->client_id ) || empty( $this->client_secret ) ) {

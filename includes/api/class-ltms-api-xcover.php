@@ -45,7 +45,7 @@ class LTMS_Api_XCover extends LTMS_Abstract_API_Client {
         // loaders externos sin la constante).
         $this->api_url     = LTMS_Core_Config::is_production() ? self::API_BASE_LIVE : self::API_BASE_SANDBOX;
         $this->partner_code = LTMS_Core_Config::get( 'ltms_xcover_partner_code', '' );
-        $this->api_key      = LTMS_Core_Security::decrypt( LTMS_Core_Config::get( 'ltms_xcover_api_key', '' ) );
+        $this->api_key      = LTMS_Core_Security::maybe_decrypt( LTMS_Core_Config::get( 'ltms_xcover_api_key', '' ) );
         // INTEGRATIONS-AUDIT P1 FIX: set provider_slug so log_api_call() writes
         // provider='xcover' in lt_api_logs (previously '' empty).
         $this->provider_slug = 'xcover';

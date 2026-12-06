@@ -44,7 +44,7 @@ class LTMS_Api_TPTC extends LTMS_Abstract_API_Client {
         // AUDIT-API-ADDI-001; constante global directa = fatal latente para
         // loaders externos sin la constante).
         $this->api_url   = LTMS_Core_Config::is_production() ? self::API_BASE_LIVE : self::API_BASE_SANDBOX;
-        $this->api_key    = LTMS_Core_Security::decrypt( LTMS_Core_Config::get( 'ltms_tptc_api_key', '' ) );
+        $this->api_key    = LTMS_Core_Security::maybe_decrypt( LTMS_Core_Config::get( 'ltms_tptc_api_key', '' ) );
         $this->program_id = LTMS_Core_Config::get( 'ltms_tptc_program_id', '' );
         // INTEGRATIONS-AUDIT P1 FIX: set provider_slug so log_api_call() writes
         // provider='tptc' in lt_api_logs (previously '' empty).

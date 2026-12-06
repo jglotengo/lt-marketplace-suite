@@ -71,8 +71,8 @@ final class LTMS_Api_Siigo extends LTMS_Abstract_API_Client {
             throw new \RuntimeException( 'LTMS Siigo: Credenciales no configuradas.' );
         }
 
-        $this->username   = LTMS_Core_Security::decrypt( $encrypted_user );
-        $this->access_key = LTMS_Core_Security::decrypt( $encrypted_key );
+        $this->username   = LTMS_Core_Security::maybe_decrypt( $encrypted_user );
+        $this->access_key = LTMS_Core_Security::maybe_decrypt( $encrypted_key );
 
         // INTEGRATIONS-AUDIT P0 FIX: call parent::__construct() so
         // init_configurable_settings() runs and the admin can tune timeout /

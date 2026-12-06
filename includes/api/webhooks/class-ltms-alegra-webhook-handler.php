@@ -119,22 +119,31 @@ final class LTMS_Alegra_Webhook_Handler {
         }
         set_transient( $seen_key, 1, HOUR_IN_SECONDS );
 
-        // 3. Despachar por tipo de evento
-        if ( in_array( $event, self::INVOICE_EVENTS, true ) ) {
-            return self::handle_invoice_event( $event, $body );
+        // 3. Despachar por tipo de evento. Si falla o responde 4xx, liberar
+        // la marca de idempotencia para que el reintento no se pierda.
+        try {
+            if ( in_array( $event, self::INVOICE_EVENTS, true ) ) {
+                $response = self::handle_invoice_event( $event, $body );
+            } elseif ( in_array( $event, self::CONTACT_EVENTS, true ) ) {
+                $response = self::handle_contact_event( $event, $body );
+            } else {
+                // Evento desconocido — responder OK para no generar retries en Alegra
+                LTMS_Core_Logger::info(
+                    'ALEGRA_WEBHOOK_UNKNOWN',
+                    sprintf( 'Evento Alegra no manejado: %s', $event )
+                );
+                $response = new \WP_REST_Response( [ 'received' => true, 'processed' => false ], 200 );
+            }
+        } catch ( \Throwable $e ) {
+            delete_transient( $seen_key );
+            throw $e;
         }
 
-        if ( in_array( $event, self::CONTACT_EVENTS, true ) ) {
-            return self::handle_contact_event( $event, $body );
+        if ( $response->get_status() >= 400 ) {
+            delete_transient( $seen_key );
         }
 
-        // Evento desconocido — responder OK para no generar retries en Alegra
-        LTMS_Core_Logger::info(
-            'ALEGRA_WEBHOOK_UNKNOWN',
-            sprintf( 'Evento Alegra no manejado: %s', $event )
-        );
-
-        return new \WP_REST_Response( [ 'received' => true, 'processed' => false ], 200 );
+        return $response;
     }
 
     // ── Handlers privados ─────────────────────────────────────────

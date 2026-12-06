@@ -42,7 +42,7 @@ final class LTMS_Api_Zapsign extends LTMS_Abstract_API_Client {
         $this->provider_slug = 'zapsign';
         // Must set api_url BEFORE parent::__construct() and verify AFTER
         $this->api_url   = self::API_BASE;
-        $this->api_token = LTMS_Core_Security::decrypt( LTMS_Core_Config::get( 'ltms_zapsign_api_token', '' ) );
+        $this->api_token = LTMS_Core_Security::maybe_decrypt( LTMS_Core_Config::get( 'ltms_zapsign_api_token', '' ) );
         parent::__construct();
 
         // Re-set api_url AFTER parent in case parent overrides it (defensive)
