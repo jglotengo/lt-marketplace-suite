@@ -112,6 +112,7 @@ final class VtexSyncBackgroundTest extends LTMS_Unit_Test_Case {
 		];
 		$map = array_merge( $defaults, $meta );
 
+		Monkey\Functions\when( 'wp_next_scheduled' )->justReturn( false );
 		Monkey\Functions\when( 'get_user_meta' )->alias(
 			static function ( $user_id, $key = '', $single = false ) use ( $map ) {
 				return $map[ $key ] ?? '';

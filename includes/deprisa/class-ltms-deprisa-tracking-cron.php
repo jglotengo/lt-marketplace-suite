@@ -58,9 +58,8 @@ class LTMS_Deprisa_Tracking_Cron {
     public static function run(): void {
         if ( ! get_option( 'ltms_deprisa_enabled' ) ) return;
 
-        // DP-BUG-9: Cron lock — evita solapamiento si la corrida anterior
-        // aún no terminó (API lento, muchos pedidos). TTL 30 min.
-        if ( get_transient( self::LOCK_KEY ) ) {
+        // DP-BUG-9 + CRON-AUDIT-P2: lock atómico en wp_options.
+        if ( ! \LTMS_Core_Cron_Manager::atomic_lock_acquire( self::LOCK_KEY, 30 * MINUTE_IN_SECONDS ) ) {
             if ( class_exists( 'LTMS_Core_Logger' ) ) {
                 LTMS_Core_Logger::debug(
                     'DEPRISA_TRACKING_SKIP',
@@ -69,7 +68,6 @@ class LTMS_Deprisa_Tracking_Cron {
             }
             return;
         }
-        set_transient( self::LOCK_KEY, true, 30 * MINUTE_IN_SECONDS );
 
         try {
             // AUDIT-SHIPPING-ENGINE #6 FIX: usar LTMS_Api_Deprisa (clase canónica).
@@ -114,7 +112,7 @@ class LTMS_Deprisa_Tracking_Cron {
                 self::notify_stuck_shipments( $stuck_count );
             }
         } finally {
-            delete_transient( self::LOCK_KEY );
+            \LTMS_Core_Cron_Manager::atomic_lock_release( self::LOCK_KEY );
         }
     }
 

@@ -156,6 +156,8 @@ final class WalletExternalBoundaryTest extends LTMS_Unit_Test_Case {
 
 final class WalletExternalBoundaryWpdb {
     public string $prefix = 'wp_';
+    public string $options = 'wp_options';
+    public int $rows_affected = 1;
     public string $last_error = 'forced external boundary failure';
     public int $insert_id = 1;
     public array $wallet_transactions = [];

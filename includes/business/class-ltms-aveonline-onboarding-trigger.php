@@ -199,27 +199,48 @@ class LTMS_Aveonline_Onboarding_Trigger {
             return;
         }
 
-        // Vendedores con onboarding pendiente o parcialmente completado.
-        // Un vendedor sin status meta se considera 'pending' y también se incluye.
-        $users = get_users( [
-            'role__in'   => [ 'ltms_vendor', 'ltms_vendor_premium' ],
-            'number'     => 500,
-            'meta_query' => [
-                'relation' => 'OR',
-                [
-                    'key'     => '_ltms_ave_onboarding_status',
-                    'value'   => [ 'pending', 'step1', 'step2', 'step3' ],
-                    'compare' => 'IN',
-                ],
-                [
-                    'key'     => '_ltms_ave_onboarding_status',
-                    'compare' => 'NOT EXISTS',
-                ],
-            ],
-        ] );
+        // CRON-AUDIT-P2: paginar para no dejar a los usuarios 501+ sin
+        // recordatorios ni bloqueo del día 14 cuando crece el marketplace.
+        $page      = 1;
+        $per_page  = 500;
+        $max_pages = 100;
 
-        foreach ( $users as $user ) {
-            self::maybe_send_reminder( $user );
+        do {
+            $users = get_users( [
+                'role__in'   => [ 'ltms_vendor', 'ltms_vendor_premium' ],
+                'number'     => $per_page,
+                'paged'      => $page,
+                'meta_query' => [
+                    'relation' => 'OR',
+                    [
+                        'key'     => '_ltms_ave_onboarding_status',
+                        'value'   => [ 'pending', 'step1', 'step2', 'step3' ],
+                        'compare' => 'IN',
+                    ],
+                    [
+                        'key'     => '_ltms_ave_onboarding_status',
+                        'compare' => 'NOT EXISTS',
+                    ],
+                ],
+            ] );
+
+            if ( empty( $users ) ) {
+                break;
+            }
+            foreach ( $users as $user ) {
+                self::maybe_send_reminder( $user );
+            }
+            if ( count( $users ) < $per_page ) {
+                break;
+            }
+            $page++;
+        } while ( $page <= $max_pages );
+
+        if ( $page > $max_pages && class_exists( 'LTMS_Core_Logger' ) ) {
+            LTMS_Core_Logger::warning(
+                'AVE_ONBOARDING_PAGINATION_LIMIT',
+                sprintf( 'Recordatorios onboarding limitados a %d vendedores; revisar backlog restante.', $max_pages * $per_page )
+            );
         }
     }
 

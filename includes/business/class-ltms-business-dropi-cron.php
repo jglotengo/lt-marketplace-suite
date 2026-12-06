@@ -81,17 +81,16 @@ class LTMS_Business_Dropi_Cron {
 	 */
 	public static function discover(): void {
 		$lock = 'ltms_dropi_lock_discover';
-		if ( get_transient( $lock ) ) {
+		if ( ! \LTMS_Core_Cron_Manager::atomic_lock_acquire( $lock, self::LOCK_TTL ) ) {
 			return;
 		}
-		set_transient( $lock, 1, self::LOCK_TTL );
 
 		try {
 			LTMS_Business_Dropi_Sync::run_discovery();
 		} catch ( \Throwable $e ) {
 			error_log( 'LTMS Dropi Cron discover: ' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
 		} finally {
-			delete_transient( $lock );
+			\LTMS_Core_Cron_Manager::atomic_lock_release( $lock );
 		}
 	}
 
@@ -102,17 +101,16 @@ class LTMS_Business_Dropi_Cron {
 	 */
 	public static function sync(): void {
 		$lock = 'ltms_dropi_lock_sync';
-		if ( get_transient( $lock ) ) {
+		if ( ! \LTMS_Core_Cron_Manager::atomic_lock_acquire( $lock, self::LOCK_TTL ) ) {
 			return;
 		}
-		set_transient( $lock, 1, self::LOCK_TTL );
 
 		try {
 			LTMS_Business_Dropi_Sync::refresh_existing();
 		} catch ( \Throwable $e ) {
 			error_log( 'LTMS Dropi Cron sync: ' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
 		} finally {
-			delete_transient( $lock );
+			\LTMS_Core_Cron_Manager::atomic_lock_release( $lock );
 		}
 	}
 

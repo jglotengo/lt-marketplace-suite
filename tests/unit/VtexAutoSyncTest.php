@@ -39,6 +39,11 @@ use Brain\Monkey;
  */
 final class VtexAutoSyncTest extends LTMS_Unit_Test_Case {
 
+	protected function setUp(): void {
+		parent::setUp();
+		Monkey\Functions\when( 'wp_next_scheduled' )->justReturn( false );
+	}
+
 	/** Eventos capturados de wp_schedule_single_event (por referencia, no copia). */
 	private array $captured_events = [];
 

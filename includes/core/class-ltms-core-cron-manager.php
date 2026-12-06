@@ -194,41 +194,53 @@ class LTMS_Core_Cron_Manager {
      * @return bool True if the lock was acquired, false if another run is in progress.
      */
     private static function acquire_lock( string $hook_name ): bool {
-        $lock_key      = 'ltms_cron_lock_' . $hook_name;
-        $lock_time_key = $lock_key . '_time';
-
-        $lock_value = get_transient( $lock_key );
-        $lock_time  = (int) get_transient( $lock_time_key );
-
-        if ( $lock_value ) {
-            // ME-2: Force-release locks older than 1 hour (stuck cron).
-            if ( $lock_time && ( time() - $lock_time ) > HOUR_IN_SECONDS ) {
-                if ( class_exists( 'LTMS_Core_Logger' ) ) {
-                    LTMS_Core_Logger::critical(
-                        'CRON_STUCK',
-                        sprintf( 'Cron stuck >1h, force-releasing: %s', $hook_name )
-                    );
-                } else {
-                    error_log( 'LTMS Cron: stuck >1h, force-releasing: ' . $hook_name );
-                }
-                delete_transient( $lock_key );
-                delete_transient( $lock_time_key );
-                // Fall through and re-acquire below.
-            } else {
-                // Another run is in progress — skip this tick.
-                if ( class_exists( 'LTMS_Core_Logger' ) ) {
-                    LTMS_Core_Logger::info(
-                        'CRON_SKIPPED',
-                        sprintf( 'Cron already running: %s', $hook_name )
-                    );
-                }
-                return false;
+        $lock_key = 'ltms_cron_lock_' . $hook_name;
+        if ( ! self::atomic_lock_acquire( $lock_key, 30 * MINUTE_IN_SECONDS ) ) {
+            if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                LTMS_Core_Logger::info(
+                    'CRON_SKIPPED',
+                    sprintf( 'Cron already running: %s', $hook_name )
+                );
             }
+            return false;
         }
 
-        set_transient( $lock_key, true, 30 * MINUTE_IN_SECONDS );
-        set_transient( $lock_time_key, time(), HOUR_IN_SECONDS );
+        set_transient( $lock_key . '_time', time(), HOUR_IN_SECONDS );
         return true;
+    }
+
+    /**
+     * CRON-AUDIT-P2: lock realmente atómico en wp_options. option_name tiene
+     * índice UNIQUE; rows_affected distingue INSERT(1), reemplazo expirado(2)
+     * y lock vigente(0). Nunca adquirir si la consulta falla.
+     */
+    public static function atomic_lock_acquire( string $lock_key, int $ttl ): bool {
+        global $wpdb;
+        $now = time();
+        $option_name = '_transient_' . $lock_key;
+        $result = $wpdb->query( $wpdb->prepare(
+            "INSERT INTO {$wpdb->options} (option_name, option_value, autoload)
+             VALUES (%s, %s, 'no')
+             ON DUPLICATE KEY UPDATE option_value = IF(
+                 CAST(option_value AS UNSIGNED) < %d,
+                 VALUES(option_value),
+                 option_value
+             )",
+            $option_name,
+            (string) $now,
+            $now - $ttl
+        ) );
+
+        if ( $result === false ) {
+            error_log( 'LTMS Cron: atomic lock DB failure — ' . $lock_key . ' — ' . $wpdb->last_error );
+            return false;
+        }
+
+        return in_array( (int) $wpdb->rows_affected, [ 1, 2 ], true );
+    }
+
+    public static function atomic_lock_release( string $lock_key ): void {
+        delete_option( '_transient_' . $lock_key );
     }
 
     /**
@@ -242,7 +254,7 @@ class LTMS_Core_Cron_Manager {
      */
     private static function release_lock( string $hook_name ): void {
         $lock_key = 'ltms_cron_lock_' . $hook_name;
-        delete_transient( $lock_key );
+        self::atomic_lock_release( $lock_key );
         delete_transient( $lock_key . '_time' );
     }
 
@@ -1075,8 +1087,10 @@ class LTMS_Core_Cron_Manager {
      *
      * @return void
      */
-    private static function detect_stuck_shipments(): void {
-        global $wpdb;
+    private static function detect_stuck_shipments(): int {
+        if ( ! function_exists( 'wc_get_orders' ) ) {
+            return 0;
+        }
 
         $in_transit = [
             'in_transit',
@@ -1090,27 +1104,54 @@ class LTMS_Core_Cron_Manager {
             'out_for_delivery',
         ];
 
-        $threshold = gmdate( 'Y-m-d H:i:s', time() - 30 * DAY_IN_SECONDS );
-        $placehold = implode( ',', array_fill( 0, count( $in_transit ), '%s' ) );
+        // CRON-AUDIT-P2: wc_get_orders/get_meta funciona con posts y HPOS;
+        // no usar wp_posts ni asumir que el meta_query de WC es confiable.
+        $threshold  = time() - 30 * DAY_IN_SECONDS;
+        $stuck      = 0;
+        $offset     = 0;
+        $page_size  = 50;
+        $max_batches = 100;
+        $truncated  = false;
 
-        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $placehold is computed from a static whitelist
-        $sql = $wpdb->prepare(
-            "SELECT COUNT(DISTINCT p.ID)
-             FROM {$wpdb->posts} p
-             INNER JOIN {$wpdb->postmeta} pm_status
-                 ON pm_status.post_id = p.ID
-                AND pm_status.meta_key = '_ltms_tracking_status'
-                AND LOWER(pm_status.meta_value) IN ( {$placehold} )
-             INNER JOIN {$wpdb->postmeta} pm_updated
-                 ON pm_updated.post_id = p.ID
-                AND pm_updated.meta_key = '_ltms_tracking_updated_at'
-                AND pm_updated.meta_value < %s
-             WHERE p.post_type = %s",
-            array_merge( $in_transit, [ $threshold, 'shop_order' ] )
-        );
-        // phpcs:enable
+        for ( $batch = 0; $batch < $max_batches; $batch++ ) {
+            $orders = wc_get_orders( [
+                'limit'  => $page_size,
+                'offset' => $offset,
+                'return' => 'objects',
+            ] );
+            if ( empty( $orders ) ) {
+                break;
+            }
 
-        $stuck = (int) $wpdb->get_var( $sql );
+            foreach ( $orders as $order ) {
+                if ( ! is_object( $order ) || ! method_exists( $order, 'get_meta' ) ) {
+                    continue;
+                }
+                $status = strtolower( (string) $order->get_meta( '_ltms_tracking_status' ) );
+                if ( ! in_array( $status, $in_transit, true ) ) {
+                    continue;
+                }
+                $updated = (string) $order->get_meta( '_ltms_tracking_updated_at' );
+                if ( $updated !== '' && strtotime( $updated ) !== false && strtotime( $updated ) < $threshold ) {
+                    $stuck++;
+                }
+            }
+
+            if ( count( $orders ) < $page_size ) {
+                break;
+            }
+            if ( $batch === $max_batches - 1 ) {
+                $truncated = true;
+            }
+            $offset += $page_size;
+        }
+
+        if ( $truncated && class_exists( 'LTMS_Core_Logger' ) ) {
+            LTMS_Core_Logger::warning(
+                'STUCK_SHIPMENTS_SCAN_LIMIT',
+                sprintf( 'Escaneo de envíos atascados limitado a %d pedidos; revisar paginación manual.', $max_batches * $page_size )
+            );
+        }
 
         if ( $stuck > 0 && class_exists( 'LTMS_Core_Logger' ) ) {
             LTMS_Core_Logger::critical(
@@ -1119,6 +1160,8 @@ class LTMS_Core_Cron_Manager {
                 [ 'count' => $stuck ]
             );
         }
+
+        return $stuck;
     }
 
     /**

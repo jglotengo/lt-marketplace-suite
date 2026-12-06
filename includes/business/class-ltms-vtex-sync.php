@@ -108,6 +108,13 @@ final class LTMS_Vtex_Sync {
             ];
         }
 
+        if ( wp_next_scheduled( self::CRON_HOOK, [ $vendor_id ] ) ) {
+            return [
+                'success' => false,
+                'message' => __( 'Ya tienes una sincronización programada. Espera a que termine.', 'ltms' ),
+            ];
+        }
+
         update_user_meta( $vendor_id, '_ltms_vtex_sync_in_progress', time() );
         wp_schedule_single_event( time() + 5, self::CRON_HOOK, [ $vendor_id ] );
 
@@ -157,9 +164,20 @@ final class LTMS_Vtex_Sync {
             @set_time_limit( $desired );
         }
 
-        $result = self::sync_vendor_products( $vendor_id );
-
-        delete_user_meta( $vendor_id, '_ltms_vtex_sync_in_progress' );
+        try {
+            $result = self::sync_vendor_products( $vendor_id );
+        } catch ( \Throwable $e ) {
+            $result = [
+                'success' => false,
+                'message' => $e->getMessage(),
+                'created' => 0,
+                'updated' => 0,
+                'skipped' => 0,
+                'errors'  => [ $e->getMessage() ],
+            ];
+        } finally {
+            delete_user_meta( $vendor_id, '_ltms_vtex_sync_in_progress' );
+        }
         update_user_meta( $vendor_id, '_ltms_vtex_sync_last_result', [
             'completed_at' => current_time( 'mysql', true ),
             'success'      => $result['success'] ?? false,
@@ -229,6 +247,12 @@ final class LTMS_Vtex_Sync {
         $offset = 5;
         foreach ( $vendors as $vendor_id ) {
             if ( ! self::auto_sync_allowed( $vendor_id ) ) {
+                continue;
+            }
+            // CRON-AUDIT-P2: no duplicar single-events pendientes ni una sync
+            // que sigue en curso; el flag también se libera en finally.
+            $in_progress = (int) get_user_meta( $vendor_id, '_ltms_vtex_sync_in_progress', true );
+            if ( wp_next_scheduled( self::CRON_HOOK, [ $vendor_id ] ) || ( $in_progress && ( time() - $in_progress ) < 600 ) ) {
                 continue;
             }
 

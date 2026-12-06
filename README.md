@@ -2,10 +2,10 @@
 
 > Enterprise multi-vendor marketplace for WooCommerce — Colombia & Mexico
 
-**Version:** 2.9.439 | **PHP:** 8.1+ | **WC:** 8.0+ | **WP:** 6.3+
+**Version:** 2.9.440 | **PHP:** 8.1+ | **WC:** 8.0+ | **WP:** 6.3+
 
 [![License: Proprietary](https://img.shields.io/badge/License-Proprietary-red.svg)](https://ltmarketplace.co/eula)
-[![Version](https://img.shields.io/badge/version-2.9.439-blue.svg)]()
+[![Version](https://img.shields.io/badge/version-2.9.440-blue.svg)]()
 [![PHP](https://img.shields.io/badge/PHP-8.1%2B-purple.svg)]()
 [![WooCommerce](https://img.shields.io/badge/WooCommerce-8.0%2B-purple.svg)]()
 [![CI](https://img.shields.io/badge/CI-GitHub%20Actions-green.svg)]()
@@ -37,7 +37,7 @@ LT Marketplace Suite (LTMS) transforms WooCommerce into a full-featured enterpri
 
 ---
 
-## v2.9.439 Current Status (2026-12-05)
+## v2.9.440 Current Status (2026-12-05)
 
 - **Deployed:** `457e986c` (DR2), `8db23681` (Dropi merge) and `e0f82771` (QA close), all on `origin/main` and SiteGround.
 - **Tests:** local **5,669 / 13,184 assertions / 3 skipped**; SiteGround **5,669 / 13,176 assertions / 3 skipped**.
@@ -45,6 +45,7 @@ LT Marketplace Suite (LTMS) transforms WooCommerce into a full-featured enterpri
 - **Verification:** independent re-review approved with no remaining P0/P1; home HTTP 200, Dropi feed 401, deploy/OPcache endpoints 403 and legacy QA 404. No financial mutations were executed.
 - **Evidence:** `QA_REPORT.md` §0.37, `CHANGELOG.md` DR2-BACKLOG and checkpoint v36. Non-blocking P2 items remain documented there.
 - **Cron audit deployed (`527e7efd`):** 74 callbacks reviewed; HPOS integrity/retention fixed, notification claims hardened, quarterly boundary enforced and Dropi locks released with `finally`. Monthly/yearly migrated to **single events calendario v2**, without cancelling due events or fixed-interval drift. Local **5,760 / 13,435 assertions / 3 skipped**; SiteGround **5,760 / 13,427 / 3 skipped**; see `QA_REPORT.md` §0.38 and checkpoint v37.
+- **Cron P2 hardening (working tree):** atomic option locks with matching acquire/release keys, HPOS shipment alerts, PosGold/VTEX dedup + `finally`, onboarding pagination beyond 500 and explicit truncation logs. Local **5,771 / 13,466 assertions / 3 skipped**; not committed or deployed yet; see `QA_REPORT.md` §0.39 and checkpoint v38.
 
 ---
 

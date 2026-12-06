@@ -45,6 +45,19 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 > heredados, triggers en producción, integrity ENUM, dashboard disponible,
 > desinstalación, CSP, antiabuso y deriva documental restante. Ver QA_REPORT §0.34.
 
+### Fixed — `CRON-P2-HARDENING-2026-12-05` (locks, HPOS, dedup y paginación; working tree)
+
+> Cierre de los cuatro P2 del ciclo cron, **sin commit ni deploy**. Suite local:
+> **5,771 tests / 13,466 assertions / 3 skipped** — OK; subset **133 / 401**.
+> Revisión independiente final aprobada, sin P0/P1 restantes.
+>
+> - Locks atómicos en `wp_options` con reclaim expirado y fail-closed DB; mismo
+>   `_transient_<lock_key>` en acquire/release y ciclo probado.
+> - Alertas HPOS con `wc_get_orders/get_meta` y logging al superar 5,000 pedidos.
+> - PosGold/VTEX dedup single-events y flags liberados en `finally`.
+> - Onboarding paginado 500; E2E 501 usuarios → 1,503 recordatorios simulados;
+>   truncación >50,000 registrada explícitamente.
+
 ### Fixed — `CRON-AUDIT-2026-12-05` (inventario completo, QA, E2E y despliegue)
 
 > Auditoría de 74 callbacks y todos los eventos LTMS en SiteGround. Deploy: `527e7efd`.

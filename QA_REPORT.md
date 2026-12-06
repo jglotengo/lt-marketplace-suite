@@ -1,11 +1,34 @@
 # LT Marketplace Suite — QA Report
 
-**Version:** 2.9.439
+**Version:** 2.9.440
 **Report Date:** 2026-12-05
 **Environment:** Ubuntu 22.04 · PHP 8.2 · MySQL 8.0 · WordPress 6.3+ · WooCommerce 8.0+
 **Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05)
-**Commits:** `0d908df4` (cron) + `e0371b83` (hotfix) + `527e7efd` (single events v2), en `origin/main` y desplegados; cierre documental posterior.
+**Commits:** `0d908df4` + `e0371b83` + `527e7efd` + `16792477` (docs), en `origin/main`; hardening cron P2 2026-12-05 en working tree, sin commit ni deploy.
 **Audits completed:** 40+ ciclos históricos; lote financiero y backlog DR2 revisados en dos pasadas independientes.
+
+---
+
+## 0.39. v2.9.440 — CRON-P2-HARDENING-2026-12-05 (locks, HPOS, dedup y paginación)
+
+**Scope:** cierre de los cuatro P2 documentados en §0.38, sin commit/push/deploy y sin efectos externos reales. Producción sigue en `527e7efd` / 2.9.439.
+
+### Correcciones aplicadas
+
+- **Locks atómicos:** `atomic_lock_acquire()` usa `INSERT ... ON DUPLICATE KEY UPDATE` en `wp_options`, con `rows_affected` 1=adquirido, 2=expirado/reclaim y 0=lock vigente. Fallo DB = no adquirir. Core, Dropi y Deprisa comparten el helper; `finally` libera el lock.
+- **Bug de nombre encontrado por revisión:** adquisición y liberación ahora usan exactamente `_transient_<lock_key>`, compatible con `recover_interrupted_crons`. El test acquire → release → acquire compara la opción insertada con la eliminada.
+- **HPOS alertas:** `detect_stuck_shipments()` ya no consulta `wp_posts`; pagina `wc_get_orders()` y lee `get_meta()`, filtrando estado y antigüedad. Si supera 5,000 pedidos registra `STUCK_SHIPMENTS_SCAN_LIMIT`.
+- **PosGold/VTEX:** `schedule_sync()` evita duplicar single-events pendientes; `run_scheduled_sync()` captura excepciones, registra fallo y libera `_sync_in_progress` en `finally`. VTEX auto-sync omite eventos pendientes o sync activa <10 min.
+- **Onboarding:** recorre páginas de 500 usuarios hasta agotar. E2E con 501 vendedores: páginas `[1,2]` y **1,503 recordatorios simulados** (3 por usuario). Si supera 50,000 registra `AVE_ONBOARDING_PAGINATION_LIMIT`.
+
+### QA y revisión
+
+- Subset cron + sync + wallet: **133 tests / 401 assertions**.
+- Suite completa local: **5,771 tests / 13,466 assertions / 3 skipped — OK**.
+- Revisión independiente inicial detectó el mismatch acquire/release; corregido y re-ejecutado. Revisión final: **APROBADO**, sin P0/P1 restantes.
+- Lint de 12 archivos PHP y `git diff --check`: limpios.
+
+**Estado:** P2 implementados y verificados localmente, **sin commit ni deploy**. Producción sigue en `527e7efd`; no se ejecutaron crons reales, emails ni mutaciones financieras.
 
 ---
 

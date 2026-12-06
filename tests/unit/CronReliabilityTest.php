@@ -195,13 +195,206 @@ final class CronReliabilityTest extends LTMS_Unit_Test_Case {
         $this->assertContains( 'ltms_daily_maintenance', $this->unscheduled );
     }
 
+    public function test_atomic_lock_first_run_and_active_lock(): void {
+        $GLOBALS['wpdb'] = $this->make_atomic_wpdb();
+        $GLOBALS['wpdb']->respond( 1, 1 );
+        $this->assertTrue( \LTMS_Core_Cron_Manager::atomic_lock_acquire( 'ltms_test_lock', 1800 ) );
+        $this->assertSame( '_transient_ltms_test_lock', $GLOBALS['wpdb']->option_names[0] );
+
+        $GLOBALS['wpdb']->respond( 0, 0 );
+        $this->assertFalse( \LTMS_Core_Cron_Manager::atomic_lock_acquire( 'ltms_test_lock', 1800 ) );
+    }
+
+    public function test_atomic_lock_expired_can_be_reacquired_and_db_failure_fails_closed(): void {
+        $GLOBALS['wpdb'] = $this->make_atomic_wpdb();
+        $GLOBALS['wpdb']->respond( 2, 2 );
+        $this->assertTrue( \LTMS_Core_Cron_Manager::atomic_lock_acquire( 'ltms_test_lock', 1800 ) );
+
+        $GLOBALS['wpdb']->respond( false, -1 );
+        $this->assertFalse( \LTMS_Core_Cron_Manager::atomic_lock_acquire( 'ltms_test_lock', 1800 ) );
+        $this->assertStringContainsString( 'ON DUPLICATE KEY UPDATE', $GLOBALS['wpdb']->queries[0] );
+    }
+
+    public function test_atomic_lock_acquire_release_acquire_cycle_uses_same_option_name(): void {
+        $GLOBALS['wpdb'] = $this->make_atomic_wpdb();
+        $GLOBALS['wpdb']->respond( 1, 1 );
+        $this->assertTrue( \LTMS_Core_Cron_Manager::atomic_lock_acquire( 'ltms_test_lock', 1800 ) );
+
+        $deleted = '';
+        Functions\when( 'delete_option' )->alias( function( string $key ) use ( &$deleted ): bool {
+            $deleted = $key;
+            return true;
+        } );
+        \LTMS_Core_Cron_Manager::atomic_lock_release( 'ltms_test_lock' );
+        $this->assertSame( $GLOBALS['wpdb']->option_names[0], $deleted );
+
+        $this->assertTrue( \LTMS_Core_Cron_Manager::atomic_lock_acquire( 'ltms_test_lock', 1800 ) );
+    }
+
+    public function test_dropi_and_deprisa_use_atomic_lock_and_release(): void {
+        foreach ( [
+            'includes/business/class-ltms-business-dropi-cron.php',
+            'includes/deprisa/class-ltms-deprisa-tracking-cron.php',
+        ] as $path ) {
+            $source = file_get_contents( dirname( __DIR__, 2 ) . '/' . $path );
+            $this->assertStringContainsString( 'atomic_lock_acquire', $source, $path );
+            $this->assertStringContainsString( 'atomic_lock_release', $source, $path );
+        }
+
+        $deleted = '';
+        Functions\when( 'delete_option' )->alias( function( string $key ) use ( &$deleted ): bool {
+            $deleted = $key;
+            return true;
+        } );
+        \LTMS_Core_Cron_Manager::atomic_lock_release( 'ltms_dropi_lock_sync' );
+        $this->assertSame( '_transient_ltms_dropi_lock_sync', $deleted );
+    }
+
+    public function test_posgold_schedule_dedup_does_not_mark_or_schedule_twice(): void {
+        Functions\when( 'get_user_meta' )->alias(
+            fn( int $id, string $key ) => match( $key ) {
+                'ltms_posgold_subdomain' => 'shop',
+                'ltms_posgold_token' => 'plain-token',
+                default => '',
+            }
+        );
+        Functions\when( 'wp_next_scheduled' )->justReturn( time() + 60 );
+        $scheduled_calls = 0;
+        $meta_writes = 0;
+        Functions\when( 'wp_schedule_single_event' )->alias( function() use ( &$scheduled_calls ): bool {
+            $scheduled_calls++;
+            return true;
+        } );
+        Functions\when( 'update_user_meta' )->alias( function() use ( &$meta_writes ): bool {
+            $meta_writes++;
+            return true;
+        } );
+
+        $result = \LTMS_PosGold_Sync::schedule_sync( 7 );
+
+        $this->assertFalse( $result['success'] );
+        $this->assertSame( 0, $scheduled_calls );
+        $this->assertSame( 0, $meta_writes );
+    }
+
+    public function test_vtex_schedule_dedup_does_not_mark_or_schedule_twice(): void {
+        Functions\when( 'get_user_meta' )->alias(
+            fn( int $id, string $key ) => match( $key ) {
+                'ltms_vtex_account_name' => 'account',
+                'ltms_vtex_app_key' => 'key',
+                'ltms_vtex_app_token' => 'token',
+                default => '',
+            }
+        );
+        Functions\when( 'wp_next_scheduled' )->justReturn( time() + 60 );
+        $scheduled_calls = 0;
+        $meta_writes = 0;
+        Functions\when( 'wp_schedule_single_event' )->alias( function() use ( &$scheduled_calls ): bool {
+            $scheduled_calls++;
+            return true;
+        } );
+        Functions\when( 'update_user_meta' )->alias( function() use ( &$meta_writes ): bool {
+            $meta_writes++;
+            return true;
+        } );
+
+        $result = \LTMS_Vtex_Sync::schedule_sync( 7 );
+
+        $this->assertFalse( $result['success'] );
+        $this->assertSame( 0, $scheduled_calls );
+        $this->assertSame( 0, $meta_writes );
+    }
+
+    /** @dataProvider scheduled_sync_providers */
+    public function test_scheduled_sync_releases_progress_flag_on_failure( string $class, string $flag ): void {
+        Functions\when( 'get_user_meta' )->justReturn( '' );
+        $deleted = [];
+        $updated = [];
+        Functions\when( 'delete_user_meta' )->alias( function( int $id, string $key ) use ( &$deleted ): bool {
+            $deleted[] = $key;
+            return true;
+        } );
+        Functions\when( 'update_user_meta' )->alias( function( int $id, string $key, mixed $value ) use ( &$updated ): bool {
+            $updated[ $key ] = $value;
+            return true;
+        } );
+
+        $class::run_scheduled_sync( 7 );
+
+        $this->assertContains( $flag, $deleted );
+        $this->assertArrayHasKey( '_ltms_' . ( str_contains( $class, 'Vtex' ) ? 'vtex' : 'posgold' ) . '_sync_last_result', $updated );
+    }
+
+    public static function scheduled_sync_providers(): array {
+        return [
+            'posgold' => [ \LTMS_PosGold_Sync::class, '_ltms_posgold_sync_in_progress' ],
+            'vtex'    => [ \LTMS_Vtex_Sync::class, '_ltms_vtex_sync_in_progress' ],
+        ];
+    }
+
+    public function test_vtex_auto_sync_has_pending_event_guards(): void {
+        $source = file_get_contents( dirname( __DIR__, 2 ) . '/includes/business/class-ltms-vtex-sync.php' );
+        $this->assertStringContainsString( 'wp_next_scheduled( self::CRON_HOOK, [ $vendor_id ] )', $source );
+        $this->assertStringContainsString( '_ltms_vtex_sync_in_progress', $source );
+        $this->assertStringContainsString( 'finally', $source );
+    }
+
+    public function test_onboarding_processes_more_than_500_users_with_pagination(): void {
+        $instance = new \ReflectionProperty( \LTMS_Api_Aveonline_Onboarding::class, 'instance' );
+        $instance->setAccessible( true );
+        $instance->setValue( null, null );
+        $this->mock_options( [
+            'ltms_aveonline_enabled' => 'yes',
+            'ltms_aveonline_onboarding_token' => 'test-jwt',
+        ] );
+        Functions\when( 'get_user_meta' )->alias(
+            fn( int $id, string $key ) => $key === '_ltms_ave_onboarding_started_at' ? time() - 20 * DAY_IN_SECONDS : ''
+        );
+        Functions\when( 'update_user_meta' )->justReturn( true );
+        Functions\when( 'get_bloginfo' )->justReturn( 'LTMS' );
+        $mail_calls = 0;
+        Functions\when( 'wp_mail' )->alias( function() use ( &$mail_calls ): bool {
+            $mail_calls++;
+            return true;
+        } );
+
+        $users = [];
+        for ( $id = 1; $id <= 501; $id++ ) {
+            $users[] = new class( $id ) extends \WP_User {
+                public string $display_name;
+                public string $user_registered;
+                public string $user_email;
+                public function __construct( int $id ) {
+                    parent::__construct( $id, [ 'ltms_vendor' ] );
+                    $this->display_name = "Vendor {$id}";
+                    $this->user_registered = gmdate( 'Y-m-d H:i:s', time() - 20 * DAY_IN_SECONDS );
+                    $this->user_email = "vendor{$id}@example.test";
+                }
+            };
+        }
+        $pages = [];
+        Functions\when( 'get_users' )->alias( function( array $args ) use ( &$pages, $users ): array {
+            $pages[] = $args['paged'] ?? 1;
+            $page = (int) ( $args['paged'] ?? 1 );
+            return array_slice( $users, ( $page - 1 ) * 500, 500 );
+        } );
+
+        \LTMS_Aveonline_Onboarding_Trigger::check_onboarding_reminders();
+
+        $this->assertSame( [ 1, 2 ], $pages );
+        $this->assertSame( 1503, $mail_calls, 'Los 501 usuarios deben recibir 3 recordatorios cada uno.' );
+    }
+
     public function test_integrity_uses_order_api_and_does_not_reverse_valid_orders(): void {
         $GLOBALS['wpdb'] = new class {
             public string $prefix = 'bkr_';
+            public string $options = 'bkr_options';
             public string $last_error = '';
+            public int $rows_affected = 1;
             public array $updates = [];
             public array $queries = [];
             public function prepare( string $sql, mixed ...$args ): string { return $sql; }
+            public function query( string $sql ): int { return 1; }
             public function get_results( string $sql ): array {
                 $this->queries[] = $sql;
                 return [
@@ -227,6 +420,55 @@ final class CronReliabilityTest extends LTMS_Unit_Test_Case {
         $this->assertSame( 'reversed', $GLOBALS['wpdb']->updates[0]['data']['status'] );
         $this->assertStringNotContainsString( 'wp_posts', $GLOBALS['wpdb']->queries[0] );
         $this->assertStringNotContainsString( 'post_status', $GLOBALS['wpdb']->queries[0] );
+    }
+
+    public function test_stuck_shipments_uses_order_api_and_filters_status_and_age(): void {
+        $old = gmdate( 'Y-m-d H:i:s', time() - 31 * DAY_IN_SECONDS );
+        $recent = gmdate( 'Y-m-d H:i:s', time() - DAY_IN_SECONDS );
+        $orders = [
+            new class( $old ) {
+                private string $updated;
+                public function __construct( string $updated ) { $this->updated = $updated; }
+                public function get_meta( string $key ): string {
+                    return match( $key ) {
+                        '_ltms_tracking_status' => 'shipped',
+                        '_ltms_tracking_updated_at' => $this->updated,
+                        default => '',
+                    };
+                }
+            },
+            new class( $old ) {
+                private string $updated;
+                public function __construct( string $updated ) { $this->updated = $updated; }
+                public function get_meta( string $key ): string {
+                    return match( $key ) {
+                        '_ltms_tracking_status' => 'delivered',
+                        '_ltms_tracking_updated_at' => $this->updated,
+                        default => '',
+                    };
+                }
+            },
+            new class( $recent ) {
+                private string $updated;
+                public function __construct( string $updated ) { $this->updated = $updated; }
+                public function get_meta( string $key ): string {
+                    return match( $key ) {
+                        '_ltms_tracking_status' => 'shipped',
+                        '_ltms_tracking_updated_at' => $this->updated,
+                        default => '',
+                    };
+                }
+            },
+        ];
+        Functions\when( 'wc_get_orders' )->justReturn( $orders );
+        $method = new \ReflectionMethod( \LTMS_Core_Cron_Manager::class, 'detect_stuck_shipments' );
+        $method->setAccessible( true );
+
+        $this->assertSame( 1, $method->invoke( null ) );
+        $source = file_get_contents( $method->getFileName() );
+        $lines = preg_split( '/\r?\n/', $source );
+        $body = implode( '\n', array_slice( $lines, $method->getStartLine() - 1, $method->getEndLine() - $method->getStartLine() + 1 ) );
+        $this->assertStringNotContainsString( '{$wpdb->posts}', $body );
     }
 
     public function test_retention_uses_posts_when_hpos_table_exists_but_feature_is_disabled(): void {
@@ -309,24 +551,52 @@ final class CronReliabilityTest extends LTMS_Unit_Test_Case {
         $body = implode( '\n', array_slice( $lines, $method->getStartLine() - 1, $method->getEndLine() - $method->getStartLine() + 1 ) );
 
         $this->assertStringContainsString( 'finally', $body );
-        $this->assertStringContainsString( 'delete_transient( $lock )', $body );
+        $this->assertStringContainsString( 'atomic_lock_release( $lock )', $body );
     }
 
     public static function dropi_methods(): array {
         return [ [ 'discover' ], [ 'sync' ] ];
     }
 
+    private function make_atomic_wpdb(): object {
+        return new class {
+            public string $options = 'bkr_options';
+            public string $last_error = 'simulated DB failure';
+            public int $rows_affected = 0;
+            public array $queries = [];
+            public array $option_names = [];
+            private mixed $result = 1;
+            public function respond( mixed $result, int $affected ): void {
+                $this->result = $result;
+                $this->rows_affected = $affected;
+            }
+            public function prepare( string $sql, mixed ...$args ): string {
+                $this->option_names[] = $args[0] ?? null;
+                return $sql;
+            }
+            public function query( string $sql ): mixed {
+                $this->queries[] = $sql;
+                return $this->result;
+            }
+        };
+    }
+
     private function make_notification_wpdb( int|bool $claim_result ): object {
         return new class( $claim_result ) {
             public string $prefix = 'bkr_';
+            public string $options = 'bkr_options';
             public string $last_error = 'simulated DB failure';
+            public int $rows_affected = 1;
             private mixed $claim_result;
             public function __construct( mixed $result ) { $this->claim_result = $result; }
             public function prepare( string $sql, mixed ...$args ): string { return $sql; }
             public function get_results( string $sql ): array {
                 return [[ 'id' => 77, 'channel' => 'email', 'sent_at' => null ]];
             }
-            public function query( string $sql ): mixed { return $this->claim_result; }
+            public function query( string $sql ): mixed {
+                if ( str_contains( $sql, 'INSERT INTO' ) ) { return 1; }
+                return $this->claim_result;
+            }
             public function update(): int { return 1; }
         };
     }

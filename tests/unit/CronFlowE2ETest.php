@@ -34,7 +34,9 @@ final class CronFlowE2ETest extends LTMS_Unit_Test_Case {
         $test = $this;
         $GLOBALS['wpdb'] = new class( $test ) {
             public string $prefix = 'bkr_';
+            public string $options = 'bkr_options';
             public string $last_error = '';
+            public int $rows_affected = 1;
             private CronFlowE2ETest $test;
             public array $rows = [
                 [ 'id' => 77, 'channel' => 'email', 'sent_at' => null ],
@@ -56,6 +58,7 @@ final class CronFlowE2ETest extends LTMS_Unit_Test_Case {
                 ) );
             }
             public function query( string $sql ): int {
+                if ( str_contains( $sql, 'INSERT INTO' ) ) { return 1; }
                 if ( ! preg_match( '/id = (\d+)/', $sql, $matches ) ) { return 0; }
                 $id = (int) $matches[1];
                 foreach ( $this->rows as &$row ) {
@@ -90,7 +93,9 @@ final class CronFlowE2ETest extends LTMS_Unit_Test_Case {
         $test = $this;
         $GLOBALS['wpdb'] = new class( $test ) {
             public string $prefix = 'bkr_';
+            public string $options = 'bkr_options';
             public string $last_error = '';
+            public int $rows_affected = 1;
             private CronFlowE2ETest $test;
             public array $commissions = [
                 [ 'id' => 1, 'order_id' => 100, 'status' => 'pending' ],
@@ -101,6 +106,7 @@ final class CronFlowE2ETest extends LTMS_Unit_Test_Case {
             public array $last_ids = [];
             public function __construct( CronFlowE2ETest $test ) { $this->test = $test; }
             public function prepare( string $sql, mixed ...$args ): string { return $sql; }
+            public function query( string $sql ): int { return 1; }
             public function get_results( string $sql ): array {
                 $this->queries[] = $sql;
                 $last_id = (int) ( $this->test->transients['ltms_cron_progress_ltms_integrity_check'] ?? 0 );

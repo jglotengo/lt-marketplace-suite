@@ -1,7 +1,7 @@
 # Lecciones Aprendidas — LT Marketplace Suite
 
 > **Última actualización:** 2026-12-05 (CRON-AUDIT)
-> **Total de lecciones:** 256 (+ 6 del ciclo CRON-AUDIT, #251-256; historial completo conservado)
+> **Total de lecciones:** 258 (+ 8 del ciclo CRON-AUDIT/P2, #251-258; historial completo conservado)
 
 ---
 
@@ -5678,3 +5678,13 @@ deben ocultarse (con aviso), no mostrarse inertes. Validación client-side que e
 
 1. **Caso real:** el primer modelo single-event conservaba el recurrente debido para no perderlo, pero WP creaba el sucesor antes del listener 999. El guard `wp_next_scheduled()` veía ese sucesor y no programaba el single event. Además, una `wp_unschedule_event()` fallida dejaba el recurrente activo mientras la migración se marcaba exitosa.
 2. **Regla preventiva:** el listener 999 debe reemplazar explícitamente el sucesor (`wp_unschedule_event` + `wp_schedule_single_event`), no solo retornar si ya existe. Verificar ambos retornos: si cualquiera falla, dejar la migración en `0` y no duplicar. Usar una versión de migración (`2`) que solo se escribe al completar, y cubrir evento debido, sucesor recurrente, unschedule fallido y schedule fallido.
+
+### Lección #257: un lock atómico debe usar exactamente la misma clave en acquire y release
+
+1. **Caso real:** el primer lock SQL insertaba `ltms_*`, pero el `finally` borraba `_transient_ltms_*`. El subset pasaba hasta que una revisión detectó que el lock quedaba retenido 30 minutos tras cada ejecución. Los tests iniciales verificaban cada operación por separado y no comparaban las claves.
+2. **Regla preventiva:** usar una variable única `$option_name = '_transient_' . $lock_key` en INSERT y delete. Probar el ciclo completo acquire → release → acquire, comparando `option_name` con `delete_option`, y conservar compatibilidad con recovery. `rows_affected` 1/2 permite adquirir/reclaim; 0 significa lock vigente; error DB siempre fail-closed.
+
+### Lección #258: límites de seguridad en paginación deben ser explícitos, no truncamientos silenciosos
+
+1. **Caso real:** alertas de envíos se limitaban a 5,000 pedidos y onboarding a 50,000 vendedores. Los límites evitan timeouts, pero cualquier excedente quedaba invisible sin log.
+2. **Regla preventiva:** paginar hasta agotar en el caso normal y, si se alcanza el techo defensivo, registrar un evento específico (`STUCK_SHIPMENTS_SCAN_LIMIT`, `AVE_ONBOARDING_PAGINATION_LIMIT`) con el total del límite y necesidad de revisión. Probar el caso 501 para demostrar que la paginación normal no se detiene en 500.

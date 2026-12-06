@@ -96,6 +96,13 @@ final class LTMS_PosGold_Sync {
             ];
         }
 
+        if ( wp_next_scheduled( self::CRON_HOOK, [ $vendor_id ] ) ) {
+            return [
+                'success' => false,
+                'message' => __( 'Ya tienes una sincronización programada. Espera a que termine.', 'ltms' ),
+            ];
+        }
+
         // Marcar como en progreso.
         update_user_meta( $vendor_id, '_ltms_posgold_sync_in_progress', time() );
 
@@ -120,11 +127,21 @@ final class LTMS_PosGold_Sync {
             @set_time_limit( $desired );
         }
 
-        // Ejecutar sync.
-        $result = self::sync_vendor_products( $vendor_id );
-
-        // Limpiar flag de en progreso.
-        delete_user_meta( $vendor_id, '_ltms_posgold_sync_in_progress' );
+        // Ejecutar sync y liberar el flag incluso si la API/proceso falla.
+        try {
+            $result = self::sync_vendor_products( $vendor_id );
+        } catch ( \Throwable $e ) {
+            $result = [
+                'success' => false,
+                'message' => $e->getMessage(),
+                'created' => 0,
+                'updated' => 0,
+                'skipped' => 0,
+                'errors'  => [ $e->getMessage() ],
+            ];
+        } finally {
+            delete_user_meta( $vendor_id, '_ltms_posgold_sync_in_progress' );
+        }
 
         // Guardar resultado para que el vendor lo vea.
         update_user_meta( $vendor_id, '_ltms_posgold_sync_last_result', [

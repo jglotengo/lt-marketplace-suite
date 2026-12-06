@@ -1,8 +1,8 @@
 # LTMS Setup Notes — actualizado 2026-12-05
 
-> Notas operativas de la instancia de producción de LT Marketplace Suite v2.9.439.
+> Notas operativas de la instancia de producción de LT Marketplace Suite v2.9.440.
 >
-> **Estado actual (2026-12-05):** versión `2.9.439`, activa y desplegada en SiteGround.
+> **Estado actual (2026-12-05):** versión `2.9.440`, activa y desplegada en SiteGround.
 > Código DR2 `457e986c`, merge Dropi `8db23681` y cron `527e7efd` en `origin/main`.
 > Suite local: **5,760 tests / 13,435 assertions / 3 skipped**. Suite SiteGround:
 > **5,760 tests / 13,427 assertions / 3 skipped**. Cuatro tokens operativos rotados;
