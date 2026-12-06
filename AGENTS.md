@@ -24,7 +24,7 @@
   find ~/.opcache -type f -delete 2>/dev/null
   find /tmp/php-opcache-* -type f -delete 2>/dev/null
   # 2) Suite completa (5,771 tests tras CRON-AUDIT + single events v2 + P2 hardening,
-  #    ~3-6 min; validación 2026-12-05: local 13,466 assertions; SG 13,427 previa; 3 skipped):
+  #    ~3-6 min; validación 2026-12-05: local 13,466 assertions; SG 13,458; 3 skipped):
   LTMS_UNIT_ONLY=true php -d zend.assertions=1 -d assert.active=1 vendor/bin/phpunit \
     --configuration phpunit.xml --testsuite=unit
   ```

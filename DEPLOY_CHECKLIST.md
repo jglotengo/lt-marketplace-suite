@@ -39,7 +39,7 @@ Verificar: 0 errores.
 
 ### 3. CI — verificar que GitHub Actions pasa verde
 Ir a: https://github.com/jglotengo/lt-marketplace-suite/actions
-Verificar: ✅ en el último commit. **Validación actual: 5,760 tests passing en local y SiteGround (3 skipped).**
+Verificar: ✅ en el último commit. **Validación actual: 5,771 tests passing en local y SiteGround (3 skipped).**
 
 ### 4. Verificar CSP compliance
 ```bash

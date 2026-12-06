@@ -3,9 +3,9 @@
 > Notas operativas de la instancia de producción de LT Marketplace Suite v2.9.440.
 >
 > **Estado actual (2026-12-05):** versión `2.9.440`, activa y desplegada en SiteGround.
-> Código DR2 `457e986c`, merge Dropi `8db23681` y cron `527e7efd` en `origin/main`.
-> Suite local: **5,760 tests / 13,435 assertions / 3 skipped**. Suite SiteGround:
-> **5,760 tests / 13,427 assertions / 3 skipped**. Cuatro tokens operativos rotados;
+> Código DR2 `457e986c`, merge Dropi `8db23681` y cron P2 `7f8b4cf6` en `origin/main`.
+> Suite local: **5,771 tests / 13,466 assertions / 3 skipped**. Suite SiteGround:
+> **5,771 tests / 13,458 assertions / 3 skipped**. Cuatro tokens operativos rotados;
 > QA legacy y auto-escritor Base64 eliminados. Payouts pendientes: 0; hold `id=6` intacto.
 > Evidencia completa: `QA_REPORT.md` §0.37 y checkpoint principal v36.
 >

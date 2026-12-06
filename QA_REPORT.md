@@ -4,14 +4,14 @@
 **Report Date:** 2026-12-05
 **Environment:** Ubuntu 22.04 · PHP 8.2 · MySQL 8.0 · WordPress 6.3+ · WooCommerce 8.0+
 **Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05)
-**Commits:** `0d908df4` + `e0371b83` + `527e7efd` + `16792477` (docs), en `origin/main`; hardening cron P2 2026-12-05 en working tree, sin commit ni deploy.
+**Commits:** `7f8b4cf6` (cron P2) en `origin/main` y desplegado; cierre documental posterior.
 **Audits completed:** 40+ ciclos históricos; lote financiero y backlog DR2 revisados en dos pasadas independientes.
 
 ---
 
 ## 0.39. v2.9.440 — CRON-P2-HARDENING-2026-12-05 (locks, HPOS, dedup y paginación)
 
-**Scope:** cierre de los cuatro P2 documentados en §0.38, sin commit/push/deploy y sin efectos externos reales. Producción sigue en `527e7efd` / 2.9.439.
+**Scope:** cierre de los cuatro P2 documentados en §0.38, ya corregidos y desplegados en `7f8b4cf6` / 2.9.440, sin efectos externos reales.
 
 ### Correcciones aplicadas
 
@@ -27,8 +27,10 @@
 - Suite completa local: **5,771 tests / 13,466 assertions / 3 skipped — OK**.
 - Revisión independiente inicial detectó el mismatch acquire/release; corregido y re-ejecutado. Revisión final: **APROBADO**, sin P0/P1 restantes.
 - Lint de 12 archivos PHP y `git diff --check`: limpios.
+- SiteGround: **5,771 tests / 13,458 assertions / 3 skipped — OK**. Sonda real acquire → release → acquire: `LOCK_FIRST=1`, `LOCK_SECOND=1`, `LOCK_ROW_AFTER=0`.
+- Producción: plugin **2.9.440 activo**, monthly/yearly Non-repeating 2027-01-01 03:30/04:30 UTC, migración=2, hooks legacy ausentes, home 200 y Dropi 401. Payouts pendientes: 0; hold `id=6` intacto.
 
-**Estado:** P2 implementados y verificados localmente, **sin commit ni deploy**. Producción sigue en `527e7efd`; no se ejecutaron crons reales, emails ni mutaciones financieras.
+**Estado:** **commiteado, pusheado y desplegado** en `7f8b4cf6`. No se ejecutaron crons reales, emails ni mutaciones financieras.
 
 ---
 

@@ -45,7 +45,7 @@ LT Marketplace Suite (LTMS) transforms WooCommerce into a full-featured enterpri
 - **Verification:** independent re-review approved with no remaining P0/P1; home HTTP 200, Dropi feed 401, deploy/OPcache endpoints 403 and legacy QA 404. No financial mutations were executed.
 - **Evidence:** `QA_REPORT.md` §0.37, `CHANGELOG.md` DR2-BACKLOG and checkpoint v36. Non-blocking P2 items remain documented there.
 - **Cron audit deployed (`527e7efd`):** 74 callbacks reviewed; HPOS integrity/retention fixed, notification claims hardened, quarterly boundary enforced and Dropi locks released with `finally`. Monthly/yearly migrated to **single events calendario v2**, without cancelling due events or fixed-interval drift. Local **5,760 / 13,435 assertions / 3 skipped**; SiteGround **5,760 / 13,427 / 3 skipped**; see `QA_REPORT.md` §0.38 and checkpoint v37.
-- **Cron P2 hardening (working tree):** atomic option locks with matching acquire/release keys, HPOS shipment alerts, PosGold/VTEX dedup + `finally`, onboarding pagination beyond 500 and explicit truncation logs. Local **5,771 / 13,466 assertions / 3 skipped**; not committed or deployed yet; see `QA_REPORT.md` §0.39 and checkpoint v38.
+- **Cron P2 hardening deployed (`7f8b4cf6`):** atomic option locks with matching acquire/release keys, HPOS shipment alerts, PosGold/VTEX dedup + `finally`, onboarding pagination beyond 500 and explicit truncation logs. Local **5,771 / 13,466 assertions / 3 skipped**; SiteGround **5,771 / 13,458 / 3 skipped**; DB probe `LOCK_ROW_AFTER=0`. See `QA_REPORT.md` §0.39 and checkpoint v38.
 
 ---
 

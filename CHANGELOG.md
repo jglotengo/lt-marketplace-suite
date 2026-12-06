@@ -45,10 +45,12 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 > heredados, triggers en producción, integrity ENUM, dashboard disponible,
 > desinstalación, CSP, antiabuso y deriva documental restante. Ver QA_REPORT §0.34.
 
-### Fixed — `CRON-P2-HARDENING-2026-12-05` (locks, HPOS, dedup y paginación; working tree)
+### Fixed — `CRON-P2-HARDENING-2026-12-05` (locks, HPOS, dedup y paginación; desplegado)
 
-> Cierre de los cuatro P2 del ciclo cron, **sin commit ni deploy**. Suite local:
+> Cierre de los cuatro P2 del ciclo cron, desplegado en `7f8b4cf6`. Suite local:
 > **5,771 tests / 13,466 assertions / 3 skipped** — OK; subset **133 / 401**.
+> SiteGround: **5,771 tests / 13,458 assertions / 3 skipped** — OK.
+> Sonda DB: acquire → release → acquire sin fila residual (`LOCK_ROW_AFTER=0`).
 > Revisión independiente final aprobada, sin P0/P1 restantes.
 >
 > - Locks atómicos en `wp_options` con reclaim expirado y fail-closed DB; mismo
