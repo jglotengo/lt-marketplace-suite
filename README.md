@@ -37,15 +37,15 @@ LT Marketplace Suite (LTMS) transforms WooCommerce into a full-featured enterpri
 
 ---
 
-## v2.9.440 Current Status (2026-12-05)
+## v2.9.440 Current Status (2026-12-06)
 
-- **Deployed:** `457e986c` (DR2), `8db23681` (Dropi merge) and `e0f82771` (QA close), all on `origin/main` and SiteGround.
-- **Tests:** local **5,669 / 13,184 assertions / 3 skipped**; SiteGround **5,669 / 13,176 assertions / 3 skipped**.
-- **DR2 hardening:** operational tokens rotated, legacy QA/self-writers removed, v1/v2 decryption traced to real consumers, WordPress metadata semantics preserved, ReDi stock protected by named lock + transaction, valid backorders supported.
-- **Verification:** independent re-review approved with no remaining P0/P1; home HTTP 200, Dropi feed 401, deploy/OPcache endpoints 403 and legacy QA 404. No financial mutations were executed.
-- **Evidence:** `QA_REPORT.md` §0.37, `CHANGELOG.md` DR2-BACKLOG and checkpoint v36. Non-blocking P2 items remain documented there.
-- **Cron audit deployed (`527e7efd`):** 74 callbacks reviewed; HPOS integrity/retention fixed, notification claims hardened, quarterly boundary enforced and Dropi locks released with `finally`. Monthly/yearly migrated to **single events calendario v2**, without cancelling due events or fixed-interval drift. Local **5,760 / 13,435 assertions / 3 skipped**; SiteGround **5,760 / 13,427 / 3 skipped**; see `QA_REPORT.md` §0.38 and checkpoint v37.
-- **Cron P2 hardening deployed (`7f8b4cf6`):** atomic option locks with matching acquire/release keys, HPOS shipment alerts, PosGold/VTEX dedup + `finally`, onboarding pagination beyond 500 and explicit truncation logs. Local **5,771 / 13,466 assertions / 3 skipped**; SiteGround **5,771 / 13,458 / 3 skipped**; DB probe `LOCK_ROW_AFTER=0`. See `QA_REPORT.md` §0.39 and checkpoint v38.
+- **Deployed:** `590242ad` (FULL-QA), `77da02eb` (PROD-CRON-HOTFIX), `1bacd639` and `141a96eb` (QA close), all on `origin/main` and SiteGround; working trees clean.
+- **Tests:** local **5,797 / 13,533 assertions / 3 skipped**; SiteGround **5,797 / 13,525 assertions / 3 skipped**.
+- **FULL-QA:** five P1 fixes across seven API credential readers, Alegra/ZapSign retries, KYC rejection persistence and product publishing; 22 new tests plus controlled registration/admin flows.
+- **Production hotfix:** real `WC_Coupon::set_date_expires()` API, NULL-safe retention/KYC predicates and missing newsletter-table guard; four regressions that failed before the fix.
+- **Verification:** plugin reload, OPcache/cache flush and runtime classes passed. Public pages return 200 and six read-only MySQL `EXPLAIN` probes succeeded.
+- **Natural cron evidence:** schedule advanced 22:39 → 22:54 UTC, 27 carts reached recovery stage 3 and 81 coupons were created after the hotfix; `public_html/php_errorlog` remained at 8,171 lines with zero new entries.
+- **Evidence:** `QA_REPORT.md` §0.40-0.41, `CHANGELOG.md` 2026-12-06, lessons #259-260 and checkpoint v39. Authenticated vendor/admin smoke, real payments and documented P2 items remain outside this validation.
 
 ---
 

@@ -1,13 +1,15 @@
-# LTMS Setup Notes — actualizado 2026-12-05
+# LTMS Setup Notes — actualizado 2026-12-06
 
 > Notas operativas de la instancia de producción de LT Marketplace Suite v2.9.440.
 >
-> **Estado actual (2026-12-05):** versión `2.9.440`, activa y desplegada en SiteGround.
-> Código DR2 `457e986c`, merge Dropi `8db23681` y cron P2 `7f8b4cf6` en `origin/main`.
-> Suite local: **5,771 tests / 13,466 assertions / 3 skipped**. Suite SiteGround:
-> **5,771 tests / 13,458 assertions / 3 skipped**. Cuatro tokens operativos rotados;
-> QA legacy y auto-escritor Base64 eliminados. Payouts pendientes: 0; hold `id=6` intacto.
-> Evidencia completa: `QA_REPORT.md` §0.37 y checkpoint principal v36.
+> **Estado actual (2026-12-06):** versión `2.9.440`, activa en SiteGround; HEAD
+> **`141a96eb`** en origin/main y producción, working trees limpios. FULL-QA
+> `590242ad`, hotfix cron `77da02eb` y cierres documentales `1bacd639`/`141a96eb`.
+> Suite local: **5,797 tests / 13,533 assertions / 3 skipped**. Suite SiteGround:
+> **5,797 tests / 13,525 assertions / 3 skipped**. Seis `EXPLAIN` MySQL correctos;
+> cron natural con 27 carritos en etapa 3 y 81 cupones; `public_html/php_errorlog`
+> sin entradas nuevas. Tokens operativos rotados; no documentar valores.
+> Evidencia completa: `QA_REPORT.md` §0.40-0.41 y checkpoint principal v39.
 >
 > **Histórico:** Este documento se actualizó desde v2.9.35 (2026-07-06) hasta v2.9.102 (2026-07-13), reflejando 3 auditorías completas (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001), 1 auditoría de seguridad (SEC-1), 1 QA completo (21/21 vistas), build pipeline + CI, y 25+ commits de mejoras.
 

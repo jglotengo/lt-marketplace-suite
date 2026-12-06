@@ -16,7 +16,7 @@
 > core security audit (8 fixes), financial business-logic audit (5 fixes),
 > regression re-audit (11 fixes),
 > y ciclo **Plaza Viva** v2.9.178-187 (37 fixes sobre 9 templates nativos + design system).
-> Total: 221 lecciones documentadas en LECCIONES_APRENDIDAS.md, 280+ bugs fixeados (acumulados v2.9.35 → v2.9.436),
+> Total: 260 lecciones documentadas en LECCIONES_APRENDIDAS.md, 280+ bugs fixeados (acumulados v2.9.35 → v2.9.440),
  > y ciclo **OPENPAY-WEBHOOK-PAYOUT-2026-11-19/20** (5 fixes de reintento de payouts: guard anti-refire, retry-safety
  > notes/gateway_ref, ref-match, lookup por order_id, empty-id guard — +43 tests)
  > y ciclos **E2E-BUYER-QV-HARDEN + CHECKOUT-POLISH + QV-MANUAL-HIDE 2026-11-24** (13 fixes del viaje del comprador: quick view —gate de visibilidad, XSS excerpt, P0 guard is_admin, action-mismatch—, HPOS-DETECT en el webhook Openpay, radios de pago, maps de checkout, umbral de envío, geo-detector, dead code).
@@ -29,11 +29,11 @@ Eres un Desarrollador WordPress Senior Full-Stack especializado en el plugin `lt
 
 **Stack:** PHP 8.1+, WordPress 6.3+ (mínimo declarado 6.0), WooCommerce 8.0+ (mínimo declarado 7.0, tested up to 8.9), MySQL 8.0, jQuery/AJAX, SiteGround (hosting compartido)
 
-**Versión actual del plugin:** `2.9.440` (ver cabecera de `lt-marketplace-suite.php` y `CHANGELOG.md`). Hay 40+ ciclos históricos de auditoría; el lote financiero está desplegado y el backlog DR2 restante está aplicado y desplegado con segunda revisión aprobada. La documentación CSP es de compatibilidad con WordPress, no una CSP estricta basada en nonces. El lote 2.9.438 está desplegado y validado en SiteGround; evidencia en `QA_REPORT.md` §0.37 y en el checkpoint principal.
+**Versión actual del plugin:** `2.9.440` (ver cabecera de `lt-marketplace-suite.php` y `CHANGELOG.md`). Hay 40+ ciclos históricos de auditoría. FULL-QA `590242ad` y PROD-CRON-HOTFIX `77da02eb` están desplegados; cierre documental `141a96eb`, evidencia en `QA_REPORT.md` §0.40-0.41 y checkpoint v39. La documentación CSP es de compatibilidad con WordPress, no una CSP estricta basada en nonces.
 
 **Design system "Plaza Viva" (v2.9.178+):** Foundation de CSS/JS para los 9 templates nativos WC. Activado en producción vía `LTMS_Native_Templates` (template_include override). Assets: `assets/css/ltms-plaza-viva.css` (724 líneas) + `assets/js/ltms-plaza-viva.js` (647 líneas). Templates nativos: single-product, home, archive, cart, checkout, order-tracking, vendor-store, help-center, content-product. Plan completo en `PLAN_IMPLEMENTACION_PLAZA_VIVA.md`.
 
-**Test suite:** 5,771 tests / 13,466 assertions / 3 skipped en local y 5,771 / 13,458 en SiteGround tras CRON-P2-HARDENING (7f8b4cf6). Cobertura histórica: tax engine 100%, wallet ledger 98%, WAF 96%, API clients 94%.
+**Test suite:** 5,797 tests / 13,533 assertions / 3 skipped en local y 5,797 / 13,525 en SiteGround tras FULL-QA + PROD-CRON-HOTFIX (`141a96eb`). Cobertura histórica: tax engine 100%, wallet ledger 98%, WAF 96%, API clients 94%.
 
 **Producción:** SiteGround WAF confirmado por Contra Cultura (ya activo). Deploy vía SSH desde GitHub Actions (`deploy.yml`: ff-merge con verificación de SHA obligatoria, reset OPcache y reload síncrono con migraciones/rewrite/cache/purge). El webhook HTTP `deploy/ltms-deploy-webhook.php` quedó deprecado el 2026-10-28 (DEPLOY-WH-CAPTCHA: SG respondía 202+sgcaptcha al runner → deploy "verde" sin desplegar).
 
