@@ -11,7 +11,7 @@
 
 ## 0.41. v2.9.440 — PROD-CRON-HOTFIX-2026-12-06 (hallazgos de logs y cierre de deploy)
 
-**Scope:** cuatro fallos reales encontrados en `public_html/php_errorlog` durante la validación SSH del deploy `590242ad`. Corrección, prueba y despliegue en `77da02eb`; sin forzar crons, enviar emails, crear cupones ni anonimizar datos.
+**Scope:** cuatro fallos reales encontrados en `public_html/php_errorlog` durante la validación SSH del deploy `590242ad`. Corrección, prueba y despliegue en `77da02eb`; sin forzar crons ni ejecutar mutaciones manuales.
 
 ### Hallazgos y correcciones
 
@@ -27,7 +27,9 @@
 - Deploy: **`77da02eb`**, `origin/main` y SiteGround en el mismo SHA; working trees limpios. Plugin **2.9.440 active**.
 - Lint de los cinco PHP del commit: limpio. OPcache reset, deactivate/activate y `wp cache flush`: correctos. Las cuatro clases y `WC_Coupon::set_date_expires` están disponibles; tabla newsletter confirmada `missing` y cubierta por el guard.
 - HTTP posterior: home, tienda, producto, login, registro y dashboard **200**; Alegra **403**, ZapSign **400** por payload vacío y Dropi **401**, todos enrutados.
-- El log tenía **8,171 líneas** al desplegar el hotfix y conservaba exactamente **8,171** al finalizar la suite y las sondas (21:31 UTC): **0 entradas nuevas**. Los errores históricos quedaron documentados, no borrados.
+- `EXPLAIN` read-only en MySQL real: expiración KYC y los cinco `UPDATE` de retención fueron aceptados, cada uno con plan de una fila; no se ejecutó ninguna mutación.
+- El log tenía **8,171 líneas** al desplegar el hotfix y conservaba exactamente **8,171** tras la suite, las sondas y el ciclo natural de cron (22:42 UTC): **0 entradas nuevas**. Los errores históricos quedaron documentados, no borrados.
+- El scheduler natural avanzó `ltms_every_15_minutes` de **22:39 a 22:54 UTC**. Después del hotfix, **27 carritos** quedaron en `recovery_stage=3` y se crearon **81 cupones** de recuperación desde las 21:24 UTC, coincidiendo con las tres etapas por carrito. Fue operación normal programada, no una ejecución forzada ni una mutación manual.
 
 **Estado:** **commiteado, pusheado y desplegado** en `77da02eb`. No se ejecutaron crons manualmente porque sus efectos reales incluyen emails/cupones/anonimización. Las pruebas autenticadas vendor/admin y pagos/registros productivos siguen fuera de esta validación.
 

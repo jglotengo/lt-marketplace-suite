@@ -19,8 +19,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 > - Newsletter comprueba que `lt_newsletter_subscribers` exista antes de leerla;
 >   la tabla sigue creándose en el primer alta.
 > - `ProductionCronHotfixTest`: 4 regresiones / 19 assertions que fallaban antes
->   del fix. Recarga, OPcache, cache, clases y HTTP verificados. El log quedó en
->   8,171 líneas, sin entradas nuevas tras la validación. No se forzaron crons.
+>   del fix. Recarga, OPcache, cache, clases y HTTP verificados; seis `EXPLAIN`
+>   aceptados por MySQL. El cron natural avanzó 22:39 → 22:54 UTC, dejó 27
+>   carritos en etapa 3 y creó 81 cupones desde el hotfix. El log quedó en 8,171
+>   líneas, sin entradas nuevas. No se forzaron crons ni mutaciones manuales.
 
 ### Fixed — `FULL-QA-2026-12-06` (credenciales, webhooks, KYC y QA público)
 
