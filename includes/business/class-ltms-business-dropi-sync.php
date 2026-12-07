@@ -202,6 +202,11 @@ class LTMS_Business_Dropi_Sync {
 			$dropi_id = (string) $producto->get_meta( self::META_DROPI_ID );
 			$dropi    = $por_id[ $dropi_id ] ?? null;
 
+			// KACHE-CATALOG-2026-12-07 FIX: el feed real no incluye categorías.
+			// Garantizar al menos la categoría de marca también en productos ya
+			// sincronizados (antes assign_categories solo corría al crear).
+			self::assign_categories( (int) $producto->get_id(), (array) ( $dropi['categorias'] ?? [] ) );
+
 			if ( null === $dropi ) {
 				// El proveedor lo sacó del catálogo: despublicar por seguridad.
 				// Tolerancia a feeds parciales: solo despublicar tras N ausencias consecutivas.
@@ -300,6 +305,10 @@ class LTMS_Business_Dropi_Sync {
 		$existente = self::find_product_by_dropi_id( $producto['id'] );
 
 		if ( null !== $existente ) {
+			// KACHE-CATALOG-2026-12-07 FIX: reparar categorías en el early-return
+			// de idempotencia; un producto existente nunca volvía a clasificarse.
+			self::assign_categories( (int) $existente->get_id(), (array) ( $producto['categorias'] ?? [] ) );
+
 			// Ya publicado: solo reactivar si estaba en draft y sigue aprobado.
 			if ( 'publish' !== $existente->get_status() ) {
 				$existente->set_status( 'publish' );
@@ -572,20 +581,38 @@ class LTMS_Business_Dropi_Sync {
 	/**
 	 * Asigna categorías Woo creándolas si no existen.
 	 *
+	 * KACHE-CATALOG-2026-12-07 FIX: el feed DropAnalytics vigente no expone
+	 * ningún campo de categoría. Todo producto Dropi recibe la categoría de
+	 * marca KACHÉ como fallback honesto (sin inventar una clasificación por
+	 * keywords); si el feed sí trae categorías, se conservan además de KACHÉ.
+	 * La categoría default "Uncategorized" se retira al quedar clasificado.
+	 * Es pública para permitir el backfill operativo sin republicar productos.
+	 *
 	 * @param int   $product_id ID de producto.
 	 * @param array $categorias Nombres de categoría Dropi.
 	 * @return void
 	 */
-	private static function assign_categories( int $product_id, array $categorias ): void {
-		if ( empty( $categorias ) || ! taxonomy_exists( 'product_cat' ) ) {
+	public static function assign_categories( int $product_id, array $categorias ): void {
+		if ( $product_id <= 0 || ! taxonomy_exists( 'product_cat' ) ) {
 			return;
 		}
 
-		$term_ids = [];
+		$brand_name = class_exists( 'LTMS_Business_Dropi_Brand' )
+			? (string) LTMS_Business_Dropi_Brand::config()['brand_name']
+			: 'KACHÉ';
+		$nombres    = array_merge( [ $brand_name ], array_slice( $categorias, 0, 3 ) );
+		$term_ids   = [];
+		$seen       = [];
 
-		foreach ( array_slice( $categorias, 0, 3 ) as $nombre ) {
+		foreach ( $nombres as $nombre ) {
+			$nombre = trim( sanitize_text_field( (string) $nombre ) );
+			$key    = function_exists( 'mb_strtolower' ) ? mb_strtolower( $nombre, 'UTF-8' ) : strtolower( $nombre );
+			if ( '' === $nombre || isset( $seen[ $key ] ) ) {
+				continue;
+			}
+			$seen[ $key ] = true;
+
 			$term = term_exists( $nombre, 'product_cat' );
-
 			if ( ! $term ) {
 				$term = wp_insert_term( $nombre, 'product_cat' );
 			}
@@ -595,8 +622,16 @@ class LTMS_Business_Dropi_Sync {
 			}
 		}
 
-		if ( ! empty( $term_ids ) ) {
-			wp_set_object_terms( $product_id, $term_ids, 'product_cat', true );
+		$term_ids = array_values( array_unique( array_filter( $term_ids ) ) );
+		if ( empty( $term_ids ) ) {
+			return;
+		}
+
+		wp_set_object_terms( $product_id, $term_ids, 'product_cat', true );
+
+		$default_id = (int) get_option( 'default_product_cat', 0 );
+		if ( $default_id > 0 && ! in_array( $default_id, $term_ids, true ) ) {
+			wp_remove_object_terms( $product_id, $default_id, 'product_cat' );
 		}
 	}
 

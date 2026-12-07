@@ -240,6 +240,11 @@ if ( ! empty( $pv_cat_terms ) && ! is_wp_error( $pv_cat_terms ) ) {
 $pv_cat_carousels = array();
 if ( ! empty( $pv_cat_terms ) && ! is_wp_error( $pv_cat_terms ) ) {
     foreach ( array_slice( $pv_cat_terms, 0, 8 ) as $pv_cc_term ) {
+        // KACHE-CATALOG-2026-12-07 FIX: KACHÉ tiene vitrina propia más abajo;
+        // no duplicar su categoría fallback entre los carruseles genéricos.
+        if ( 'kache' === (string) ( $pv_cc_term->slug ?? '' ) ) {
+            continue;
+        }
         $pv_cc_id = (int) ( $pv_cc_term->term_id ?? 0 );
         if ( $pv_cc_id < 1 ) {
             continue;
@@ -276,6 +281,38 @@ if ( ! empty( $pv_cat_terms ) && ! is_wp_error( $pv_cat_terms ) ) {
             'ids'     => $pv_cc_ids,
         );
     }
+}
+
+/* 3c. KACHE-CATALOG-2026-12-07 FIX: vitrina garantizada para el catálogo
+ * propio. Antes el home solo consultaba categorías; el feed Dropi no trae
+ * categorías y estos productos nunca entraban en ninguna query. El meta
+ * `_ltms_dropi_id` es la fuente de verdad incluso para productos antiguos. */
+$pv_kache_name = class_exists( 'LTMS_Business_Dropi_Brand' )
+    ? (string) LTMS_Business_Dropi_Brand::config()['brand_name']
+    : 'KACHÉ';
+$pv_kache_args = wp_parse_args( $pv_popularity_args, array(
+    'post_type'           => 'product',
+    'post_status'         => 'publish',
+    'posts_per_page'      => 12,
+    'ignore_sticky_posts' => true,
+    'no_found_rows'       => false,
+    'fields'              => 'ids',
+    'meta_query'          => array_merge( $pv_vis_meta_query, array(
+        array(
+            'key'     => '_ltms_dropi_id',
+            'compare' => 'EXISTS',
+        ),
+    ) ),
+) );
+$pv_kache_query = new WP_Query( $pv_kache_args );
+if ( ! empty( $pv_kache_query->posts ) ) {
+    array_unshift( $pv_cat_carousels, array(
+        'term_id' => 'kache',
+        'name'    => $pv_kache_name,
+        'count'   => (int) $pv_kache_query->found_posts,
+        'url'     => add_query_arg( 'ltms_kache', '1', $pv_shop_url ),
+        'ids'     => array_map( 'intval', $pv_kache_query->posts ),
+    ) );
 }
 
 /* ---------------------------------------------------------------------------

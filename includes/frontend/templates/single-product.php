@@ -47,6 +47,9 @@ if ( ! $product ) {
 
 $product_id = $product->get_id();
 $post_id    = $product_id;
+// KACHE-CATALOG-2026-12-07 FIX: KACHÉ es catálogo propio (post_author=0),
+// no un vendor financiero. Su identidad se resuelve por el meta Dropi.
+$is_kache_product = '' !== (string) get_post_meta( $product_id, '_ltms_dropi_id', true );
 
 /* ---------------------------------------------------------------------------
  * 1. Datos del vendor (multi-vendor)
@@ -69,6 +72,19 @@ if ( $store_slug ) {
     $store_url = get_author_posts_url( $vendor_id );
 } else {
     $store_url = '#';
+}
+
+// KACHE-CATALOG-2026-12-07 FIX: mostrar la misma acción "Ver tienda" de
+// los demás productos, enlazada al catálogo filtrado por el meta Dropi.
+if ( $is_kache_product ) {
+    $store_name = class_exists( 'LTMS_Business_Dropi_Brand' )
+        ? (string) LTMS_Business_Dropi_Brand::config()['brand_name']
+        : 'KACHÉ';
+    $store_url  = add_query_arg(
+        'ltms_kache',
+        '1',
+        get_permalink( wc_get_page_id( 'shop' ) )
+    );
 }
 
 $kyc_status   = $vendor_id > 0 ? (string) get_user_meta( $vendor_id, 'ltms_kyc_status', true ) : '';
@@ -258,12 +274,16 @@ do_action( 'woocommerce_before_main_content' );
                 /* -----------------------------------------------------------------
                  * Vendor mini-card (multi-vendor)
                  * --------------------------------------------------------------- */
-                if ( $vendor_id > 0 ) :
+                if ( $vendor_id > 0 || $is_kache_product ) :
                 ?>
                     <div class="pv-vendor-minicard" <?php echo $store_url !== '#' ? '' : 'aria-hidden="true"'; ?>>
                         <a class="pv-vendor-minicard__link" href="<?php echo esc_url( $store_url ); ?>">
                             <span class="pv-vendor-minicard__avatar">
-                                <?php echo get_avatar( $vendor_id, 44, '', $store_name, array( 'class' => 'pv-vendor-minicard__img' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
+                                <?php if ( $vendor_id > 0 ) : ?>
+                                    <?php echo get_avatar( $vendor_id, 44, '', $store_name, array( 'class' => 'pv-vendor-minicard__img' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
+                                <?php else : ?>
+                                    <span class="pv-vendor-minicard__brand-mark" aria-hidden="true"><?php echo esc_html( mb_substr( $store_name, 0, 1, 'UTF-8' ) ); ?></span>
+                                <?php endif; ?>
                             </span>
                             <span class="pv-vendor-minicard__body">
                                 <span class="pv-vendor-minicard__name">
@@ -791,6 +811,7 @@ do_action( 'ltms_after_single_product_plazaviva', $product );
 }
 .pv-scope.pv-product-page .pv-vendor-minicard__avatar{flex-shrink:0;}
 .pv-scope.pv-product-page .pv-vendor-minicard__avatar img,.pv-scope.pv-product-page .pv-vendor-minicard__img{width:44px;height:44px;border-radius:50%;display:block;}
+.pv-scope.pv-product-page .pv-vendor-minicard__brand-mark{display:flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:50%;background:var(--primary);color:#fff;font-family:var(--display);font-size:20px;font-weight:800;}
 .pv-scope.pv-product-page .pv-vendor-minicard__body{display:flex;flex-direction:column;gap:4px;min-width:0;}
 .pv-scope.pv-product-page .pv-vendor-minicard__name{display:flex;align-items:center;gap:8px;font-weight:700;font-size:14.5px;flex-wrap:wrap;}
 .pv-scope.pv-product-page .pv-vendor-minicard__meta{display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--text-3);flex-wrap:wrap;}

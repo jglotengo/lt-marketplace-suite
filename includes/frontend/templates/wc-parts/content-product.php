@@ -113,6 +113,16 @@ if ( $pv_vendor_id > 0 ) {
     $pv_vendor_url = apply_filters( 'ltms_vendor_store_url', home_url( '/vendor/' . $pv_vendor_id . '/' ), $pv_vendor_id );
 }
 
+// KACHE-CATALOG-2026-12-07 FIX: los productos propios no tienen autor/vendor;
+// resolver marca y URL por meta para que las cards del home también la muestren.
+$pv_is_kache_product = '' !== (string) get_post_meta( $pv_pid, '_ltms_dropi_id', true );
+if ( $pv_is_kache_product ) {
+    $pv_vendor_name = class_exists( 'LTMS_Business_Dropi_Brand' )
+        ? (string) LTMS_Business_Dropi_Brand::config()['brand_name']
+        : 'KACHÉ';
+    $pv_vendor_url  = add_query_arg( 'ltms_kache', '1', get_permalink( wc_get_page_id( 'shop' ) ) );
+}
+
 /* ---------------------------------------------------------------------------
  * 3. Swatches (variaciones de color) si es producto variable
  * ------------------------------------------------------------------------- */

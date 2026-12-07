@@ -135,6 +135,7 @@ class LTMS_Native_Templates {
      *    filtran por su cuenta en is_product_taxonomy).
      *  - `min_price` / `max_price` (meta query NUMERIC sobre `_price`).
      *  - `instock` (meta query sobre `_stock_status` = instock).
+     *  - `ltms_kache` (meta query EXISTS sobre `_ltms_dropi_id`, solo shop).
      * Se registra en init() vía woocommerce_product_query (prioridad 10).
      *
      * @param \WP_Query $q Query principal del loop de productos.
@@ -173,6 +174,12 @@ class LTMS_Native_Templates {
         // Stock ("En stock").
         if ( ! empty( $_GET['instock'] ) ) {
             $meta_query[] = [ 'key' => '_stock_status', 'value' => 'instock' ];
+        }
+
+        // KACHE-CATALOG-2026-12-07 FIX: vitrina pública de la tienda propia.
+        // El meta es la fuente de verdad porque estos productos tienen author=0.
+        if ( is_shop() && ! empty( $_GET['ltms_kache'] ) ) {
+            $meta_query[] = [ 'key' => '_ltms_dropi_id', 'compare' => 'EXISTS' ];
         }
 
         if ( ! empty( $meta_query ) ) {

@@ -50,7 +50,7 @@ do_action( 'woocommerce_before_main_content' );
  */
 $pv_shop_base = get_permalink( wc_get_page_id( 'shop' ) );
 $pv_filter = array();
-foreach ( array( 'product_cat', 'min_price', 'max_price', 'instock' ) as $pv_k ) {
+foreach ( array( 'product_cat', 'min_price', 'max_price', 'instock', 'ltms_kache' ) as $pv_k ) {
     if ( isset( $_GET[ $pv_k ] ) && '' !== $_GET[ $pv_k ] ) {
         $pv_filter[ $pv_k ] = sanitize_text_field( wp_unslash( $_GET[ $pv_k ] ) );
     }
@@ -70,6 +70,7 @@ $pv_cat_slug = isset( $pv_filter['product_cat'] ) ? (string) $pv_filter['product
 $pv_min      = isset( $pv_filter['min_price'] ) ? (string) $pv_filter['min_price'] : '';
 $pv_max      = isset( $pv_filter['max_price'] ) ? (string) $pv_filter['max_price'] : '';
 $pv_instock  = isset( $pv_filter['instock'] );
+$pv_is_kache = ! empty( $pv_filter['ltms_kache'] );
 $pv_view     = ( isset( $_GET['view'] ) && 'list' === $_GET['view'] ) ? 'list' : 'grid';
 // CAT-NORM-002 (2026-09-29): lista NORMALIZADA (fingerprint dedup
 // case/acento/singular-plural + nombre en MAYÚSCULAS + solo con productos) —
@@ -90,7 +91,11 @@ $pv_cats     = array_slice( is_array( $pv_cats_raw ) ? $pv_cats_raw : [], 0, 15 
 
     <?php if ( apply_filters( 'woocommerce_show_page_title', true ) ) : ?>
         <h1 class="pv-shop__title">
-            <?php if ( function_exists( 'woocommerce_page_title' ) ) woocommerce_page_title(); ?>
+            <?php if ( $pv_is_kache ) : ?>
+                <?php echo esc_html( class_exists( 'LTMS_Business_Dropi_Brand' ) ? LTMS_Business_Dropi_Brand::config()['brand_name'] : 'KACHÉ' ); ?>
+            <?php elseif ( function_exists( 'woocommerce_page_title' ) ) : ?>
+                <?php woocommerce_page_title(); ?>
+            <?php endif; ?>
         </h1>
     <?php endif; ?>
 
@@ -118,6 +123,7 @@ $pv_cats     = array_slice( is_array( $pv_cats_raw ) ? $pv_cats_raw : [], 0, 15 
                 <h4 class="pv-shop__filter-title"><?php esc_html_e( 'Precio', 'ltms' ); ?></h4>
                 <form method="get" action="<?php echo esc_url( $pv_shop_base ); ?>" class="pv-shop__filter-price">
                     <?php if ( $pv_instock ) : ?><input type="hidden" name="instock" value="1"><?php endif; ?>
+                    <?php if ( $pv_is_kache ) : ?><input type="hidden" name="ltms_kache" value="1"><?php endif; ?>
                     <?php if ( $pv_cat_slug ) : ?><input type="hidden" name="product_cat" value="<?php echo esc_attr( $pv_cat_slug ); ?>"><?php endif; ?>
                     <?php if ( ! empty( $pv_cat_slugs ) ) : ?><input type="hidden" name="ltms_cats" value="<?php echo esc_attr( implode( ',', $pv_cat_slugs ) ); ?>"><?php endif; ?>
                     <div class="pv-shop__price-field">
