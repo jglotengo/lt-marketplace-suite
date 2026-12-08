@@ -582,9 +582,9 @@ class LTMS_Business_Dropi_Sync {
 	 * Asigna categorías Woo creándolas si no existen.
 	 *
 	 * KACHE-CATALOG-2026-12-07 FIX: el feed DropAnalytics vigente no expone
-	 * ningún campo de categoría. Todo producto Dropi recibe la categoría de
-	 * marca KACHÉ como fallback honesto (sin inventar una clasificación por
-	 * keywords); si el feed sí trae categorías, se conservan además de KACHÉ.
+	 * ningún campo de categoría. KACHÉ es solo el fallback temporal cuando no
+	 * existe otra clasificación; si el feed sí trae categorías, se usan esas.
+	 * KACHE-AI-2026-12-07: una categoría específica IA o manual nunca se pisa.
 	 * La categoría default "Uncategorized" se retira al quedar clasificado.
 	 * Es pública para permitir el backfill operativo sin republicar productos.
 	 *
@@ -597,10 +597,19 @@ class LTMS_Business_Dropi_Sync {
 			return;
 		}
 
+		// KACHE-AI-2026-12-07: una categoría IA/manual específica manda sobre el
+		// fallback. Sin esta guarda el cron reinsertaba KACHÉ cada 30 minutos.
+		if ( 'applied' === (string) get_post_meta( $product_id, '_ltms_kache_ai_status', true ) ) {
+			return;
+		}
+		if ( empty( $categorias ) && self::has_specific_category( $product_id ) ) {
+			return;
+		}
+
 		$brand_name = class_exists( 'LTMS_Business_Dropi_Brand' )
 			? (string) LTMS_Business_Dropi_Brand::config()['brand_name']
 			: 'KACHÉ';
-		$nombres    = array_merge( [ $brand_name ], array_slice( $categorias, 0, 3 ) );
+		$nombres    = empty( $categorias ) ? [ $brand_name ] : array_slice( $categorias, 0, 3 );
 		$term_ids   = [];
 		$seen       = [];
 
@@ -633,6 +642,26 @@ class LTMS_Business_Dropi_Sync {
 		if ( $default_id > 0 && ! in_array( $default_id, $term_ids, true ) ) {
 			wp_remove_object_terms( $product_id, $default_id, 'product_cat' );
 		}
+	}
+
+	/**
+	 * KACHE-AI-2026-12-07: detecta si ya existe una categoría distinta del
+	 * fallback KACHÉ y de la categoría default de WooCommerce.
+	 */
+	private static function has_specific_category( int $product_id ): bool {
+		$default_id = (int) get_option( 'default_product_cat', 0 );
+		$terms      = wp_get_object_terms( $product_id, 'product_cat' );
+		if ( ! is_array( $terms ) ) {
+			return false;
+		}
+		foreach ( $terms as $term ) {
+			$slug = (string) ( $term->slug ?? '' );
+			if ( 'kache' !== $slug && (int) ( $term->term_id ?? 0 ) !== $default_id ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**

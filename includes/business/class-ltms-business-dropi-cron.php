@@ -129,5 +129,10 @@ class LTMS_Business_Dropi_Cron {
 		if ( $timestamp ) {
 			wp_unschedule_event( $timestamp, 'ltms_dropi_sync_products' );
 		}
+
+		$timestamp = wp_next_scheduled( 'ltms_kache_ai_enrich' );
+		if ( $timestamp ) {
+			wp_unschedule_event( $timestamp, 'ltms_kache_ai_enrich' );
+		}
 	}
 }

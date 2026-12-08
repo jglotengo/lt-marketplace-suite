@@ -45,6 +45,15 @@ $fields = [
     'ltms_dropi_brand_name'          => [ 'label' => 'Nombre de la marca',             'type' => 'text', 'default' => 'KACHÉ', 'desc' => 'Se usa en la ficha publicada ("Soporte y garantía …").' ],
     'ltms_dropi_tagline'             => [ 'label' => 'Eslogan de la marca',            'type' => 'text', 'default' => 'Más marcas, más ahorro' ],
     'ltms_dropi_sku_prefix'          => [ 'label' => 'Prefijo de SKU',                 'type' => 'text', 'default' => 'KCH', 'desc' => 'SKU publicado: {PREFIJO}-{id_dropi} (ej: KCH-88001). Solo letras y números.' ],
+
+    // ── KACHE-AI-2026-12-07: enriquecimiento cloud con OpenRouter ────────────
+    'ltms_openrouter_api_key'         => [ 'label' => 'OpenRouter API key (cifrada)',   'type' => 'password', 'desc' => 'Para el modelo gratuito nvidia/nemotron-3.5-super-vl:free. Se guarda cifrada. Sin clave no se hacen llamadas. Dejar vacío para mantener la actual.' ],
+    'ltms_kache_ai_enabled'           => [ 'label' => 'Activar worker de IA',           'type' => 'checkbox', 'default' => '0', 'desc' => 'Programa un producto cada 30 minutos en SiteGround (máximo 48 llamadas/día). No depende de PC local.' ],
+    'ltms_kache_ai_apply_changes'     => [ 'label' => 'Aplicar cambios a productos',    'type' => 'checkbox', 'default' => '0', 'desc' => 'Apagado = solo vista previa. Activar únicamente después de revisar el piloto de 3 productos.' ],
+    'ltms_kache_ai_mode'              => [ 'label' => 'Alcance de la IA',               'type' => 'select', 'options' => [ 'pilot' => 'Piloto: solo IDs indicados', 'backfill' => 'Backfill: todo el catálogo pendiente' ], 'default' => 'pilot' ],
+    'ltms_kache_ai_pilot_ids'         => [ 'label' => 'IDs del piloto (máximo 3)',      'type' => 'text', 'default' => '', 'desc' => 'IDs WooCommerce separados por comas. Recomendado: tres productos de categorías distintas.' ],
+    'ltms_kache_ai_min_confidence'    => [ 'label' => 'Confianza mínima de IA',         'type' => 'number', 'default' => '0.85', 'desc' => 'Entre 0 y 1. Por debajo queda en revisión y no modifica el producto.' ],
+    'ltms_kache_ai_allow_new_categories' => [ 'label' => 'Permitir categorías aprobadas nuevas', 'type' => 'checkbox', 'default' => '1', 'desc' => 'Solo crea ramas de la taxonomía controlada (Hogar, Tecnología, etc.); nunca nombres inventados por IA.' ],
 ];
 
 if ( ! function_exists( 'ltms_dropi_settings_value' ) ) :

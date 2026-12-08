@@ -926,6 +926,10 @@ final class LTMS_Core_Kernel {
         if ( class_exists( 'LTMS_Business_Dropi_Cron' ) ) {
             LTMS_Business_Dropi_Cron::init();
         }
+        // KACHE-AI-2026-12-07: enriquecimiento cloud (OpenRouter) por lotes.
+        if ( class_exists( 'LTMS_Business_Kache_AI' ) ) {
+            LTMS_Business_Kache_AI::init();
+        }
     }
 
     /**

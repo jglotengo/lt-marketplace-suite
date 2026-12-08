@@ -87,6 +87,7 @@ final class LTMS_Core_Deactivator {
             // Dropi → KACHE (LTMS_Business_Dropi_Cron)
             'ltms_dropi_discover_products',
             'ltms_dropi_sync_products',
+            'ltms_kache_ai_enrich',
         ];
 
         foreach ( $hooks as $hook ) {

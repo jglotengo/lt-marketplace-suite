@@ -123,6 +123,7 @@ final class LTMS_Admin_Settings {
                 'ltms_openpay_mx_priv_key', 'ltms_openpay_webhook_token', // DR2-P1-10
                 'ltms_dropi_bff_token',       // Dropi → KACHÉ (JWT BFF)
                 'ltms_dropi_feed_token',      // Dropi → KACHÉ (token de ingesta)
+                'ltms_openrouter_api_key',    // KACHE-AI (OpenRouter Nemotron free)
             ];
 
             if ( in_array( $key, $encrypted_fields, true ) && empty( $value ) ) {
@@ -421,6 +422,9 @@ final class LTMS_Admin_Settings {
                 'ltms_dropi_require_image',
                 'ltms_dropi_require_price',
                 'ltms_dropi_block_dropi_images',
+                'ltms_kache_ai_enabled',
+                'ltms_kache_ai_apply_changes',
+                'ltms_kache_ai_allow_new_categories',
             ];
             foreach ( $dropi_bool_keys as $dropi_key ) {
                 $raw = isset( $data[ $dropi_key ] ) ? (string) $data[ $dropi_key ] : '';

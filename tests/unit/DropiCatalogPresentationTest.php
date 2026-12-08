@@ -22,6 +22,8 @@ final class DropiCatalogPresentationTest extends LTMS_Unit_Test_Case {
 		$root = dirname( __DIR__, 2 );
 		require_once $root . '/includes/business/class-ltms-business-dropi-brand.php';
 		require_once $root . '/includes/business/class-ltms-business-dropi-sync.php';
+		Functions\when( 'get_post_meta' )->justReturn( '' );
+		Functions\when( 'wp_get_object_terms' )->justReturn( [] );
 	}
 
 	private function source( string $relative ): string {
@@ -38,10 +40,10 @@ final class DropiCatalogPresentationTest extends LTMS_Unit_Test_Case {
 		\LTMS_Business_Dropi_Sync::assign_categories( 123, [] );
 	}
 
-	public function test_assign_categories_preserves_feed_categories_besides_kache(): void {
+	public function test_assign_categories_uses_feed_categories_without_brand_fallback(): void {
 		Functions\when( 'taxonomy_exists' )->justReturn( true );
 		Functions\when( 'term_exists' )->alias( static fn( string $name ) => [ 'term_id' => 'KACHÉ' === $name ? 70 : 51 ] );
-		Functions\expect( 'wp_set_object_terms' )->once()->with( 123, [ 70, 51 ], 'product_cat', true );
+		Functions\expect( 'wp_set_object_terms' )->once()->with( 123, [ 51 ], 'product_cat', true );
 		Functions\expect( 'wp_remove_object_terms' )->never();
 
 		\LTMS_Business_Dropi_Sync::assign_categories( 123, [ 'Hogar' ] );
@@ -51,7 +53,7 @@ final class DropiCatalogPresentationTest extends LTMS_Unit_Test_Case {
 		Functions\when( 'taxonomy_exists' )->justReturn( true );
 		Functions\when( 'term_exists' )->alias( static fn( string $name ) => 'KACHÉ' === $name ? [ 'term_id' => 70 ] : null );
 		Functions\expect( 'wp_insert_term' )->once()->with( 'Hogar', 'product_cat' )->andReturn( [ 'term_id' => 51 ] );
-		Functions\expect( 'wp_set_object_terms' )->once()->with( 123, [ 70, 51 ], 'product_cat', true );
+		Functions\expect( 'wp_set_object_terms' )->once()->with( 123, [ 51 ], 'product_cat', true );
 
 		\LTMS_Business_Dropi_Sync::assign_categories( 123, [ 'Hogar' ] );
 	}
