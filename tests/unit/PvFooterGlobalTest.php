@@ -180,7 +180,9 @@ final class PvFooterGlobalTest extends LTMS_Unit_Test_Case {
 		$this->assertStringContainsString( 'https://www.instagram.com/lotengooficial/', $src, 'FOOTER-GLOBAL-D: redes reales del operador (Instagram).' );
 		$this->assertStringContainsString( "'ltms_home_footer_brands'", $src, 'FOOTER-GLOBAL-D: el filtro de marcas conserva su nombre original (backward compat).' );
 		$this->assertStringContainsString( 'logos-footer-4.png', $src, 'FOOTER-GLOBAL-D: marcas de pagos full-size (OpenPay/PSE/Nequi/Visa...).' );
-		$this->assertStringContainsString( 'logo-lacardio.png', $src, 'FOOTER-GLOBAL-D: LaCardio full-size.' );
+		$this->assertStringContainsString( 'fundacion-cardioinfantil.png', $src, 'FOOTER-CARDIO-2026-12-08: logo correcto de Fundación Cardio Infantil.' );
+		$this->assertStringContainsString( "'width' => 712, 'height' => 280", $src, 'FOOTER-CARDIO-2026-12-08: dimensiones reales 712x280 del nuevo asset.' );
+		$this->assertStringNotContainsString( 'logo-lacardio.png', $src, 'FOOTER-CARDIO-2026-12-08: el asset antiguo de uploads queda reemplazado.' );
 		$this->assertStringContainsString( "'width' => 640, 'height' => 360", $src, 'FOOTER-GLOBAL-D: width/height explícitos en las marcas (CLS 0, retina 2x).' );
 		$this->assertStringContainsString( 'LTMS_Currency_Manager', $src, 'FOOTER-GLOBAL-D: selector de moneda con bail defensivo.' );
 		$this->assertStringContainsString( 'pv-home-footer__bottom', $src, 'FOOTER-GLOBAL-D: línea de ©.' );

@@ -193,7 +193,7 @@ final class HomeUxV3Test extends LTMS_Unit_Test_Case {
 		// variantes -300x salían blurry a los tamaños de render nuevos).
 		foreach ( array(
 			'logos-footer-4.png' => 'logos de métodos de pago (PSE/Nequi/Daviplata/Visa/Mastercard/Amex/OpenPay)',
-			'logo-lacardio.png'  => 'Fundación Cardioinfantil LaCardio (donaciones)',
+			'fundacion-cardioinfantil.png' => 'Fundación Cardio Infantil (donaciones)',
 			'logo-foot-1.png'    => 'Cámara de Comercio de Cali — La CCC',
 			'logo-foot-2.png'    => 'Cámara Colombiana de Comercio Electrónico',
 		) as $file => $why ) {
@@ -203,6 +203,12 @@ final class HomeUxV3Test extends LTMS_Unit_Test_Case {
 				sprintf( 'HOME-UX3-002: la imagen %s (%s) debe estar en el footer.', $file, $why )
 			);
 		}
+		$cardio_path = dirname( __DIR__, 2 ) . '/assets/img/fundacion-cardioinfantil.png';
+		$this->assertFileExists( $cardio_path, 'FOOTER-CARDIO-2026-12-08: el logo correcto debe viajar como asset del plugin.' );
+		$cardio_info = getimagesize( $cardio_path );
+		$this->assertSame( 712, $cardio_info[0], 'El ancho real del logo debe conservarse para CLS/aspect-ratio.' );
+		$this->assertSame( 280, $cardio_info[1], 'El alto real del logo debe conservarse para CLS/aspect-ratio.' );
+		$this->assertStringNotContainsString( 'logo-lacardio.png', $src, 'El asset antiguo de uploads debe quedar reemplazado.' );
 		$this->assertStringContainsString(
 			"apply_filters( 'ltms_home_footer_brands',",
 			$src,

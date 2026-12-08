@@ -155,7 +155,9 @@ class LTMS_PV_Footer {
 
 		$pv_footer_brands = apply_filters( 'ltms_home_footer_brands', array(
 			array( 'src' => '/wp-content/uploads/2025/10/logos-footer-4.png', 'alt' => __( 'Pagos seguros: PSE, Nequi, Daviplata, Visa, Mastercard, Amex, OpenPay', 'ltms' ), 'width' => 640, 'height' => 360 ),
-			array( 'src' => '/wp-content/uploads/2026/09/logo-lacardio.png', 'alt' => __( 'Fundación Cardioinfantil LaCardio', 'ltms' ), 'width' => 480, 'height' => 178 ),
+			// FOOTER-CARDIO-2026-12-08: logo correcto suministrado por el operador,
+			// versionado en el plugin (712x280) en vez del asset viejo de uploads.
+			array( 'src' => ( defined( 'LTMS_ASSETS_URL' ) ? LTMS_ASSETS_URL : '' ) . 'img/fundacion-cardioinfantil.png', 'alt' => __( 'Fundación Cardio Infantil', 'ltms' ), 'width' => 712, 'height' => 280 ),
 			array( 'src' => '/wp-content/uploads/2025/10/logo-foot-1.png',    'alt' => __( 'Cámara de Comercio de Cali — La CCC', 'ltms' ), 'width' => 640, 'height' => 360 ),
 			array( 'src' => '/wp-content/uploads/2025/10/logo-foot-2.png',    'alt' => __( 'Cámara Colombiana de Comercio Electrónico', 'ltms' ), 'width' => 640, 'height' => 360 ),
 		) );
@@ -190,8 +192,9 @@ class LTMS_PV_Footer {
 			<div class="pv-section pv-home-footer__payrow">
 				<ul class="pv-home-footer__brands" aria-label="<?php esc_attr_e( 'Pagos seguros, donaciones y afiliaciones', 'ltms' ); ?>">
 					<?php foreach ( $pv_footer_brands as $pv_brand ) : ?>
+						<?php $pv_brand_url = 0 === strpos( $pv_brand['src'], 'http' ) ? $pv_brand['src'] : home_url( $pv_brand['src'] ); ?>
 						<li class="pv-home-footer__brand-item">
-							<img src="<?php echo esc_url( home_url( $pv_brand['src'] ) ); ?>" alt="<?php echo esc_attr( $pv_brand['alt'] ); ?>" width="<?php echo absint( $pv_brand['width'] ); ?>" height="<?php echo absint( $pv_brand['height'] ); ?>" loading="lazy" decoding="async" />
+							<img src="<?php echo esc_url( $pv_brand_url ); ?>" alt="<?php echo esc_attr( $pv_brand['alt'] ); ?>" width="<?php echo absint( $pv_brand['width'] ); ?>" height="<?php echo absint( $pv_brand['height'] ); ?>" loading="lazy" decoding="async" />
 						</li>
 					<?php endforeach; ?>
 				</ul>
