@@ -143,8 +143,11 @@ final class KacheAiEnrichmentTest extends LTMS_Unit_Test_Case {
 	}
 
 	public function test_validate_response_accepts_real_json_shape(): void {
-		$result = \LTMS_Business_Kache_AI::validate_ai_response( json_encode( $this->valid_proposal(), JSON_UNESCAPED_UNICODE ), $this->product );
+		$proposal = $this->valid_proposal();
+		$proposal['title'] = 'fuente solar para jardín automática';
+		$result = \LTMS_Business_Kache_AI::validate_ai_response( json_encode( $proposal, JSON_UNESCAPED_UNICODE ), $this->product );
 		$this->assertIsArray( $result );
+		$this->assertSame( 'Fuente solar para jardín automática', $result['title'], 'KACHE-AI-TITLE-CASE: normaliza la inicial sin cambiar el resto.' );
 		$this->assertSame( 'jardin-exterior', $result['category_slug'] );
 		$this->assertSame( 0.93, $result['confidence'] );
 		$this->assertCount( 2, $result['features'] );
@@ -195,6 +198,17 @@ final class KacheAiEnrichmentTest extends LTMS_Unit_Test_Case {
 		$this->assertSame( 'Fuente solar para jardín automática', $this->product->get_name() );
 		$this->assertStringContainsString( 'Envíos y entregas', $this->product->get_description() );
 		$this->assertSame( [ 123, [ 501 ], 'product_cat', false ], $this->http['last_set_terms'] );
+	}
+
+	public function test_apply_existing_preview_normalizes_lowercase_initial_without_api(): void {
+		$proposal = $this->valid_proposal();
+		$proposal['title'] = 'reloj inteligente d13 con correas adicionales';
+		$this->meta[123]['_ltms_kache_ai_status'] = 'preview';
+		$this->meta[123]['_ltms_kache_ai_result'] = $proposal;
+		$result = \LTMS_Business_Kache_AI::approve_product( 123 );
+		$this->assertSame( 'applied', $result['status'] );
+		$this->assertSame( 'Reloj inteligente d13 con correas adicionales', $this->product->get_name() );
+		$this->assertSame( 0, $this->http['post_count'] );
 	}
 
 	public function test_low_confidence_stays_in_review_without_applying(): void {

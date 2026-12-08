@@ -242,6 +242,8 @@ class LTMS_Business_Kache_AI {
 
 		$description = self::build_description_html( $proposal );
 		self::capture_original( $product );
+		// KACHE-AI-TITLE-CASE: también normaliza previews ya almacenadas.
+		$proposal['title'] = self::normalize_title( (string) $proposal['title'] );
 		$product->set_name( (string) $proposal['title'] );
 		$product->set_description( $description );
 		$product->save();
@@ -278,7 +280,7 @@ class LTMS_Business_Kache_AI {
 			return new \WP_Error( 'kache_ai_json', 'JSON de IA inválido.' );
 		}
 
-		$title       = self::single_line( $response['title'] ?? '' );
+		$title       = self::normalize_title( self::single_line( $response['title'] ?? '' ) );
 		$description = self::multi_line( $response['description'] ?? '' );
 		$slug        = sanitize_key( (string) ( $response['category_slug'] ?? '' ) );
 		$confidence  = (float) ( $response['confidence'] ?? -1 );
@@ -569,6 +571,19 @@ class LTMS_Business_Kache_AI {
 		}
 
 		return $key;
+	}
+
+	/** KACHE-AI-TITLE-CASE: inicial natural sin alterar siglas ni el resto. */
+	private static function normalize_title( string $title ): string {
+		if ( '' === $title ) {
+			return '';
+		}
+		if ( function_exists( 'mb_substr' ) && function_exists( 'mb_strtoupper' ) ) {
+			$first = mb_strtoupper( mb_substr( $title, 0, 1, 'UTF-8' ), 'UTF-8' );
+			return $first . mb_substr( $title, 1, null, 'UTF-8' );
+		}
+
+		return ucfirst( $title );
 	}
 
 	private static function single_line( $value ): string {
