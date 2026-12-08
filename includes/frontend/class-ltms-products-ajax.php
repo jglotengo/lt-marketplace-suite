@@ -18,6 +18,7 @@ class LTMS_Products_Ajax {
         // usa ltms_get_posgold_categories). Verificado repo-completo 2026-09-27.
         add_action( 'wp_ajax_ltms_upload_product_image',  [ $this, 'upload_product_image' ] );
         add_action( 'wp_ajax_ltms_get_product',           [ $this, 'get_product' ] );
+        add_action( 'wp_ajax_ltms_get_product_categories', [ $this, 'get_product_categories' ] ); // KACHE-VENDOR-CAT-LIVE
         add_action( 'wp_ajax_ltms_update_product',        [ $this, 'update_product' ] );
         add_action( 'wp_ajax_ltms_delete_product',        [ $this, 'delete_product' ] );
         add_action( 'wp_ajax_ltms_toggle_product_status', [ $this, 'toggle_product_status' ] );
@@ -217,6 +218,26 @@ class LTMS_Products_Ajax {
         }
 
         wp_send_json_success( [ 'message' => __( 'Configuración guardada exitosamente.', 'ltms' ) ] );
+    }
+
+    /**
+     * KACHE-VENDOR-CAT-LIVE: categorías actuales para refrescar el selector
+     * del SPA sin recargar la página. La taxonomía se lee en cada llamada.
+     */
+    public function get_product_categories() {
+        $this->check_nonce();
+
+        $terms = LTMS_Utils::get_normalized_product_categories( false );
+        $categories = array_map( static function( $term ): array {
+            return [
+                'term_id' => (int) $term->term_id,
+                'slug'    => (string) $term->slug,
+                'name'    => (string) $term->name,
+                'count'   => (int) $term->count,
+            ];
+        }, is_array( $terms ) ? $terms : [] );
+
+        wp_send_json_success( [ 'categories' => array_values( $categories ) ] );
     }
 
     public function get_product() {

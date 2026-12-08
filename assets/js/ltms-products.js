@@ -5,6 +5,37 @@
 (function($){
     'use strict';
 
+    // KACHE-VENDOR-CAT-LIVE: refresca taxonomía sin recargar el SPA.
+    // Devuelve la promesa para que Editar espere antes de elegir category_id.
+    function refreshProductCategories() {
+        return $.ajax({
+            url: ltmsDashboard.ajax_url,
+            method: 'POST',
+            data: { action: 'ltms_get_product_categories', nonce: ltmsDashboard.nonce },
+            success: function(res) {
+                if (!res.success || !res.data || !Array.isArray(res.data.categories)) return;
+                ['#ltms-np-category', '#ltms-ep-category'].forEach(function(selector) {
+                    var $select = $(selector);
+                    if (!$select.length) return;
+                    var selected = $select.val();
+                    var emptyLabel = $select.find('option[value=""]').first().text() || 'Sin categoría';
+                    $select.empty().append($('<option>', { value: '', text: emptyLabel }));
+                    res.data.categories.forEach(function(cat) {
+                        $select.append($('<option>', { value: String(cat.term_id), text: String(cat.name) }));
+                    });
+                    if (selected !== null && selected !== undefined) $select.val(selected);
+                });
+            }
+        });
+    }
+
+    $(document).on('click', '.ltms-nav-item[data-view="products"], .ltms-bottom-nav-item[data-view="products"], [data-action="load-view"][data-view="products"]', function() {
+        refreshProductCategories();
+    });
+    $(document).on('click', '#ltms-add-product-btn, #ltms-add-product-btn-empty', function() {
+        refreshProductCategories();
+    });
+
     // ── Imagen: click en preview o botón ─────────────────────────
     $('#ltms-np-img-preview, #ltms-np-img-btn').on('click', function(){
         $('#ltms-np-img-input').trigger('click');
@@ -276,6 +307,7 @@
         epGalleryIds = [];
         $('#ltms-ep-gallery-ids').val('');
         $('#ltms-ep-gallery-preview').html('<span style="color:#d1d5db;font-size:0.8rem;">Click para añadir imágenes</span>');
+        var categoriesRequest = refreshProductCategories();
         $.ajax({
             url: ltmsDashboard.ajax_url,
             method: 'POST',
@@ -305,7 +337,11 @@
                 // → wp_set_post_terms reemplazaba todos los tags existentes por []. Bug silencioso
                 // que borraba los tags del producto en cada edición. Ver LECCIONES_APRENDIDAS.md #130.
                 $('#ltms-ep-tags').val(d.tags || '');
-                $('#ltms-ep-category').val(d.category_id);
+                // KACHE-VENDOR-CAT-LIVE: esperar el refresh para que una
+                // categoría creada por IA ya exista como <option> al seleccionarla.
+                categoriesRequest.always(function() {
+                    $('#ltms-ep-category').val(d.category_id);
+                });
                 $('#ltms-ep-status').val(d.status);
                 $('#ltms-ep-image-id').val(d.image_id);
                 if(d.image_url){ $('#ltms-ep-img-preview').html('<img src="'+d.image_url+'" style="width:100%;height:100%;object-fit:contain;background:#fff;">'); }
