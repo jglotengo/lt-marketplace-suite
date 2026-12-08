@@ -698,4 +698,15 @@ final class HelpCenterAuditTest extends LTMS_Unit_Test_Case {
 			'AUDIT-FE-HC-010 (backlog): el hook ltms_after_help_center_plazaviva debe seguir declarado (válido para extensión 3rd-party)'
 		);
 	}
+
+	/** SUPPORT-WHATSAPP-2026-12-08: canal real, no placeholder. */
+	public function test_014_whatsapp_soporte_usa_numero_real_y_enlace_seguro(): void {
+		$src = file_get_contents( $this->template_path );
+
+		$this->assertStringContainsString( "get_option( 'ltms_whatsapp_number', '+57 301 410 6251' )", $src, 'El fallback debe ser el número público real de soporte.' );
+		$this->assertStringContainsString( "'https://wa.me/' . preg_replace( '/[^0-9]/', '', \$pv_whatsapp_number )", $src, 'La URL wa.me debe construirse solo con los dígitos del número.' );
+		$this->assertStringContainsString( '?text=\'', $src, 'Debe conservar el mensaje de ayuda precargado.' );
+		$this->assertStringContainsString( 'target="_blank" rel="noopener noreferrer"', $src, 'El enlace externo debe abrir en otra pestaña con rel seguro.' );
+		$this->assertStringNotContainsString( '+57 300 000 0000', $src, 'El placeholder no debe permanecer como fallback.' );
+	}
 }

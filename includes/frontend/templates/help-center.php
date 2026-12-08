@@ -28,7 +28,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 /* ---------------------------------------------------------------------------
  * 1. Datos de contacto
  * ------------------------------------------------------------------------- */
-$pv_whatsapp_number = (string) get_option( 'ltms_whatsapp_number', '+57 300 000 0000' );
+// SUPPORT-WHATSAPP-2026-12-08: número público real de soporte.
+$pv_whatsapp_number = (string) get_option( 'ltms_whatsapp_number', '+57 301 410 6251' );
 $pv_whatsapp_msg    = rawurlencode( __( 'Hola, necesito ayuda con mi compra en el marketplace.', 'ltms' ) );
 $pv_whatsapp_url    = 'https://wa.me/' . preg_replace( '/[^0-9]/', '', $pv_whatsapp_number ) . '?text=' . $pv_whatsapp_msg;
 
