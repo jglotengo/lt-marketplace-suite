@@ -1226,14 +1226,13 @@ wp_body_open();
     private static function get_vendor_categories( int $vendor_id ): array {
         global $wpdb;
 
-        // SF-CAT-DEDUP FIX: los términos product_cat quedaron DUPLICADOS por la
-        // sync VTEX/PosGold (7,480 términos para 307 nombres únicos en dkosmetic;
-        // slug aleatorio -NNN rompía la idempotencia). Esta query agrupa por
-        // nombre y devuelve el term_id más bajo como canónico, colapsando los
-        // duplicados en el sidebar. El COUNT() real por categoría (productos
-        // publicados del vendor) se incluye para que el filtro muestre el número.
+        // SF-CAT-DEDUP + VENDOR-CAT-SCOPE-2026-12-08: consultar solo términos
+        // realmente asignados a productos publicados del vendor. Antes se
+        // escogía MIN(term_id/slug) por nombre, que podía ser un término muerto
+        // y dejar el filtro vacío. Ahora el canónico se elige por product_count
+        // dentro de los términos que el vendor realmente usa.
         $results = $wpdb->get_results( $wpdb->prepare(
-            "SELECT MIN(t.term_id) AS term_id, t.name, MIN(t.slug) AS slug,
+            "SELECT t.term_id, t.name, t.slug,
                     COUNT(DISTINCT p.ID) AS product_count
              FROM {$wpdb->terms} t
              INNER JOIN {$wpdb->term_taxonomy} tt ON tt.term_id = t.term_id
@@ -1243,8 +1242,8 @@ wp_body_open();
                AND p.post_type = 'product'
                AND p.post_status = 'publish'
                AND p.post_author = %d
-             GROUP BY t.name
-             ORDER BY t.name ASC",
+             GROUP BY t.term_id
+             ORDER BY product_count DESC, t.name ASC",
             $vendor_id
         ) );
 
@@ -1252,15 +1251,44 @@ wp_body_open();
             return [];
         }
 
-        // Normalizar a objetos con count (el render usa $cat->count).
-        return array_map( static function ( $row ) {
-            return (object) [
-                'term_id' => (int) $row->term_id,
-                'name'    => $row->name,
-                'slug'    => $row->slug,
-                'count'   => (int) $row->product_count,
+        $groups = [];
+        foreach ( $results as $row ) {
+            $slug = (string) $row->slug;
+            // NO APLICA es un artefacto de syncs, no una categoría navegable.
+            if ( 'no-aplica' === $slug || 0 === strpos( $slug, 'no-aplica-' ) ) {
+                continue;
+            }
+            $fingerprint = class_exists( 'LTMS_Utils' )
+                ? LTMS_Utils::category_fingerprint( (string) $row->name )
+                : strtolower( (string) $row->name );
+            $groups[ $fingerprint ][] = $row;
+        }
+
+        $categories = [];
+        foreach ( $groups as $terms ) {
+            usort( $terms, static function ( $a, $b ) {
+                if ( (int) $b->product_count !== (int) $a->product_count ) {
+                    return (int) $b->product_count <=> (int) $a->product_count;
+                }
+                $a_upper = mb_strtoupper( $a->name, 'UTF-8' ) === $a->name;
+                $b_upper = mb_strtoupper( $b->name, 'UTF-8' ) === $b->name;
+                if ( $a_upper !== $b_upper ) {
+                    return $b_upper <=> $a_upper;
+                }
+                return (int) $a->term_id <=> (int) $b->term_id;
+            } );
+            $canon = $terms[0];
+            $count = array_sum( array_map( static fn( $row ): int => (int) $row->product_count, $terms ) );
+            $categories[] = (object) [
+                'term_id' => (int) $canon->term_id,
+                'name'    => (string) $canon->name,
+                'slug'    => (string) $canon->slug,
+                'count'   => $count,
             ];
-        }, $results );
+        }
+        usort( $categories, static fn( $a, $b ) => $b->count <=> $a->count );
+
+        return $categories;
     }
 
     // ================================================================
