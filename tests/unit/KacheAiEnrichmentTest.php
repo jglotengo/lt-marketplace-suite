@@ -136,10 +136,13 @@ final class KacheAiEnrichmentTest extends LTMS_Unit_Test_Case {
 	public function test_taxonomy_is_closed_unique_and_covers_new_kache_roots(): void {
 		$taxonomy = \LTMS_Business_Kache_AI::taxonomy();
 		$this->assertSame( count( $taxonomy ), count( array_unique( array_keys( $taxonomy ) ) ) );
-		foreach ( [ 'hogar-organizacion', 'tecnologia-electronica', 'automotriz-herramientas', 'jardin-exterior' ] as $slug ) {
+		foreach ( [ 'hogar-organizacion', 'tecnologia-electronica', 'automotriz', 'herramientas-ferreteria', 'jardin-exterior' ] as $slug ) {
 			$this->assertArrayHasKey( $slug, $taxonomy );
 			$this->assertTrue( $taxonomy[ $slug ]['create'] );
 		}
+		$this->assertArrayNotHasKey( 'automotriz-herramientas', $taxonomy, 'KACHE-CAT-SPLIT: automóvil y reparación doméstica no pueden compartir rama.' );
+		$this->assertStringContainsString( 'plomería', $taxonomy['herramientas-ferreteria']['note'] );
+		$this->assertStringContainsString( 'NO usar para plomería', $taxonomy['automotriz']['note'] );
 	}
 
 	public function test_validate_response_accepts_real_json_shape(): void {

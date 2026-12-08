@@ -71,7 +71,9 @@ class LTMS_Business_Kache_AI {
 			'hogar-organizacion'        => [ 'name' => 'Hogar y Organización', 'create' => true, 'note' => 'Armarios, zapateros, almohadas, cobijas, almacenamiento y organización.' ],
 			'hogar-cocina'              => [ 'name' => 'Hogar y Cocina', 'create' => true, 'note' => 'Ollas, utensilios, escurridores y artículos de cocina.' ],
 			'tecnologia-electronica'    => [ 'name' => 'Tecnología y Electrónica', 'create' => true, 'note' => 'Smartwatch, audio, parlantes y dispositivos electrónicos.' ],
-			'automotriz-herramientas'   => [ 'name' => 'Automotriz y Herramientas', 'create' => true, 'note' => 'Accesorios de auto, compresores, pintura y herramientas.' ],
+			// KACHE-CAT-SPLIT-2026-12-08: no mezclar auto con reparación del hogar.
+			'automotriz'                => [ 'name' => 'Automotriz', 'create' => true, 'note' => 'SOLO repuestos, accesorios y electrónica de automóvil, compresores para llantas y cargadores de batería de vehículo. NO usar para plomería ni reparación del hogar.' ],
+			'herramientas-ferreteria'  => [ 'name' => 'Herramientas y Ferretería', 'create' => true, 'note' => 'Herramientas manuales, fontanería, plomería, selladores, pintura, clavos y reparación del hogar. NO usar para accesorios de automóvil.' ],
 			'moda-accesorios'           => [ 'name' => 'Moda y Accesorios', 'create' => true, 'note' => 'Ropa, fajas, bolsos, maletas y accesorios personales.' ],
 			'jardin-exterior'           => [ 'name' => 'Jardín y Exterior', 'create' => true, 'note' => 'Fuentes, decoración y productos para jardín o exterior.' ],
 			'bebes-ninos'               => [ 'name' => 'Bebés y Niños', 'create' => true, 'note' => 'Corrales y artículos para bebés y niños.' ],
