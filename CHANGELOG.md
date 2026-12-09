@@ -4,6 +4,61 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-09
+
+### Fixed — `RETENTION-LOG-SWEPT-AT-2026-12-09` (v2.9.454 / DB 2.9.21)
+
+> Commit `e6a38619` desplegado. La tabla legacy `bkr_lt_retention_log` usaba
+> `created_at`, pero el cron insertaba `swept_at` y registraba un error por cada
+> acción. La migración 2.9.21 crea la columna si falta, rellena valores NULL desde
+> `created_at`, aplica `DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP` y crea
+> `idx_swept_at` sin eliminar `details`, `created_at`, `metadata` ni historial.
+> Verifica valores/default pendientes para reanudar una migración parcial.
+>
+> `RetentionLogSweptAtMigrationTest`: **4 tests / 19 assertions** cubren backfill,
+> idempotencia, retry parcial e insert real del método del cron. Suite local:
+> **5,854 tests / 13,796 assertions / 3 skipped — OK**; SiteGround:
+> **5,854 / 13,788 / 3 skipped — OK**. Producción confirma `DB_VERSION=2.9.21`,
+> `INDEXES=idx_swept_at,PRIMARY`, `ROWS=0`, `MISMATCHED=0` e `insert` correcto
+> dentro de `START TRANSACTION` + `ROLLBACK`.
+
+### Fixed — `DROPI-CRON-META` + `PRIVACY-SCHEMA-2026-12-09` (v2.9.453)
+
+> Commit `c21eab7f` desplegado. Dropi reemplaza dos llamadas inexistentes
+> `set_meta()` por `update_meta_data()` al despublicar por stock/margen. Privacidad
+> deja de escribir `description`, `idempotency_key` y `bank_reference` en tablas
+> donde no existen: wallet y payouts usan `reference`, comisiones/payouts usan
+> `notes`, auditoría usa `message` y security events evita la columna inexistente.
+> La corrección cubre cron, borrado individual y exportador ARCO; no añade
+> columnas ni cambia montos, estados o IDs fiscales.
+>
+> Seis pruebas nuevas (`DropiSyncRefreshTest`, `PrivacyRetentionSchemaTest`)
+> ejecutan el código real con feed temporal y un `$wpdb` que rechaza columnas
+> inválidas. Suite local: **5,850 tests / 13,776 assertions / 3 skipped — OK**;
+> SiteGround: **5,850 / 13,768 / 3 skipped — OK**. Refresh real 19:34 UTC:
+> **102 revisados, 11 actualizados, 1 despublicado, `errores: []`**. Retención
+> ejecutada con rollback sin errores MySQL y exportador ARCO `OK` sin exponer PII.
+
+### Fixed — `PUBLIC-UX-POLISH-2026-12-09` (v2.9.450–2.9.452)
+
+> Commits `970c6001`, `403fabad` y `04473885` desplegados. Auditoría visual real
+> de home, tienda, producto, storefront y registro; se conservan el rojo/negro/
+> dorado de marca, todas las categorías activas y los flujos existentes.
+>
+> - Tienda con contenedor centrado, márgenes, título/migas, sidebar con scroll,
+>   grillas 2–5 columnas y controles táctiles de 44 px.
+> - Guard compartido para excluir `NO APLICA`, `UNCATEGORIZED` y variantes con
+>   sufijo en home, catbar, filtros y desplegable del header; re-auditoría live:
+>   `HEADER/HOME/CATBAR/SHOP_TECHNICAL=NONE`.
+> - Storefront con identidad visible aunque el banner falle, fallback JS sin icono
+>   roto y contraste blanco sobre rojo. Registro con logo 64 px, stepper/CTA de
+>   marca y overrides en la hoja que realmente gana la cascada.
+>
+> Build **50/50 JS + 28/28 CSS**, wizard **8/8 PASS**, fallback del banner validado
+> en source/minificado y capturas finales revisadas. Suite local: **5,844 tests /
+> 13,735 assertions / 3 skipped — OK**; SiteGround: **5,844 / 13,727 / 3 skipped —
+> OK**. Los bloques críticos inline y assets minificados quedaron sincronizados.
+
 ## [Unreleased] — 2026-12-06
 
 ### Fixed — `PROD-CRON-HOTFIX-2026-12-06` (errores reales detectados en logs)

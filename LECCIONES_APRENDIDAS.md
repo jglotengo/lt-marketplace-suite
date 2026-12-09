@@ -1,7 +1,7 @@
 # Lecciones Aprendidas — LT Marketplace Suite
 
-> **Última actualización:** 2026-12-05 (CRON-AUDIT)
-> **Total de lecciones:** 258 (+ 8 del ciclo CRON-AUDIT/P2, #251-258; historial completo conservado)
+> **Última actualización:** 2026-12-09 (PUBLIC-UX-POLISH + DROPI/PRIVACY + RETENTION-LOG)
+> **Total de lecciones:** 266 (+ 6 de los ciclos 2026-12-09, #261-266; historial completo conservado)
 
 ---
 
@@ -23,6 +23,7 @@
 14. [**v2.9.222-239 — Skeleton Loader, Refresco de Nonce (Heartbeat→AJAX propio), WAF, Sincronía Test/Código**](#14-v29222-239--skeleton-loader-refresco-de-nonce-heartbeatajax-propio-waf-sincronía-testcódigo)
 15. [**v2.9.438 — DR2: metadata, cifrado operativo, concurrencia y despliegue**](#38-v29438--dr2-backlog-cifrado-metadata-concurrencia-y-despliegue)
 16. [**CRON-AUDIT — schedules, HPOS, claims e idempotencia**](#39-cron-audit--schedules-hpos-claims-e-idempotencia)
+17. [**v2.9.450-454 — UX pública, WooCommerce CRUD, esquema real y migraciones resumibles**](#41-v29450-454--ux-pública-woocommerce-crud-esquema-real-y-migraciones-resumibles)
 
 ---
 
@@ -5700,3 +5701,35 @@ deben ocultarse (con aviso), no mostrarse inertes. Validación client-side que e
 
 1. **Caso real:** retención y expiración KYC usaban `columna = ''`/`columna != ''` sobre DATE/DATETIME; MySQL estricto rechazaba cada consulta. Newsletter además leía su tabla antes del primer alta que la crea.
 2. **Regla preventiva:** para columnas temporales nullable usar `IS NULL`/`IS NOT NULL` y nunca cadena vacía como centinela. Antes de consultar una tabla creada bajo demanda, comprobar su existencia y salir sin efectos. Cubrir el SQL generado y el caso de tabla ausente ejecutando el método real; no ejecutar el cron productivo solo para validar.
+
+## 41. v2.9.450-454 — UX pública, WooCommerce CRUD, esquema real y migraciones resumibles
+
+### Lección #261: WooCommerce escribe meta con `update_meta_data()`, no `set_meta()`
+
+1. **Caso real:** el refresh Dropi usaba `$producto->set_meta()` al despublicar por stock bajo o margen roto. El método no existe en `WC_Product`, así que el cron moría justo antes de guardar el motivo y repetía el error cada 30 minutos. La rama de producto desaparecido ya usaba la API correcta y servía como referencia dentro del mismo archivo.
+2. **Regla preventiva:** para escrituras CRUD de productos usar `update_meta_data()` y lecturas `get_meta()`, seguidos de `save()` cuando corresponda. Probar el orquestador real con un objeto estricto que no implemente `set_meta()` ni un `__call` permisivo. Validar también el resumen natural del cron: contadores y `errores: []`, no solo `method_exists()`.
+
+### Lección #262: el nombre semántico de una columna no prueba que exista en el esquema real
+
+1. **Caso real:** privacidad escribía `description` en commissions, payouts, audit logs y security events; también intentaba anonimizar `idempotency_key` y `bank_reference`, inexistentes. Wallet guarda la idempotencia en `reference`; commissions/payouts usan `notes`; audit log usa `message`. El exportador ARCO repetía `bank_reference` en su SELECT.
+2. **Regla preventiva:** antes de escribir SQL de retención, consultar `information_schema` y mapear explícitamente columna de anotación vs columnas PII. No crear columnas redundantes solo para que el query viejo pase: eso dejaría la PII real sin anonimizar. El test debe usar un `$wpdb` que rechace columnas desconocidas y cubrir cron, borrado individual y exportador.
+
+### Lección #263: `CREATE TABLE IF NOT EXISTS` no actualiza tablas legacy
+
+1. **Caso real:** `bkr_lt_retention_log` ya existía con `created_at`, mientras la migración original solo declaraba `swept_at` dentro de `CREATE TABLE IF NOT EXISTS`. Como la tabla existía, MySQL ignoraba toda la definición y el cron seguía fallando en cada insert.
+2. **Regla preventiva:** las diferencias de esquema requieren una migración versionada explícita: comprobar `information_schema.COLUMNS`, añadir la columna faltante, rellenar datos legacy y crear el índice. No borrar columnas antiguas ni historial salvo decisión expresa. En producción verificar columna/default/índice y ejecutar el insert real dentro de rollback.
+
+### Lección #264: una migración debe reanudar una corrida parcial, no solo una instalación nueva
+
+1. **Caso real:** una migración que solo hace backfill dentro de `if (!column_exists)` puede agregar la columna y fallar después. En el retry la columna ya existe, por lo que el backfill nunca se ejecuta y los datos quedan incompletos aunque la versión final parezca correcta.
+2. **Regla preventiva:** separar existencia, datos y definición. Comprobar `COUNT(*) ... WHERE col IS NULL`, `COLUMN_DEFAULT` e `IS_NULLABLE` en cada intento; reparar solo lo pendiente y crear índices solo si faltan. Probar tres estados: esquema legacy, corrida parcial y esquema canónico sin cambios. Un `ALTER` fallido debe abortar antes de marcar la nueva versión DB.
+
+### Lección #265: un fix CSS solo cuenta si gana la cascada real y se ve en la captura
+
+1. **Caso real:** el registro heredaba gradientes azul/morado porque `ltms-ux-enhancements.css` carga después de `ltms-login-register.css`. El banner del vendedor mostraba texto oscuro sobre rojo por reglas `!important` del tema, y los botones inline críticos ignoraban los 44 px del CSS externo.
+2. **Regla preventiva:** localizar la hoja que realmente se encola última y los bloques inline prioritarios antes de editar. Sincronizar fuente externa, crítico inline y minificados; no cambiar selectores genéricos de otras páginas. Revisar capturas antes/después: el registro quedó con logo 64 px y stepper rojo; el vendedor terminó con nombre y contador blancos.
+
+### Lección #266: limpiar una superficie pública no prueba que todos los consumidores usen el mismo guard
+
+1. **Caso real:** home, catbar y shop dejaron de mostrar `NO APLICA`, pero la re-auditoría live encontró que el desplegable del header conservaba el antiguo filtro exacto `slug !== 'no-aplica'`. Los slugs canónicos con sufijo numérico seguían escapando de esa exclusión.
+2. **Regla preventiva:** centralizar el guard y aplicarlo a todos los consumidores, incluidos fallbacks. Validar slug y nombre (`no-aplica`, `uncategorized`, `sin-categoria` y sufijos), conservar las categorías reales y comprobar HTML fresco en cada superficie. Al cerrar un filtro, hacer re-auditoría específica de consumidores antes de declarar el hallazgo resuelto.

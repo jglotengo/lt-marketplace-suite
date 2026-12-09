@@ -1,14 +1,15 @@
-# Deploy Checklist — LT Marketplace Suite v2.9.440
+# Deploy Checklist — LT Marketplace Suite v2.9.454
 
 Checklist paso a paso para desplegar de forma segura en producción.
 
-> **Notas actuales v2.9.440 (2026-12-06):** FULL-QA `590242ad` y hotfix cron
-> `77da02eb` desplegados; cierre documental `141a96eb` en origin/main y SiteGround.
-> Suite local **5,797 / 13,533 / 3 skipped** y SG **5,797 / 13,525 / 3 skipped**.
-> Seis `EXPLAIN` MySQL correctos; cron natural con 27 carritos en etapa 3 y 81 cupones;
-> `public_html/php_errorlog` sin entradas nuevas. Tokens operativos rotados en
-> `wp-config.php`; no usar valores históricos. WP-CLI con `--skip-plugins=code-snippets`;
-> lecturas SQL con `$wpdb` vía `wp eval`. Detalle: `QA_REPORT.md` §0.40-0.41 y checkpoint v39.
+> **Notas actuales v2.9.454 (2026-12-09):** `e6a38619` desplegado en origin/main
+> y SiteGround; incluye PUBLIC-UX-POLISH, DROPI-CRON-META, PRIVACY-SCHEMA y
+> RETENTION-LOG-SWEPT-AT. Suite local **5,854 / 13,796 / 3 skipped** y SG
+> **5,854 / 13,788 / 3 skipped**. Refresh Dropi real con 102 productos y cero
+> errores; retención e insert del log verificados con rollback; `swept_at` e
+> `idx_swept_at` confirmados. Tokens operativos rotados en `wp-config.php`; no usar
+> valores históricos. WP-CLI con `--skip-plugins=code-snippets`; lecturas SQL con
+> `$wpdb` vía `wp eval`/`wp eval-file`. Detalle: `QA_REPORT.md` §0.42-0.44 y checkpoint v40.
 >
 > **Notas v2.9.334 (2026-09-04):** REMOVE-PROMO-POPUP (banner 10% + toasts social proof eliminados),
 > CONTACT-EMAILS (migración de correos a dircomercialcol@ / sellerscolombia@), y P0-BOOT-REGRESSION
@@ -40,7 +41,7 @@ Verificar: 0 errores.
 
 ### 3. CI — verificar que GitHub Actions pasa verde
 Ir a: https://github.com/jglotengo/lt-marketplace-suite/actions
-Verificar: ✅ en el último commit. **Validación actual: 5,797 tests passing en local y SiteGround (3 skipped).**
+Verificar: ✅ en el último commit. **Validación actual: 5,854 tests passing en local y SiteGround (3 skipped).**
 
 ### 4. Verificar CSP compliance
 ```bash
@@ -107,7 +108,7 @@ git fetch origin && git reset --hard origin/main
 
 # Verificar versión
 grep "Version:" lt-marketplace-suite.php | head -1
-# Debe mostrar: 2.9.440
+# Debe mostrar: 2.9.454
 
 # Flush de caches (CRÍTICO en SiteGround — Lección #109)
 cd /home/customer/www/lo-tengo.com.co/public_html

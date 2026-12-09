@@ -1,15 +1,17 @@
-# LTMS Setup Notes — actualizado 2026-12-06
+# LTMS Setup Notes — actualizado 2026-12-09
 
-> Notas operativas de la instancia de producción de LT Marketplace Suite v2.9.440.
+> Notas operativas de la instancia de producción de LT Marketplace Suite v2.9.454.
 >
-> **Estado actual (2026-12-06):** versión `2.9.440`, activa en SiteGround; HEAD
-> **`141a96eb`** en origin/main y producción, working trees limpios. FULL-QA
-> `590242ad`, hotfix cron `77da02eb` y cierres documentales `1bacd639`/`141a96eb`.
-> Suite local: **5,797 tests / 13,533 assertions / 3 skipped**. Suite SiteGround:
-> **5,797 tests / 13,525 assertions / 3 skipped**. Seis `EXPLAIN` MySQL correctos;
-> cron natural con 27 carritos en etapa 3 y 81 cupones; `public_html/php_errorlog`
-> sin entradas nuevas. Tokens operativos rotados; no documentar valores.
-> Evidencia completa: `QA_REPORT.md` §0.40-0.41 y checkpoint principal v39.
+> **Estado actual (2026-12-09):** versión `2.9.454`, activa en SiteGround; HEAD
+> **`e6a38619`** en origin/main y producción, código desplegado y verificado;
+> documentación v40 en working tree pendiente de commit. Incluye los
+> commits `970c6001`, `403fabad`, `04473885`, `c21eab7f` y `e6a38619`, con UX
+> pública, Dropi, privacidad y la migración de `swept_at` (DB 2.9.21).
+> Suite local: **5,854 tests / 13,796 assertions / 3 skipped**. Suite SiteGround:
+> **5,854 tests / 13,788 assertions / 3 skipped**. Refresh Dropi real: 102
+> revisados, 11 actualizados, 1 despublicado y `errores: []`; retención e insert
+> del log verificados con rollback. Tokens operativos rotados; no documentar valores.
+> Evidencia completa: `QA_REPORT.md` §0.42-0.44 y checkpoint principal v40.
 >
 > **Histórico:** Este documento se actualizó desde v2.9.35 (2026-07-06) hasta v2.9.102 (2026-07-13), reflejando 3 auditorías completas (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001), 1 auditoría de seguridad (SEC-1), 1 QA completo (21/21 vistas), build pipeline + CI, y 25+ commits de mejoras.
 
@@ -59,6 +61,11 @@
 ---
 
 ## Migraciones DB
+
+### v2.9.21 (2026-12-09 — RETENTION-LOG-SWEPT-AT)
+- Añade `bkr_lt_retention_log.swept_at` si falta, rellena valores NULL desde `created_at`, aplica `DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP` y crea `idx_swept_at`.
+- Es aditiva e idempotente; no elimina `created_at`, `details`, `metadata` ni historial. Reanuda valores/default pendientes tras una corrida parcial.
+- Verificación live: `DB_VERSION=2.9.21`, `INDEXES=idx_swept_at,PRIMARY`, `ROWS=0`, `MISMATCHED=0` e `insert` del cron correcto con rollback.
 
 ### v2.9.35
 - `ALTER TABLE lt_commissions ADD COLUMN IF NOT EXISTS cfdi_uuid VARCHAR(64) ...` (11 columnas, idempotente)

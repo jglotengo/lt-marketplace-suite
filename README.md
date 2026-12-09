@@ -2,10 +2,10 @@
 
 > Enterprise multi-vendor marketplace for WooCommerce — Colombia & Mexico
 
-**Version:** 2.9.440 | **PHP:** 8.1+ | **WC:** 8.0+ | **WP:** 6.3+
+**Version:** 2.9.454 | **PHP:** 8.1+ | **WC:** 8.0+ | **WP:** 6.3+
 
 [![License: Proprietary](https://img.shields.io/badge/License-Proprietary-red.svg)](https://ltmarketplace.co/eula)
-[![Version](https://img.shields.io/badge/version-2.9.440-blue.svg)]()
+[![Version](https://img.shields.io/badge/version-2.9.454-blue.svg)]()
 [![PHP](https://img.shields.io/badge/PHP-8.1%2B-purple.svg)]()
 [![WooCommerce](https://img.shields.io/badge/WooCommerce-8.0%2B-purple.svg)]()
 [![CI](https://img.shields.io/badge/CI-GitHub%20Actions-green.svg)]()
@@ -37,15 +37,14 @@ LT Marketplace Suite (LTMS) transforms WooCommerce into a full-featured enterpri
 
 ---
 
-## v2.9.440 Current Status (2026-12-06)
+## v2.9.454 Current Status (2026-12-09)
 
-- **Deployed:** `590242ad` (FULL-QA), `77da02eb` (PROD-CRON-HOTFIX), `1bacd639` and `141a96eb` (QA close), all on `origin/main` and SiteGround; working trees clean.
-- **Tests:** local **5,797 / 13,533 assertions / 3 skipped**; SiteGround **5,797 / 13,525 assertions / 3 skipped**.
-- **FULL-QA:** five P1 fixes across seven API credential readers, Alegra/ZapSign retries, KYC rejection persistence and product publishing; 22 new tests plus controlled registration/admin flows.
-- **Production hotfix:** real `WC_Coupon::set_date_expires()` API, NULL-safe retention/KYC predicates and missing newsletter-table guard; four regressions that failed before the fix.
-- **Verification:** plugin reload, OPcache/cache flush and runtime classes passed. Public pages return 200 and six read-only MySQL `EXPLAIN` probes succeeded.
-- **Natural cron evidence:** schedule advanced 22:39 → 22:54 UTC, 27 carts reached recovery stage 3 and 81 coupons were created after the hotfix; `public_html/php_errorlog` remained at 8,171 lines with zero new entries.
-- **Evidence:** `QA_REPORT.md` §0.40-0.41, `CHANGELOG.md` 2026-12-06, lessons #259-260 and checkpoint v39. Authenticated vendor/admin smoke, real payments and documented P2 items remain outside this validation.
+- **Deployed:** `e6a38619` on `origin/main` and SiteGround; includes `970c6001`, `403fabad`, `04473885`, `c21eab7f` and the retention-log migration (DB 2.9.21). Code working tree was clean at deployment; documentation v40 is synchronized separately in the working tree.
+- **Tests:** local **5,854 / 13,796 assertions / 3 skipped**; SiteGround **5,854 / 13,788 assertions / 3 skipped**.
+- **Public UX:** centered responsive shop, 44px controls, clean public categories across home/catbar/shop/header, resilient vendor banner and brand-consistent registration; build 50/50 JS + 28/28 CSS and wizard 8/8.
+- **Dropi/privacy:** real WooCommerce `update_meta_data()` and schema-aligned retention/erasure/export using `reference`, `notes` and `message`; six regressions. Real refresh: 102 products, 11 updates, 1 draft and `errores: []`.
+- **Retention log:** additive/resumable `swept_at` migration with backfill and index; column/default/index and a real cron insert verified with rollback. Four additional regressions.
+- **Evidence:** `QA_REPORT.md` §0.42-0.44, `CHANGELOG.md` 2026-12-09, lessons #261-266 and checkpoint v40.
 
 ---
 

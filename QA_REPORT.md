@@ -1,11 +1,75 @@
 # LT Marketplace Suite — QA Report
 
-**Version:** 2.9.440
-**Report Date:** 2026-12-06
+**Version:** 2.9.454
+**Report Date:** 2026-12-09
 **Environment:** Ubuntu 22.04 · PHP 8.2 · MySQL 8.0 · WordPress 6.3+ · WooCommerce 8.0+
-**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06, PROD-CRON-HOTFIX-2026-12-06)
-**Commits:** `590242ad` (FULL-QA) y `77da02eb` (PROD-CRON-HOTFIX) en `origin/main` y desplegados; cierre documental posterior.
+**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06, PROD-CRON-HOTFIX-2026-12-06, PUBLIC-UX-POLISH-2026-12-09, DROPI-CRON-META-2026-12-09, PRIVACY-SCHEMA-2026-12-09, RETENTION-LOG-SWEPT-AT-2026-12-09)
+**Commits:** `970c6001`, `403fabad`, `04473885` (PUBLIC-UX-POLISH), `c21eab7f` (DROPI-CRON-META + PRIVACY-SCHEMA) y `e6a38619` (RETENTION-LOG-SWEPT-AT) en `origin/main` y desplegados; documentación actualizada en working tree.
 **Audits completed:** 40+ ciclos históricos; lote financiero y backlog DR2 revisados en dos pasadas independientes.
+
+---
+
+## 0.44. v2.9.454 — RETENTION-LOG-SWEPT-AT-2026-12-09 (migración legacy del log)
+
+**Scope:** error `Unknown column 'swept_at'` en `LTMS_Retention_Cron::log_sweep_action`. La tabla real `bkr_lt_retention_log` tenía `details + created_at`, mientras el esquema canónico y el cron esperan `metadata + swept_at`. Commit `e6a38619`, plugin 2.9.454 y DB 2.9.21.
+
+### Solución y pruebas
+
+- `migrate_2_9_21_retention_log_swept_at()` garantiza la tabla, añade `swept_at` si falta, rellena solo valores NULL desde `created_at`, verifica default/nullability y crea `idx_swept_at`. No elimina columnas ni historial.
+- La migración es reanudable: si una corrida agregó la columna pero falló antes del backfill/default, la siguiente revisa valores nulos y definición en vez de saltarse el trabajo.
+- `RetentionLogSweptAtMigrationTest`: **4 tests / 19 assertions** para migración, idempotencia, retry parcial e insert del cron. Los stubs evalúan `%s` y el esquema real, no reimplementan la consulta.
+- Suite local: **5,854 tests / 13,796 assertions / 3 skipped — OK**; SiteGround: **5,854 / 13,788 / 3 skipped — OK**. Lint limpio.
+
+### Evidencia live
+
+- `DB_VERSION=2.9.21`; `swept_at` con `CURRENT_TIMESTAMP`, `nullable=NO`; `INDEXES=idx_swept_at,PRIMARY`.
+- `ROWS=0`, `NULL_SWEPT=0`, `MISMATCHED=0`: no había registros históricos que alterar porque los inserts anteriores fallaban.
+- `log_sweep_action()` ejecutado en MySQL real con `START TRANSACTION` + `ROLLBACK`: `RETENTION_LOG_INSERT=OK insert_id=1 rollback=1`.
+
+**Estado:** commiteado, pusheado y desplegado en `e6a38619`; `main`/`origin/main` sincronizados y código limpio tras el deploy. La documentación v40 quedó posteriormente en working tree, pendiente de su propio commit.
+
+---
+
+## 0.43. v2.9.453 — DROPI-CRON-META + PRIVACY-SCHEMA-2026-12-09
+
+**Scope:** fallo recurrente `WC_Product_Simple::set_meta()` y errores `Unknown column` en retención de wallet, comisiones, payouts, auditoría y seguridad. Commit `c21eab7f`.
+
+### Correcciones
+
+- Dropi usa `update_meta_data()` en las ramas `stock_bajo` y `margen_roto`; las demás escrituras ya usaban esa API y no fueron modificadas.
+- Wallet anonimiza `description + reference` (la idempotencia real vive en `reference`); commissions/payouts anotan en `notes`; payout anonimiza `bank_account + reference`; audit log anota en `message`; security events solo vacía `ip_address` y marca retención.
+- `export_payouts()` selecciona y devuelve `reference`, no la inexistente `bank_reference`. El borrado individual comparte las mismas columnas reales.
+
+### Verificación
+
+- `DropiSyncRefreshTest` ejecuta el refresh real con un producto estricto sin `set_meta()` y feed temporal: stock bajo y margen roto quedan `draft` con su motivo y `save()`. `PrivacyRetentionSchemaTest` rechaza cualquier escritura sobre columnas inexistentes en cron, borrado y exportador.
+- Seis pruebas nuevas. Familia relacionada: **102 tests / 253 assertions**. Suite local: **5,850 tests / 13,776 assertions / 3 skipped — OK**; SiteGround: **5,850 / 13,768 / 3 skipped — OK**.
+- Refresh natural posterior al deploy: **102 revisados, 11 actualizados, 1 despublicado, margen_roto=0, `errores: []`** a las 19:34 UTC. Último `set_meta()` del log: 19:03 UTC, antes del deploy.
+- Retención ejecutada en transacción con rollback: `RETENTION_DRY_RUN=OK`, sin errores MySQL. Exportador ARCO con email administrativo no impreso: `PAYOUT_EXPORT=OK items=0 done=1`.
+
+**Estado:** commiteado, pusheado y desplegado en `c21eab7f`; sin migraciones ni cambios de montos, estados o IDs fiscales.
+
+---
+
+## 0.42. v2.9.450–2.9.452 — PUBLIC-UX-POLISH-2026-12-09
+
+**Scope:** auditoría visual y responsive de home, tienda, producto, storefront de vendedor y registro. Commits `970c6001`, `403fabad` y `04473885`.
+
+### Hallazgos y correcciones
+
+- Shop edge-to-edge, filtros pegados al viewport, densidad inadecuada en tablets y controles <44 px: contenedor 1600 px centrado, sidebar 260 px con scroll, grillas 2–5 columnas y controles de 44 px.
+- `NO APLICA` y `UNCATEGORIZED` visibles incluso con sufijos WP: nuevo `LTMS_Utils::is_public_product_category()` aplicado en home, catbar, shop y desplegable del header; conserva todas las categorías reales.
+- Banner de vendedor roto que además ocultaba el nombre: identidad siempre visible, fallback `error`/`naturalWidth`, CSS externo + crítico inline y contraste blanco sobre rojo confirmado por captura.
+- Registro con logo sobredimensionado y acentos azul/morado: override en `ltms-ux-enhancements.css`, que carga después de `ltms-login-register.css`; logo 64 px, título neutro, stepper/CTA/foco de marca. Wizard sin cambios funcionales.
+
+### QA
+
+- `PublicUxPolishTest` valida el guard real y las reglas del ciclo; capturas Firecrawl de home/shop/vendor/registro antes/después. El QA visual final es desktop; el responsive quedó cubierto por breakpoints y pruebas estructurales.
+- Build **50/50 JS + 28/28 CSS**. Wizard jsdom **8/8 PASS**. Fallback del banner source + minificado en estados inmediato, error posterior y válido.
+- Suite local: **5,844 tests / 13,735 assertions / 3 skipped — OK**; SiteGround: **5,844 / 13,727 / 3 skipped — OK**.
+- HTML fresco: `HEADER_TECHNICAL=NONE`, `HOME_GRID_TECHNICAL=NONE`, `CATBAR_TECHNICAL=NONE`, `SHOP_TECHNICAL=NONE`. Última captura storefront: nombre y contador blancos, sin icono roto.
+
+**Estado:** commiteado, pusheado y desplegado. La re-auditoría detectó y cerró también el consumidor del header y el contraste del fallback, sin dejar fixes parciales.
 
 ---
 
@@ -61,7 +125,7 @@
 - Navegador Chrome 140: home → tienda → producto → añadir una unidad → carrito → checkout. Carrito con 1 item y total **COP 74.000**; checkout con resumen, envío, CTA y sin errores visibles. No se enviaron datos ni se confirmó el pedido.
 - Desktop y mobile 390×844: sin imágenes rotas ni overflow horizontal en las páginas comprobadas.
 - Incidencia de borde reproducible: el UA exacto **Chrome/131.0.0.0** recibe **502** en home; Chrome 132/140, Firefox 133, Safari iOS y el cliente HTTP por defecto reciben **200**. Se documenta como P2 externo para revisar WAF/borde, sin modificar LTMS.
-- Backlog P2 visible: home sin `h1` y categorías públicas `NO APLICA`/`UNCATEGORIZED`; requieren decisión SEO/contenido, no un parche técnico automático.
+- Backlog P2 restante: home sin `h1` para revisión SEO/contenido. Las categorías públicas `NO APLICA`/`UNCATEGORIZED` quedaron resueltas posteriormente en §0.42 con guard compartido y verificación live.
 
 ### Límites y estado
 
