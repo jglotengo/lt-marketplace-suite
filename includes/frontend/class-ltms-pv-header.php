@@ -163,10 +163,7 @@ class LTMS_PV_Header {
 		// Filtro de categoría del buscador (patrón Amazon — apply_shop_filters()).
 		$cat_terms = array();
 		if ( class_exists( 'LTMS_Utils' ) && method_exists( 'LTMS_Utils', 'get_normalized_product_categories' ) ) {
-			$all_cats = array_filter( LTMS_Utils::get_normalized_product_categories( true ), static function ( $c ) {
-				return isset( $c->slug ) && 'no-aplica' !== $c->slug;
-			} );
-			$cat_terms = array_values( $all_cats );
+			$cat_terms = LTMS_Utils::get_normalized_product_categories( true );
 		} else {
 			$cat_terms = get_terms( array(
 				'taxonomy'   => 'product_cat',
@@ -174,6 +171,11 @@ class LTMS_PV_Header {
 				'orderby'    => 'count',
 				'order'      => 'DESC',
 			) );
+		}
+		// PUBLIC-UX-POLISH-2026-12-09: el desplegable comparte la misma regla
+		// que home, catbar y shop; también cubre el fallback y slugs sufijados.
+		if ( is_array( $cat_terms ) && is_callable( [ LTMS_Utils::class, 'is_public_product_category' ] ) ) {
+			$cat_terms = array_values( array_filter( $cat_terms, [ LTMS_Utils::class, 'is_public_product_category' ] ) );
 		}
 		?>
 		<header class="pv-home-header" role="banner">

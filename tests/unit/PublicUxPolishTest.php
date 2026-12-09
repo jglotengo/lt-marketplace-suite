@@ -69,6 +69,7 @@ final class PublicUxPolishTest extends LTMS_Unit_Test_Case {
 		foreach ( [
 			'includes/frontend/templates/home.php',
 			'includes/frontend/class-ltms-global-catbar.php',
+			'includes/frontend/class-ltms-pv-header.php',
 			'includes/frontend/templates/archive-product.php',
 		] as $file ) {
 			$this->assertStringContainsString( $guard, $this->src( $file ), "{$file} debe consumir el guard público compartido." );
