@@ -112,6 +112,9 @@ final class PublicUxPolishTest extends LTMS_Unit_Test_Case {
 		$this->assertStringNotContainsString( 'ltms-sf-name<?php', $php, 'El H1 no debe volver a ocultarse condicionalmente.' );
 		$this->assertStringContainsString( '.ltms-sf-banner-img.is-broken', $css );
 		$this->assertStringContainsString( '.ltms-sf-banner--fallback .ltms-sf-banner-overlay', $css );
+		$this->assertStringContainsString( 'body.ltms-storefront-page .ltms-sf-banner .ltms-sf-name { color: #FFFFFF !important; }', $css, 'El nombre debe conservar contraste AA sobre el fallback rojo.' );
+		$this->assertStringContainsString( 'body.ltms-storefront-page .ltms-sf-banner .ltms-sf-count { color: rgba(255,255,255,0.92) !important; }', $css );
+		$this->assertStringContainsString( 'color:#fff!important', $this->src( 'assets/css/ltms-storefront.min.css' ), 'El minificado debe conservar el contraste del nombre.' );
 		$this->assertStringContainsString( 'PUBLIC-UX-POLISH-2026-12-09', $js );
 		$this->assertStringContainsString( 'img.naturalWidth === 0', $js );
 		$this->assertStringContainsString( "banner.classList.add('ltms-sf-banner--fallback')", $js );

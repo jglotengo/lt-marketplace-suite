@@ -193,6 +193,14 @@ body.pv-pv-header .ltms-sf-topbar { display: none !important; }
   min-height: 160px;
   background: var(--sf-brand-dk);
 }
+/* El tema fuerza color de texto oscuro con !important; la identidad sobre
+   rojo necesita sus propios selectores de alto contraste, no herencia. */
+body.ltms-storefront-page .ltms-sf-banner .ltms-sf-name { color: #FFFFFF !important; }
+body.ltms-storefront-page .ltms-sf-banner .ltms-sf-city,
+body.ltms-storefront-page .ltms-sf-banner .ltms-sf-rnt,
+body.ltms-storefront-page .ltms-sf-banner .ltms-sf-count { color: rgba(255,255,255,0.92) !important; }
+body.ltms-storefront-page .ltms-sf-banner .ltms-sf-description,
+body.ltms-storefront-page .ltms-sf-banner .ltms-sf-vendor-rating-text { color: rgba(255,255,255,0.84) !important; }
 /* Logo */
 .ltms-sf-logo {
   width: 80px; height: 80px;
