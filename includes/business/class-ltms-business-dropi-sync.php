@@ -164,6 +164,9 @@ class LTMS_Business_Dropi_Sync {
 	/**
 	 * Refresco periódico: stock, precio y visibilidad de lo ya publicado.
 	 *
+	 * DROPI-CRON-META-2026-12-09: WooCommerce CRUD usa update_meta_data();
+	 * set_meta() no existe y abortaba el refresh al despublicar por stock/margen.
+	 *
 	 * @return array Resumen: actualizados, despublicados, con_margen_roto, errores.
 	 */
 	public static function refresh_existing(): array {
@@ -240,7 +243,7 @@ class LTMS_Business_Dropi_Sync {
 
 				if ( $dropi['stock'] < $cfg['min_stock'] && 'publish' === $producto->get_status() ) {
 					$producto->set_status( 'draft' );
-					$producto->set_meta( self::META_PREFIX . 'despublicado_motivo', 'stock_bajo' );
+					$producto->update_meta_data( self::META_PREFIX . 'despublicado_motivo', 'stock_bajo' );
 					$resumen['despublicados']++;
 					$cambio = true;
 				}
@@ -259,7 +262,7 @@ class LTMS_Business_Dropi_Sync {
 
 			if ( 'publish' === $producto->get_status() && ! $veredicto['aprobado'] && in_array( 'R5', array_keys( $veredicto['reglas'] ), true ) && ! $veredicto['reglas']['R5']['ok'] ) {
 				$producto->set_status( 'draft' );
-				$producto->set_meta( self::META_PREFIX . 'despublicado_motivo', 'margen_roto' );
+				$producto->update_meta_data( self::META_PREFIX . 'despublicado_motivo', 'margen_roto' );
 				$resumen['margen_roto']++;
 				$resumen['despublicados']++;
 				$cambio = true;

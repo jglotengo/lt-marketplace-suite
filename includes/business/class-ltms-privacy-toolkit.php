@@ -79,9 +79,11 @@ class LTMS_Privacy_Toolkit {
      * pero los campos PII se sustituyen por placeholders.
      */
     private const FISCAL_RETENTION_TABLES = [
-        'lt_wallet_transactions' => [ 'description' ],
+        // PRIVACY-SCHEMA-2026-12-09: idempotency_key/bank_reference nunca
+        // existieron; la referencia real de ambas operaciones es `reference`.
+        'lt_wallet_transactions' => [ 'description', 'reference' ],
         'lt_commissions'         => [],
-        'lt_payout_requests'     => [ 'bank_account', 'bank_reference' ],
+        'lt_payout_requests'     => [ 'bank_account', 'reference' ],
     ];
 
     /**
@@ -380,7 +382,7 @@ class LTMS_Privacy_Toolkit {
 
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery
         $rows = $wpdb->get_results( $wpdb->prepare(
-            "SELECT id, amount, currency, method, status, bank_account, bank_reference, created_at, processed_at
+            "SELECT id, amount, currency, method, status, bank_account, reference, created_at, processed_at
                FROM `{$table}` WHERE vendor_id = %d
                ORDER BY created_at DESC
                LIMIT %d OFFSET %d",
@@ -401,7 +403,7 @@ class LTMS_Privacy_Toolkit {
                         __( 'Método', 'ltms' )           => $row['method'],
                         __( 'Estado', 'ltms' )           => $row['status'],
                         __( 'Cuenta bancaria', 'ltms' )  => $masked,
-                        __( 'Referencia bancaria', 'ltms' ) => $row['bank_reference'],
+                        __( 'Referencia bancaria', 'ltms' ) => $row['reference'],
                         __( 'Solicitado', 'ltms' )       => $row['created_at'],
                         __( 'Procesado', 'ltms' )        => $row['processed_at'],
                     ],
@@ -514,6 +516,13 @@ class LTMS_Privacy_Toolkit {
 
         // 1. ANONIMIZAR tablas con obligación fiscal de retención
         // (mantenemos la fila para auditoría fiscal, pero reemplazamos PII).
+        // PRIVACY-SCHEMA-2026-12-09: la anotación va en una columna real;
+        // description solo existe en wallet, no en commissions/payouts.
+        $audit_columns = [
+            'lt_wallet_transactions' => 'description',
+            'lt_commissions'         => 'notes',
+            'lt_payout_requests'     => 'notes',
+        ];
         foreach ( self::FISCAL_RETENTION_TABLES as $table_name => $pii_columns ) {
             $full = $wpdb->prefix . $table_name;
 
@@ -528,7 +537,7 @@ class LTMS_Privacy_Toolkit {
 
             if ( $count > 0 ) {
                 // Anonymize PII columns: replace with "[GDPR-anonimizado]".
-                $updates = [ 'description' => '[GDPR-anonimizado ' . gmdate( 'Y-m-d' ) . ']' ];
+                $updates = [ $audit_columns[ $table_name ] => '[GDPR-anonimizado ' . gmdate( 'Y-m-d' ) . ']' ];
                 foreach ( $pii_columns as $col ) {
                     $updates[ $col ] = '[GDPR-anonimizado]';
                 }
@@ -690,26 +699,48 @@ class LTMS_Privacy_Toolkit {
         ];
 
         // Tablas con obligación fiscal (anonimizar, no destruir).
+        // PRIVACY-SCHEMA-2026-12-09: mapa explícito contra el esquema real.
+        // audit_column recibe la marca de retención; pii_columns se vacía.
         $anon_tables = [
-            'lt_wallet_transactions' => [ 'description', 'idempotency_key' ],
-            'lt_commissions'         => [],
-            'lt_payout_requests'     => [ 'bank_account', 'bank_reference' ],
-            'lt_audit_logs'          => [ 'ip_address' ],
-            'lt_security_events'     => [ 'ip_address' ],
+            'lt_wallet_transactions' => [
+                'audit_column' => 'description',
+                'pii_columns'  => [ 'description', 'reference' ],
+            ],
+            'lt_commissions' => [
+                'audit_column' => 'notes',
+                'pii_columns'  => [],
+            ],
+            'lt_payout_requests' => [
+                'audit_column' => 'notes',
+                'pii_columns'  => [ 'bank_account', 'reference' ],
+            ],
+            'lt_audit_logs' => [
+                'audit_column' => 'message',
+                'pii_columns'  => [ 'ip_address' ],
+            ],
+            'lt_security_events' => [
+                'audit_column' => null,
+                'pii_columns'  => [ 'ip_address' ],
+            ],
         ];
 
-        foreach ( $anon_tables as $table_name => $pii_cols ) {
+        foreach ( $anon_tables as $table_name => $config ) {
             // Strip "lt_" prefix to match RETENTION_DEFAULTS keys (e.g. "wallet_transactions").
             $opt_key = preg_replace( '/^lt_/', '', $table_name );
             $days    = (int) get_option( "ltms_retention_{$opt_key}", self::RETENTION_DEFAULTS[ $opt_key ] ?? 1825 );
             $cutoff  = gmdate( 'Y-m-d H:i:s', time() - ( $days * DAY_IN_SECONDS ) );
             $full    = $wpdb->prefix . $table_name;
 
-            // Build UPDATE statement.
-            $sets   = [ '`description` = IF(`description` IS NULL OR `description` = "", `description`, CONCAT("[ret-", %s, "]"))' ];
-            $params = [ gmdate( 'Y-m-d' ) ];
+            // Build UPDATE statement solo con columnas presentes en el esquema.
+            $sets   = [];
+            $params = [];
+            $audit_column = $config['audit_column'];
+            if ( null !== $audit_column ) {
+                $sets[]   = "`{$audit_column}` = IF(`{$audit_column}` IS NULL OR `{$audit_column}` = \"\", `{$audit_column}`, CONCAT(\"[ret-\", %s, \"]\"))";
+                $params[] = gmdate( 'Y-m-d' );
+            }
 
-            foreach ( $pii_cols as $col ) {
+            foreach ( $config['pii_columns'] as $col ) {
                 $sets[]   = "`{$col}` = ''";
             }
             $sets[]   = '`retention_anonymized_at` = %s';

@@ -3,7 +3,7 @@
  * Plugin Name:       LT Marketplace Suite (LTMS)
  * Plugin URI:        https://ltmarketplace.co
  * Description:       Plataforma Enterprise Multi-Vendor para WooCommerce. Marketplace, MLM, Fintech, Insurtech, Logística y Cumplimiento Fiscal para Colombia y México.
- * Version:           2.9.452
+ * Version:           2.9.453
  * Requires at least: 6.0
  * Requires PHP:      8.1
  * Author:            LT Marketplace Team
@@ -17,7 +17,7 @@
  * Requires Plugins:     woocommerce
  *
  * @package LTMS
- * @version 2.9.452
+ * @version 2.9.453
  */
 
 // DR2-P1-13: legacy ltms-boot-patch.php eliminado del arranque; no auto-escritura de código.
@@ -115,7 +115,9 @@ define( 'LTMS_LOADED', true );
 // desplegable de categorías del header compartido (re-auditoría live).
 // PUBLIC-UX-POLISH-2026-12-09c: bump 2.9.451 → 2.9.452 — contraste AA del
 // nombre/contador del vendedor sobre banner y fallback rojo (captura live).
-define( 'LTMS_VERSION', '2.9.452' );
+// DROPI-CRON-META + PRIVACY-SCHEMA-2026-12-09: bump 2.9.452 → 2.9.453 —
+// repara refresh Dropi y alinea retención/borrado/exportación al esquema real.
+define( 'LTMS_VERSION', '2.9.453' );
 
 
 define( 'LTMS_DB_VERSION',       '2.0.0' );
