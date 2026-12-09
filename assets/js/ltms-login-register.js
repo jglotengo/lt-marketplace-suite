@@ -439,7 +439,9 @@
         steps.forEach(function (s, i) {
             s.classList.toggle('active', (i + 1) === pageNum);
         });
-        clearNotice();
+        // REG-FRICTION-2026-12-08: NO borrar el aviso aquí. La validación del
+        // submit llama a showNotice() y luego a goToPage(); si limpiábamos el
+        // mensaje en este punto, el usuario nunca veía el error ni el éxito.
         // Focus first field of the new page for accessibility
         var newPage = form.querySelector('.ltms-wizard-page[data-page="' + pageNum + '"]');
         if (newPage) {
@@ -455,6 +457,8 @@
         var nextBtn = e.target.closest('.ltms-wizard-next');
         if (nextBtn) {
             e.preventDefault();
+            // Limpiar solo al navegar manualmente, no tras mostrar validación.
+            clearNotice();
             var nextNum = parseInt(nextBtn.dataset.next, 10);
             var errors = validatePage(currentPage);
             if (errors.length > 0) {
@@ -468,6 +472,7 @@
         var backBtn = e.target.closest('.ltms-wizard-back');
         if (backBtn) {
             e.preventDefault();
+            clearNotice();
             var backNum = parseInt(backBtn.dataset.back, 10);
             goToPage(backNum);
             return;
@@ -513,13 +518,22 @@
         formData.append('action', isCompleteProfile ? 'ltms_complete_profile' : 'ltms_vendor_register');
         formData.append('nonce', await ltmsGetAuthNonce());
 
-        fetch((typeof ltmsAuth !== 'undefined' && ltmsAuth.ajax_url) ? ltmsAuth.ajax_url : '/wp-admin/admin-ajax.php', {
-            method: 'POST',
-            body: formData,
-            credentials: 'same-origin'
-        })
-        .then(function (response) { return response.json(); })
-        .then(function (data) {
+        // REG-FRICTION-2026-12-08: reutilizar el fallback WAF del login.
+        // Antes el registro hacía fetch directo y un HTML 502 se convertía en
+        // "Error de conexión" en vez de reintentar por admin-ajax.php.
+        var registerUrls = [];
+        if (typeof ltmsAuth !== 'undefined' && ltmsAuth.ajax_url) registerUrls.push(ltmsAuth.ajax_url);
+        registerUrls.push('/wp-admin/admin-ajax.php');
+
+        ltmsPostJson(registerUrls, formData).then(function (data) {
+            if (!data) {
+                if (submitBtn) submitBtn.disabled = false;
+                if (btnText) btnText.style.display = '';
+                if (btnSpinner) btnSpinner.style.display = 'none';
+                showNotice('Error de conexión. Verifica tu internet e intenta de nuevo.', 'error');
+                return;
+            }
+
             if (submitBtn) submitBtn.disabled = false;
             if (btnText) btnText.style.display = '';
             if (btnSpinner) btnSpinner.style.display = 'none';
@@ -533,6 +547,9 @@
                             window.location.href = data.data.redirect;
                         }
                     }, 1500);
+                } else if (data.data && data.data.email_delivery_failed) {
+                    // REG-FRICTION-2026-12-08: no afirmar que el correo llegó.
+                    showNotice('<strong>' + data.data.message + '</strong>', 'error');
                 } else if (data.data && data.data.email_verification_required) {
                     // Email verification required — NO auto-login. Show clear message
                     // and redirect to login page so user knows to check inbox.

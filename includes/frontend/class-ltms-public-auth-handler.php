@@ -960,7 +960,9 @@ final class LTMS_Public_Auth_Handler {
             }
 
             // C-2: enviar email de bienvenida con link de verificación.
-            $this->send_welcome_email( $user_id, $verify_token );
+            // REG-FRICTION-2026-12-08: capturar el resultado para no prometer al
+            // usuario un correo que wp_mail() no pudo aceptar.
+            $welcome_email_sent = $this->send_welcome_email( $user_id, $verify_token );
 
             // v2.9.60 MISSING-04: Notificar al admin del sitio sobre el nuevo registro.
             $this->notify_admin_new_vendor( $user_id, $data );
@@ -1005,7 +1007,9 @@ final class LTMS_Public_Auth_Handler {
             // UX-REG-07: agregar ?registered=1 para que el login page muestre
             // un mensaje claro de "verifica tu email" en vez de solo el form.
             $redirect = add_query_arg( 'registered', '1', $login_url );
-            $message  = __( '¡Registro exitoso! Te enviamos un correo de verificación. Revisa tu bandeja de entrada (y la carpeta de spam) y haz clic en el enlace del correo para verificar tu cuenta y acceder a tu panel de vendedor.', 'ltms' );
+            $message  = $welcome_email_sent
+                ? __( '¡Registro exitoso! Te enviamos un correo de verificación. Revisa tu bandeja de entrada (y la carpeta de spam) y haz clic en el enlace del correo para verificar tu cuenta y acceder a tu panel de vendedor.', 'ltms' )
+                : __( 'Tu cuenta fue creada, pero no pudimos enviar el correo de verificación. Solicita uno nuevo desde el formulario de inicio de sesión o contacta a soporte.', 'ltms' );
         } else {
             // Email verification is optional — auto-login (legacy behavior).
             wp_set_current_user( $user_id );
@@ -1035,6 +1039,7 @@ final class LTMS_Public_Auth_Handler {
             'redirect'            => $redirect,
             'message'             => $message,
             'email_verification_required' => $require_email_verification,
+            'email_delivery_failed' => ! $welcome_email_sent,
         ]);
     }
 
@@ -1349,6 +1354,12 @@ final class LTMS_Public_Auth_Handler {
             $errors[] = [ 'field' => 'vendor_country', 'message' => __( 'País inválido. Solo se permite Colombia o México.', 'ltms' ) ];
         }
 
+        // REG-FRICTION-2026-12-08: tipo de documento obligatorio. Antes solo se
+        // validaba el whitelist si llegaba un valor, así que un POST podía crear
+        // una cuenta sin document_type y dejaba el KYC incompleto desde el inicio.
+        if ( empty( $data['document_type'] ) ) {
+            $errors[] = [ 'field' => 'document_type', 'message' => __( 'El tipo de documento es requerido.', 'ltms' ) ];
+        }
         // v2.9.60 REG-06: Whitelist document_type.
         $valid_doc_types = ( $country === 'MX' )
             ? [ 'RFC', 'CURP', 'PAS' ]
@@ -1424,11 +1435,13 @@ final class LTMS_Public_Auth_Handler {
 
     /**
      * Renderiza el template de email y lo envía vía wp_mail.
+     *
+     * @return bool true si wp_mail aceptó el envío; false en cualquier fallo.
      */
-    private function send_welcome_email( int $user_id, string $verify_token ): void {
+    private function send_welcome_email( int $user_id, string $verify_token ): bool {
         $user = get_userdata( $user_id );
         if ( ! $user ) {
-            return;
+            return false;
         }
 
         $pages        = get_option( 'ltms_installed_pages', [] );
@@ -1474,7 +1487,7 @@ final class LTMS_Public_Auth_Handler {
         $template = LTMS_TEMPLATES_DIR . 'emails/email-welcome-vendor.php';
         if ( ! file_exists( $template ) ) {
             LTMS_Core_Logger::warning( 'EMAIL_TEMPLATE_MISSING', 'email-welcome-vendor.php no encontrado' );
-            return;
+            return false;
         }
 
         ob_start();
@@ -1498,6 +1511,8 @@ final class LTMS_Public_Auth_Handler {
                 [ 'user_id' => $user_id ]
             );
         }
+
+        return (bool) $sent;
     }
 
     private function render_already_logged_in(): string {
