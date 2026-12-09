@@ -963,6 +963,83 @@
     transform: none !important;
 }
 
+/* PUBLIC-UX-POLISH-2026-12-09: esta capa se encola DESPUÉS de
+   ltms-login-register.css. Los overrides de marca viven aquí para que el
+   wizard no herede los gradientes azules/morados del tema legacy. Solo se
+   toca presentación; campos, pasos, validaciones y handlers permanecen igual. */
+.ltms-auth-card {
+    margin: 32px auto 48px;
+    border: 1px solid #E7E5EC;
+}
+.ltms-auth-card .ltms-auth-logo {
+    margin-bottom: 20px !important;
+}
+.ltms-auth-card .ltms-auth-logo .ltms-auth-logo-img {
+    display: block;
+    width: auto !important;
+    height: 64px !important;
+    max-width: min(220px, 70vw);
+    margin: 0 auto;
+    object-fit: contain;
+}
+.ltms-auth-card .ltms-auth-title {
+    color: #242424 !important;
+    background: none;
+    -webkit-text-fill-color: #242424;
+}
+.ltms-auth-card .ltms-form-control,
+.ltms-auth-card .ltms-wizard-next,
+.ltms-auth-card .ltms-wizard-back {
+    min-height: 44px;
+}
+.ltms-auth-card .ltms-form-control:focus,
+.ltms-auth-card .ltms-auth-field input:focus,
+.ltms-auth-card .ltms-auth-field select:focus {
+    border-color: #E80001 !important;
+    box-shadow: 0 0 0 4px rgba(232,0,1,0.10) !important;
+}
+.ltms-auth-card .ltms-step.active {
+    color: #E80001;
+}
+.ltms-auth-card .ltms-step.active::before {
+    background: #E80001;
+    border-color: #E80001;
+    box-shadow: 0 4px 14px rgba(232,0,1,0.24);
+}
+.ltms-auth-card .ltms-wizard-next,
+.ltms-auth-card .ltms-btn-primary.ltms-btn-full,
+.ltms-auth-card .ltms-auth-submit {
+    min-height: 44px;
+    background: #E80001 !important;
+    box-shadow: 0 4px 12px rgba(232,0,1,0.22);
+}
+.ltms-auth-card .ltms-wizard-next:hover,
+.ltms-auth-card .ltms-btn-primary.ltms-btn-full:hover,
+.ltms-auth-card .ltms-auth-submit:hover {
+    background: #B90001 !important;
+    box-shadow: 0 6px 18px rgba(185,0,1,0.26);
+}
+.ltms-auth-card .ltms-btype-lbl:has(input:checked),
+.ltms-auth-card .ltms-btype-lbl.ltms-btype-selected {
+    border-color: #E80001 !important;
+    background: #FEEFF0 !important;
+    box-shadow: 0 0 0 2px rgba(232,0,1,0.18) !important;
+}
+.ltms-auth-card .ltms-btype-lbl:has(input:checked) span,
+.ltms-auth-card .ltms-btype-lbl.ltms-btype-selected span {
+    color: #B90001 !important;
+}
+.ltms-auth-card .ltms-btype-lbl:has(input:focus-visible),
+.ltms-auth-card .ltms-btype-lbl:focus-within {
+    border-color: #E80001 !important;
+    outline-color: #E80001;
+    box-shadow: 0 0 0 3px rgba(232,0,1,0.24) !important;
+}
+@media (max-width: 520px) {
+    .ltms-auth-card { margin: 20px auto 32px; }
+    .ltms-auth-card .ltms-auth-logo .ltms-auth-logo-img { height: 56px !important; }
+}
+
 /* Google OAuth button mejorado */
 .ltms-btn-google {
     padding: 12px 18px !important;

@@ -105,12 +105,7 @@ $pv_sellers_landing_url = apply_filters(
  * ------------------------------------------------------------------------- */
 $pv_cat_terms = array();
 if ( class_exists( 'LTMS_Utils' ) && method_exists( 'LTMS_Utils', 'get_normalized_product_categories' ) ) {
-    // HOME-MATRIX-FIX (2026-10-01): excluir "NO APLICA" — artefacto de los
-    // syncs (no es una categoría navegable; el top por count la incluía).
-    $pv_all_cats = array_filter( LTMS_Utils::get_normalized_product_categories( true ), static function ( $c ) {
-        return isset( $c->slug ) && 'no-aplica' !== $c->slug;
-    } );
-    $pv_cat_terms = array_values( $pv_all_cats );
+    $pv_cat_terms = LTMS_Utils::get_normalized_product_categories( true );
 } else {
     $pv_cat_terms = get_terms( array(
         'taxonomy'   => 'product_cat',
@@ -118,6 +113,11 @@ if ( class_exists( 'LTMS_Utils' ) && method_exists( 'LTMS_Utils', 'get_normalize
         'orderby'    => 'count',
         'order'      => 'DESC',
     ) );
+}
+// PUBLIC-UX-POLISH-2026-12-09: misma exclusión en helper normalizado y fallback;
+// cubre NO APLICA/UNCATEGORIZED y sus slugs con sufijo numérico de WP.
+if ( is_array( $pv_cat_terms ) && is_callable( [ LTMS_Utils::class, 'is_public_product_category' ] ) ) {
+    $pv_cat_terms = array_values( array_filter( $pv_cat_terms, [ LTMS_Utils::class, 'is_public_product_category' ] ) );
 }
 
 /**

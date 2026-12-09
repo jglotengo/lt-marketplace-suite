@@ -391,8 +391,8 @@ class LTMS_Vendor_Storefront {
 .ltms-sf-card .ltms-sf-card-name a{color:#242424!important;text-decoration:none!important}
 .ltms-sf-card .ltms-sf-card-name a:hover{color:#E80001!important}
 .ltms-sf-card .ltms-sf-card-price{font-size:15px!important;font-weight:700!important;color:#E80001!important;margin-bottom:10px!important;text-align:left!important}
-.ltms-sf-card .ltms-sf-add-to-cart,.ltms-sf-card a.ltms-sf-add-to-cart.button{display:flex!important;align-items:center!important;justify-content:center!important;width:100%!important;box-sizing:border-box!important;min-height:34px!important;padding:7px 4px!important;border-radius:7px!important;border:1.5px solid #E80001!important;background:#fff!important;color:#E80001!important;font-size:10.5px!important;font-weight:700!important;text-transform:none!important;letter-spacing:-0.01em!important;text-decoration:none!important;box-shadow:none!important;margin-top:auto!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;line-height:1.2!important;cursor:pointer!important}
-@media(min-width:768px){.ltms-sf-card .ltms-sf-add-to-cart,.ltms-sf-card a.ltms-sf-add-to-cart.button{min-height:38px!important;padding:8px 10px!important;font-size:12.5px!important;letter-spacing:0!important}}
+.ltms-sf-card .ltms-sf-add-to-cart,.ltms-sf-card a.ltms-sf-add-to-cart.button{display:flex!important;align-items:center!important;justify-content:center!important;width:100%!important;box-sizing:border-box!important;min-height:44px!important;padding:7px 4px!important;border-radius:7px!important;border:1.5px solid #E80001!important;background:#fff!important;color:#E80001!important;font-size:11.5px!important;font-weight:700!important;text-transform:none!important;letter-spacing:-0.01em!important;text-decoration:none!important;box-shadow:none!important;margin-top:auto!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;line-height:1.2!important;cursor:pointer!important}
+@media(min-width:768px){.ltms-sf-card .ltms-sf-add-to-cart,.ltms-sf-card a.ltms-sf-add-to-cart.button{min-height:44px!important;padding:8px 10px!important;font-size:12.5px!important;letter-spacing:0!important}}
 .ltms-sf-card .ltms-sf-add-to-cart:hover,.ltms-sf-card a.ltms-sf-add-to-cart.button:hover{background:#E80001!important;color:#fff!important}
 LTMS_CSS
         );
@@ -563,8 +563,8 @@ window.elementor=window.elementor||{modules:{}};
 
 /* Botón: anular .button del tema completamente. box-sizing:border-box es crítico
    para que width:100%+padding nunca exceda el ancho de la card en mobile. */
-.ltms-sf-card .ltms-sf-add-to-cart,.ltms-sf-card a.ltms-sf-add-to-cart.button{display:flex!important;align-items:center!important;justify-content:center!important;width:100%!important;box-sizing:border-box!important;min-height:34px!important;padding:7px 4px!important;border-radius:7px!important;border:1.5px solid #E80001!important;background:#fff!important;color:#E80001!important;font-size:10.5px!important;font-weight:700!important;text-transform:none!important;letter-spacing:-0.01em!important;text-decoration:none!important;box-shadow:none!important;margin-top:auto!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;line-height:1.2!important;cursor:pointer!important}
-@media(min-width:768px){.ltms-sf-card .ltms-sf-add-to-cart,.ltms-sf-card a.ltms-sf-add-to-cart.button{min-height:38px!important;padding:8px 10px!important;font-size:12.5px!important;letter-spacing:0!important}}
+.ltms-sf-card .ltms-sf-add-to-cart,.ltms-sf-card a.ltms-sf-add-to-cart.button{display:flex!important;align-items:center!important;justify-content:center!important;width:100%!important;box-sizing:border-box!important;min-height:44px!important;padding:7px 4px!important;border-radius:7px!important;border:1.5px solid #E80001!important;background:#fff!important;color:#E80001!important;font-size:11.5px!important;font-weight:700!important;text-transform:none!important;letter-spacing:-0.01em!important;text-decoration:none!important;box-shadow:none!important;margin-top:auto!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;line-height:1.2!important;cursor:pointer!important}
+@media(min-width:768px){.ltms-sf-card .ltms-sf-add-to-cart,.ltms-sf-card a.ltms-sf-add-to-cart.button{min-height:44px!important;padding:8px 10px!important;font-size:12.5px!important;letter-spacing:0!important}}
 .ltms-sf-card .ltms-sf-add-to-cart:hover,.ltms-sf-card a.ltms-sf-add-to-cart.button:hover{background:#E80001!important;color:#fff!important;text-decoration:none!important}
 
 /* ── HEADER OVERLAP FIX ───────────────────────────────────────────
@@ -783,7 +783,7 @@ wp_body_open();
                         <?php endif; ?>
 
                         <div class="ltms-sf-meta">
-                            <h1 class="ltms-sf-name<?php echo $vendor->banner ? ' ltms-sf-sr-only' : ''; ?>" itemprop="name">
+                            <h1 class="ltms-sf-name" itemprop="name">
                                 <?php echo esc_html( $vendor->name ); ?>
                                 <?php if ( 'approved' === $vendor->kyc_status ) : ?>
                                     <span class="ltms-sf-verified" title="Vendedor verificado">✓</span>

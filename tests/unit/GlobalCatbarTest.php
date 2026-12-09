@@ -241,9 +241,9 @@ final class GlobalCatbarTest extends LTMS_Unit_Test_Case {
 			'HOME-CATBAR-2026-004-C: la fuente es el helper normalizado (dedup + orden por # de productos), igual que la home.'
 		);
 		$this->assertStringContainsString(
-			"'no-aplica' !== \$c->slug",
+			"[ LTMS_Utils::class, 'is_public_product_category' ]",
 			$module,
-			'HOME-CATBAR-2026-004-C: el artefacto de syncs "NO APLICA" queda excluido (HOME-MATRIX-FIX).'
+			'PUBLIC-UX-POLISH-2026-12-09: la catbar usa el guard compartido contra NO APLICA/UNCATEGORIZED y variantes.'
 		);
 		// Categoría activa resaltada en los archivos de categoría.
 		$this->assertStringContainsString(

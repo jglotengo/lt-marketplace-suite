@@ -331,7 +331,7 @@ html.wp-toolbar {
 /* Título */
 .elementor-wc-products ul.products li.product .woocommerce-loop-product__title,
 .pv-shop ul.products li.product .woocommerce-loop-product__title {
-    font-size: 13px !important;
+    font-size: 14px !important;
     font-weight: 600 !important;
     color: #1a1a1a !important;
     line-height: 1.35 !important;
@@ -349,7 +349,7 @@ html.wp-toolbar {
 .elementor-wc-products ul.products li.product .price,
 .pv-shop ul.products li.product .price {
     display: block !important;
-    font-size: 15px !important;
+    font-size: 16px !important;
     font-weight: 700 !important;
     color: #E80001 !important;
     margin: 0 12px 10px !important;
@@ -392,7 +392,7 @@ html.wp-toolbar {
     color: #E80001 !important;
     border: 1.5px solid #E80001 !important;
     border-radius: 8px !important;
-    font-size: 12px !important;
+    font-size: 12.5px !important;
     font-weight: 700 !important;
     text-transform: uppercase !important;
     letter-spacing: .04em !important;
@@ -404,7 +404,7 @@ html.wp-toolbar {
     overflow: hidden !important;
     text-overflow: ellipsis !important;
     line-height: 1.2 !important;
-    min-height: 36px !important;
+    min-height: 44px !important;
 }
 
 .elementor-wc-products ul.products li.product .button.add_to_cart_button:hover,
@@ -518,7 +518,7 @@ html.wp-toolbar {
 
     /* Título: más compacto */
     .elementor-wc-products ul.products li.product .woocommerce-loop-product__title {
-        font-size: 11px !important;
+        font-size: 12px !important;
         margin: 8px 8px 4px !important;
         min-height: unset !important;
         -webkit-line-clamp: 2 !important;
@@ -526,20 +526,20 @@ html.wp-toolbar {
 
     /* Precio */
     .elementor-wc-products ul.products li.product .price {
-        font-size: 13px !important;
+        font-size: 14px !important;
         margin: 0 8px 8px !important;
     }
 
     /* Botón: nowrap para que quepa en 1 línea dentro de la card de 2 col */
     .elementor-wc-products ul.products li.product .button.add_to_cart_button,
     .elementor-wc-products ul.products li.product a.button {
-        font-size: 11px !important;
+        font-size: 11.5px !important;
         padding: 8px 6px !important;
         letter-spacing: 0.02em !important;
         white-space: nowrap !important;
         overflow: hidden !important;
         text-overflow: ellipsis !important;
-        min-height: 34px !important;
+        min-height: 44px !important;
     }
 
     .elementor-wc-products ul.products li.product .woocommerce-loop-product__buttons {
@@ -617,6 +617,14 @@ html.wp-toolbar {
     }
 }
 
+/* PUBLIC-UX-POLISH-2026-12-09: con sidebar, 3 cards a ~800px quedaban
+   por debajo del ancho útil; dos columnas conservan imagen, título y CTA. */
+@media (max-width: 900px) {
+    .pv-scope.pv-shop ul.products {
+        grid-template-columns: repeat(2, 1fr) !important;
+    }
+}
+
 @media (max-width: 767px) {
     .pv-scope.pv-shop ul.products {
         grid-template-columns: repeat(2, 1fr) !important;
@@ -624,19 +632,19 @@ html.wp-toolbar {
     }
 
     .pv-scope.pv-shop ul.products li.product .woocommerce-loop-product__title {
-        font-size: 11px !important;
+        font-size: 12px !important;
         margin: 8px 8px 4px !important;
         min-height: unset !important;
     }
 
     .pv-scope.pv-shop ul.products li.product .price {
-        font-size: 13px !important;
+        font-size: 14px !important;
         margin: 0 8px 8px !important;
     }
 
     .pv-scope.pv-shop ul.products li.product .button.add_to_cart_button,
     .pv-scope.pv-shop ul.products li.product a.button {
-        font-size: 11px !important;
+        font-size: 11.5px !important;
         padding: 8px 6px !important;
         letter-spacing: 0.02em !important;
     }

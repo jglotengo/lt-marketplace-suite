@@ -119,41 +119,32 @@ final class HomeCategoriesBarTest extends LTMS_Unit_Test_Case {
 	 * HOME-REDESIGN-003-D: fuente de datos — helper normalizado (dedup +
 	 * orden por conversión), con fallback get_terms crudo.
 	 *
-	 * HOME-MATRIX-FIX (2026-10-01): el query cambió de array_slice directo
-	 * sobre el helper a array_filter (exclusión de la categoría artefacto
-	 * 'no-aplica' de los syncs) + array_slice(array_values(...), 0, 8).
-	 * El intento del test se preserva: helper normalizado + top 8, y se
-	 * añade la aserción de la exclusión (lección #119 — test actualizado
-	 * en el mismo commit que el cambio de enfoque).
+	 * HOME-UX2-002 (2026-10-02): el cap de 8 fue ELIMINADO — todas las
+	 * categorías activas deben permanecer disponibles en la home.
 	 *
-	 * HOME-UX2-002 (2026-10-02): el cap de 8 fue ELIMINADO — el operador
-	 * reportó que "no se percibe que hay categorías ocultas"; hoy son 20
-	 * activas y TODAS se muestran (el indicio de "hay más" lo da el fade
-	 * del borde con data-pv-scrollable). Test actualizado en el mismo
-	 * commit (lección #119): array_values SIN slice + fallback SIN number.
+	 * PUBLIC-UX-POLISH-2026-12-09: la exclusión de artefactos se centralizó
+	 * en LTMS_Utils::is_public_product_category() y se aplica tanto al helper
+	 * normalizado como al fallback, incluyendo slugs con sufijo numérico.
+	 * El test se actualiza con el enfoque, nunca se conserva una aserción
+	 * huérfana del antiguo array_filter inline (lección #119).
 	 */
 	public function test_004_fuente_datos_todas_las_categorias(): void {
 		$src = $this->strip_php_comments( file_get_contents( $this->home_path ) );
 
-		$this->assertMatchesRegularExpression(
-			"/array_filter\(\s*LTMS_Utils::get_normalized_product_categories\(\s*true\s*\),\s*static function/",
+		$this->assertStringContainsString(
+			'$pv_cat_terms = LTMS_Utils::get_normalized_product_categories( true );',
 			$src,
 			'HOME-REDESIGN-003-D: debe usar el helper normalizado (dedup + orden por # de productos).'
 		);
-		$this->assertMatchesRegularExpression(
-			"/\\\$pv_cat_terms\s*=\s*array_values\(\s*\\\$pv_all_cats\s*\);/",
+		$this->assertStringContainsString(
+			"array_values( array_filter( \$pv_cat_terms, [ LTMS_Utils::class, 'is_public_product_category' ] ) )",
 			$src,
-			'HOME-UX2-002: TODAS las categorías activas tras la exclusión — sin array_slice de top 8.'
+			'PUBLIC-UX-POLISH-2026-12-09: TODAS las categorías públicas, filtradas por el guard compartido y sin cap de 8.'
 		);
 		$this->assertStringNotContainsString(
 			'array_slice( array_values( $pv_all_cats ), 0, 8 )',
 			$src,
 			'HOME-UX2-002: el cap de 8 fue eliminado (el usuario debe percibir todas las categorías).'
-		);
-		$this->assertMatchesRegularExpression(
-			"/'no-aplica'\s*!==\s*\\\$c->slug/",
-			$src,
-			'HOME-MATRIX-FIX: la categoría artefacto de syncs "NO APLICA" debe excluirse de la barra.'
 		);
 		$this->assertStringNotContainsString(
 			"'number'     => 8,",

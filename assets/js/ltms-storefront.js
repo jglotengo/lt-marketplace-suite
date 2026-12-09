@@ -14,6 +14,30 @@
                 $.post((typeof ltmsSF !== 'undefined') ? ltmsSF.ajaxUrl : '/wp-admin/admin-ajax.php', data, cb);
         }
 
+        /* PUBLIC-UX-POLISH-2026-12-09: una URL de banner vieja no debe dejar
+           el icono de imagen rota. La identidad textual ya es independiente;
+           aquí retiramos la imagen fallida y dejamos un fallback de marca. */
+        function sfBindBannerFallback() {
+                document.querySelectorAll('.ltms-sf-banner-img').forEach(function (img) {
+                        var handled = false;
+                        function useFallback() {
+                                if (handled) return;
+                                handled = true;
+                                img.classList.add('is-broken');
+                                img.setAttribute('aria-hidden', 'true');
+                                var banner = img.closest('.ltms-sf-banner');
+                                if (banner) banner.classList.add('ltms-sf-banner--fallback');
+                        }
+                        img.addEventListener('error', useFallback, { once: true });
+                        if (img.complete && img.naturalWidth === 0) useFallback();
+                });
+        }
+        if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', sfBindBannerFallback, { once: true });
+        } else {
+                sfBindBannerFallback();
+        }
+
         /* ── Feedback botones "Agregar al carrito" ── */
         $(document).on('click', '.ltms-sf-add-to-cart.ajax_add_to_cart', function () {
                 $(this).removeClass('added').addClass('loading');

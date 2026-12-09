@@ -357,19 +357,24 @@ class LTMS_Global_Catbar {
 	 */
 	private static function get_categories(): array {
 		if ( class_exists( 'LTMS_Utils' ) && method_exists( 'LTMS_Utils', 'get_normalized_product_categories' ) ) {
-			$all = array_filter( LTMS_Utils::get_normalized_product_categories( true ), static function ( $c ) {
-				return isset( $c->slug ) && 'no-aplica' !== $c->slug;
-			} );
-			return array_values( $all );
+			$all = LTMS_Utils::get_normalized_product_categories( true );
+		} else {
+			// Fallback: get_terms crudo (todas las activas).
+			$all = get_terms( array(
+				'taxonomy'   => 'product_cat',
+				'hide_empty' => true,
+				'orderby'    => 'count',
+				'order'      => 'DESC',
+			) );
+		}
+		if ( is_wp_error( $all ) || ! is_array( $all ) ) {
+			return array();
 		}
 
-		// Fallback: get_terms crudo (todas las activas).
-		$terms = get_terms( array(
-			'taxonomy'   => 'product_cat',
-			'hide_empty' => true,
-			'orderby'    => 'count',
-			'order'      => 'DESC',
-		) );
-		return is_wp_error( $terms ) ? array() : $terms;
+		// PUBLIC-UX-POLISH-2026-12-09: una sola regla pública, también en fallback.
+		if ( is_callable( [ LTMS_Utils::class, 'is_public_product_category' ] ) ) {
+			$all = array_filter( $all, [ LTMS_Utils::class, 'is_public_product_category' ] );
+		}
+		return array_values( $all );
 	}
 }

@@ -358,6 +358,36 @@ final class LTMS_Utils {
     }
 
     /**
+     * ¿Es una categoría apta para la navegación pública del marketplace?
+     *
+     * PUBLIC-UX-POLISH-2026-12-09: centraliza la exclusión de artefactos de
+     * sincronización. El slug canónico puede llevar sufijo numérico de WP y el
+     * nombre era la única señal disponible en instalaciones legacy; por eso se
+     * validan ambos. No se filtra el catálogo admin ni se borran términos.
+     *
+     * @param object $category Término con propiedades slug y/o name.
+     * @return bool false para categorías técnicas; true para las navegables.
+     */
+    public static function is_public_product_category( object $category ): bool {
+        $slug = mb_strtolower( trim( (string) ( $category->slug ?? '' ) ), 'UTF-8' );
+        $name = trim( (string) ( $category->name ?? '' ) );
+
+        if ( '' === $slug && '' === $name ) {
+            return false;
+        }
+
+        if ( '' !== $slug && 1 === preg_match( '/^(?:no-aplica|uncategorized|sin-categoria)(?:-\d+)?$/', $slug ) ) {
+            return false;
+        }
+
+        return ! in_array(
+            self::category_fingerprint( $name ),
+            [ 'no aplica', 'uncategorized', 'sin categoria' ],
+            true
+        );
+    }
+
+    /**
      * Fingerprint de un nombre de categoría para dedup: lowercase + sin
      * acentos (á/é/í/ó/ú/ü/ñ) + singular/plural colapsado (trailing 's' de
      * palabras de más de 3 chars — "JUEGOS"→"juego", "MESAS"→"mesa"; "DE" y

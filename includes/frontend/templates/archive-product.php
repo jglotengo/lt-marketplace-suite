@@ -78,7 +78,8 @@ $pv_view     = ( isset( $_GET['view'] ) && 'list' === $_GET['view'] ) ? 'list' :
 // case-variantes ("Coloración"/"Coloracion") como entradas distintas. Top 15
 // por productos (mismo comportamiento que el orderby count DESC anterior).
 $pv_cats_raw = LTMS_Utils::get_normalized_product_categories( true );
-$pv_cats     = array_slice( is_array( $pv_cats_raw ) ? $pv_cats_raw : [], 0, 15 );
+$pv_cats_raw = array_filter( is_array( $pv_cats_raw ) ? $pv_cats_raw : [], [ LTMS_Utils::class, 'is_public_product_category' ] );
+$pv_cats     = array_slice( array_values( $pv_cats_raw ), 0, 15 );
 ?>
 
 <div class="pv-scope pv-shop<?php echo 'list' === $pv_view ? ' pv-shop--list' : ''; ?>">
