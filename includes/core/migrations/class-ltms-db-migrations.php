@@ -30,7 +30,7 @@ final class LTMS_DB_Migrations {
      * del panel vendedor (Productos → Nuevo/Editar) y la tabla Override por
      * Categoría del admin (Envíos).
      */
-    private const CURRENT_VERSION = '2.9.20';
+    private const CURRENT_VERSION = '2.9.21';
 
     /**
      * Ejecuta las migraciones pendientes.
@@ -132,6 +132,10 @@ final class LTMS_DB_Migrations {
 
         if ( version_compare( $installed_version, '2.9.20', '<' ) ) {
             self::migrate_2_9_20_category_normalize();
+        }
+
+        if ( version_compare( $installed_version, '2.9.21', '<' ) ) {
+            self::migrate_2_9_21_retention_log_swept_at();
         }
 
         update_option( 'ltms_db_version', self::CURRENT_VERSION );
@@ -3976,5 +3980,90 @@ final class LTMS_DB_Migrations {
         }
     }
 
+    /**
+     * Migración v2.9.21 — RETENTION-LOG-SWEPT-AT-2026-12-09.
+     *
+     * Las tablas lt_retention_log legacy usaban created_at, mientras el cron y
+     * el esquema canónico escriben swept_at. CREATE TABLE IF NOT EXISTS no las
+     * actualizaba y cada acción "protect" generaba Unknown column 'swept_at'.
+     *
+     * Aditivo e idempotente: crea la columna si falta, copia created_at solo en
+     * valores NULL, aplica el default canónico y crea idx_swept_at. No renombra
+     * ni elimina created_at/details/metadata y no borra historial.
+     *
+     * @return void
+     * @throws \RuntimeException Si MySQL rechaza un cambio obligatorio.
+     */
+    private static function migrate_2_9_21_retention_log_swept_at(): void {
+        global $wpdb;
+        $table = $wpdb->prefix . 'lt_retention_log';
 
+        // Garantiza la tabla incluso en instalaciones cuya 2.9.1 quedó incompleta.
+        self::migrate_2_9_1_forensic_retention_tables();
+
+        $column_exists = static function ( string $column ) use ( $table, $wpdb ): bool {
+            return (bool) $wpdb->get_var( $wpdb->prepare(
+                'SELECT COUNT(*) FROM information_schema.COLUMNS
+                  WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s AND COLUMN_NAME = %s',
+                DB_NAME, $table, $column
+            ) );
+        };
+        $execute = static function ( string $sql ) use ( $wpdb ): void {
+            $result = $wpdb->query( $sql );
+            if ( false === $result ) {
+                throw new \RuntimeException( 'RETENTION-LOG-SWEPT-AT migration failed: ' . $wpdb->last_error );
+            }
+        };
+
+        if ( ! $column_exists( 'swept_at' ) ) {
+            $execute(
+                "ALTER TABLE `{$table}` ADD COLUMN `swept_at` DATETIME DEFAULT NULL
+                 COMMENT 'v2.9.21: timestamp de acción del cron de retención' AFTER `action`"
+            );
+        }
+
+        // Reanudable tras un fallo parcial: backfill solo si hay valores NULL.
+        $null_rows = (bool) $wpdb->get_var( "SELECT COUNT(*) FROM `{$table}` WHERE `swept_at` IS NULL" );
+        if ( $null_rows ) {
+            if ( $column_exists( 'created_at' ) ) {
+                $execute( "UPDATE `{$table}` SET `swept_at` = `created_at` WHERE `swept_at` IS NULL" );
+            } else {
+                $execute( "UPDATE `{$table}` SET `swept_at` = CURRENT_TIMESTAMP WHERE `swept_at` IS NULL" );
+            }
+        }
+
+        // Verificar definición sin reescribir el esquema canónico en cada retry.
+        $column_default = $wpdb->get_var( $wpdb->prepare(
+            'SELECT COLUMN_DEFAULT FROM information_schema.COLUMNS
+              WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s AND COLUMN_NAME = %s',
+            DB_NAME, $table, 'swept_at'
+        ) );
+        $is_nullable = $wpdb->get_var( $wpdb->prepare(
+            'SELECT IS_NULLABLE FROM information_schema.COLUMNS
+              WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s AND COLUMN_NAME = %s',
+            DB_NAME, $table, 'swept_at'
+        ) );
+        if ( 'YES' === strtoupper( (string) $is_nullable ) || 'CURRENT_TIMESTAMP' !== strtoupper( (string) $column_default ) ) {
+            $execute(
+                "ALTER TABLE `{$table}` MODIFY COLUMN `swept_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+                 COMMENT 'v2.9.21: timestamp de acción del cron de retención'"
+            );
+        }
+
+        $idx_exists = (bool) $wpdb->get_var( $wpdb->prepare(
+            'SELECT COUNT(*) FROM information_schema.STATISTICS
+              WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s AND INDEX_NAME = %s',
+            DB_NAME, $table, 'idx_swept_at'
+        ) );
+        if ( ! $idx_exists ) {
+            $execute( "ALTER TABLE `{$table}` ADD INDEX `idx_swept_at` (`swept_at`)" );
+        }
+
+        if ( class_exists( 'LTMS_Core_Logger' ) ) {
+            LTMS_Core_Logger::info(
+                'DB_MIGRATION',
+                'v2.9.21 RETENTION-LOG-SWEPT-AT: columna/backfill/default e índice verificados sin perder historial.'
+            );
+        }
+    }
 }
