@@ -424,6 +424,17 @@ final class TributaryE2EAudit20261209Test extends LTMS_Unit_Test_Case {
 		}
 	}
 
+	public function test_ddp_warning_has_one_argument_per_placeholder(): void {
+		$source = (string) file_get_contents( dirname( __DIR__, 2 ) . '/includes/business/class-ltms-order-split.php' );
+		$expected = <<<'PHP'
+                        $vendor_id,
+                        $ddp_duties,
+                        $wallet_balance,
+                        round( $ddp_duties - $debit_amount, 2 )
+PHP;
+		$this->assertStringContainsString( $expected, $source, 'DDP debe pasar 4 argumentos a sus 4 placeholders (PHPStan QA).' );
+	}
+
 	public function test_commission_writer_keeps_country_and_timestamp_as_strings_on_update(): void {
 		if ( ! class_exists( 'LTMS_Commission_Writer' ) ) {
 			require_once dirname( __DIR__, 2 ) . '/includes/admin/class-ltms-commission-writer.php';

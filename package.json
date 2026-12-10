@@ -11,13 +11,16 @@
     "lint:js": "node scripts/js_check.js",
     "lint": "npm run lint:php && npm run lint:js",
     "test": "npm run lint",
+    "test:e2e": "cypress run",
+    "test:e2e:open": "cypress open",
     "deploy": "bash scripts/deploy.sh",
     "rollback": "bash scripts/rollback.sh"
   },
   "devDependencies": {
-    "php-parser": "^3.1.5",
-    "terser": "^5.31.0",
     "clean-css": "^5.3.3",
-    "glob": "^10.4.1"
+    "cypress": "^16.5.1",
+    "glob": "^15.0.3",
+    "php-parser": "^3.1.5",
+    "terser": "^5.31.0"
   }
 }

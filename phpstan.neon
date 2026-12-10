@@ -7,8 +7,10 @@ parameters:
         - vendor
     bootstrapFiles:
         - tests/bootstrap-phpstan.php
-    checkMissingIterableValueType: false
+    parallel:
+        maximumNumberOfProcesses: 1
     ignoreErrors:
+        - identifier: missingType.iterableValue
         # WP global functions are stubs via szepeviktor/phpstan-wordpress
         - '#Function get_option not found#'
         - '#Function update_option not found#'

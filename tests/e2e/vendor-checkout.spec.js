@@ -14,7 +14,7 @@
 
 /* global describe, beforeEach, it, cy, expect, Cypress */
 
-const WP_BASE_URL = Cypress.env('WP_BASE_URL') || 'http://localhost:8080';
+const WP_BASE_URL = Cypress.expose('WP_BASE_URL') || 'http://localhost:8080';
 
 const SELECTORS = {
     // Auth
@@ -120,7 +120,8 @@ describe('Vendor Registration', () => {
         cy.get(SELECTORS.passwordConf).type(TEST_VENDOR.password);
         cy.get(SELECTORS.acceptTerms).check();
 
-        cy.intercept('POST', '/wp-admin/admin-ajax.php').as('registerRequest');
+        // E2E-QA-2026-12-10: soportar admin-ajax legacy y el router frontend ?ltms_ajax=1.
+        cy.intercept({ method: 'POST', url: /(admin-ajax\.php|ltms_ajax=1)/ }).as('registerRequest');
         cy.get(SELECTORS.registerBtn).click();
 
         cy.wait('@registerRequest').then((interception) => {
@@ -133,7 +134,7 @@ describe('Vendor Registration', () => {
     });
 
     it('shows error for duplicate email', () => {
-        const existingEmail = Cypress.env('EXISTING_VENDOR_EMAIL') || 'existing@test.com';
+        const existingEmail = Cypress.expose('EXISTING_VENDOR_EMAIL') || 'existing@test.com';
 
         cy.get(SELECTORS.firstName).type('Test');
         cy.get(SELECTORS.lastName).type('User');
@@ -183,8 +184,8 @@ describe('Vendor Login', () => {
     });
 
     it('logs in successfully and redirects to dashboard', () => {
-        const email    = Cypress.env('TEST_VENDOR_EMAIL')    || 'test.vendor@ltms.test';
-        const password = Cypress.env('TEST_VENDOR_PASSWORD') || 'TestPass123!';
+        const email    = Cypress.expose('TEST_VENDOR_EMAIL')    || 'test.vendor@ltms.test';
+        const password = Cypress.expose('TEST_VENDOR_PASSWORD') || 'TestPass123!';
 
         loginVendor(email, password);
         cy.get(SELECTORS.dashboard).should('be.visible');
@@ -197,8 +198,8 @@ describe('Vendor Login', () => {
 describe('Vendor Dashboard', () => {
 
     beforeEach(() => {
-        const email    = Cypress.env('TEST_VENDOR_EMAIL')    || 'test.vendor@ltms.test';
-        const password = Cypress.env('TEST_VENDOR_PASSWORD') || 'TestPass123!';
+        const email    = Cypress.expose('TEST_VENDOR_EMAIL')    || 'test.vendor@ltms.test';
+        const password = Cypress.expose('TEST_VENDOR_PASSWORD') || 'TestPass123!';
         loginVendor(email, password);
     });
 
@@ -234,8 +235,8 @@ describe('Vendor Dashboard', () => {
 describe('Wallet & Payout Flow', () => {
 
     beforeEach(() => {
-        const email    = Cypress.env('TEST_VENDOR_EMAIL')    || 'test.vendor@ltms.test';
-        const password = Cypress.env('TEST_VENDOR_PASSWORD') || 'TestPass123!';
+        const email    = Cypress.expose('TEST_VENDOR_EMAIL')    || 'test.vendor@ltms.test';
+        const password = Cypress.expose('TEST_VENDOR_PASSWORD') || 'TestPass123!';
         loginVendor(email, password);
         cy.get(SELECTORS.navWallet).click();
     });

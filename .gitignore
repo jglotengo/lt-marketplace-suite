@@ -79,6 +79,7 @@ assets/img/generated/
 .phpunit.cache/
 coverage/
 test-results.xml
+tests/e2e/artifacts/
 
 *.bak
 # Archivos de backup y temporales del servidor
@@ -99,7 +100,7 @@ ltms-ajax-debug.log
 ltms-fatal-debug.txt
 coverage/
 
-# Artefactos de sesión IA / tooling local (2026-11-20) — commands sí van al repo (workflow documentado en AGENTS.md)
+# Artefactos de sesiï¿½n IA / tooling local (2026-11-20) ï¿½ commands sï¿½ van al repo (workflow documentado en AGENTS.md)
 .opencode/*
 !.opencode/commands/
 .firecrawl/

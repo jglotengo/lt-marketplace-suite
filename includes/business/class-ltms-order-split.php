@@ -2031,7 +2031,6 @@ final class LTMS_Business_Order_Split {
                         $vendor_id,
                         $ddp_duties,
                         $wallet_balance,
-                        $ddp_duties,
                         round( $ddp_duties - $debit_amount, 2 )
                     ),
                     [

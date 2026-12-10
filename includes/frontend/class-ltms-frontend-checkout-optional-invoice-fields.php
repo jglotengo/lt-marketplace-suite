@@ -433,7 +433,9 @@ class LTMS_Frontend_Checkout_Optional_Invoice_Fields {
         function updateVisibility() {
             var show = toggle.checked;
             invoiceFields.forEach(function(field) {
-                field.style.display = show ? '' : 'none';
+                // E2E-QA-2026-12-10: alternar también is-visible; display:'' no la abre.
+                field.classList.toggle('is-visible', show);
+                field.style.display = show ? 'block' : 'none';
                 var input = field.querySelector('input, select');
                 if (input && !show) {
                     input.removeAttribute('required');

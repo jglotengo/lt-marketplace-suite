@@ -12,3 +12,10 @@ if ( ! defined( 'MINUTE_IN_SECONDS' ) ) define( 'MINUTE_IN_SECONDS', 60 );
 if ( ! defined( 'HOUR_IN_SECONDS' ) ) define( 'HOUR_IN_SECONDS', 3600 );
 if ( ! defined( 'EP_ROOT' ) ) define( 'EP_ROOT', 1 );
 if ( ! defined( 'EP_PAGES' ) ) define( 'EP_PAGES', 64 );
+
+// PHPStan QA-2026-12-10: WooCommerce no forma parte de phpstan-wordpress.
+// Cargar sus clases/funciones evita falsos positivos WC_Order/WC_Shipping_Method/wc_*.
+$ltms_wc_stubs = dirname( __DIR__ ) . '/vendor/php-stubs/woocommerce-stubs/woocommerce-stubs.php';
+if ( file_exists( $ltms_wc_stubs ) ) {
+    require_once $ltms_wc_stubs;
+}

@@ -194,7 +194,11 @@
         }
         function updateVisibility() {
             var show = toggle.checked;
-            invoiceFields.forEach(function(field) { field.style.display = show ? '' : 'none'; });
+            invoiceFields.forEach(function(field) {
+                // E2E-QA-2026-12-10: display:'' dejaba activa la regla display:none.
+                field.classList.toggle('is-visible', show);
+                field.style.display = show ? 'block' : 'none';
+            });
         }
         toggle.addEventListener('change', updateVisibility);
         updateVisibility();
