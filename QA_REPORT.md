@@ -3,9 +3,35 @@
 **Version:** 2.9.454
 **Report Date:** 2026-12-09
 **Environment:** Ubuntu 22.04 · PHP 8.2 · MySQL 8.0 · WordPress 6.3+ · WooCommerce 8.0+
-**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06, PROD-CRON-HOTFIX-2026-12-06, PUBLIC-UX-POLISH-2026-12-09, DROPI-CRON-META-2026-12-09, PRIVACY-SCHEMA-2026-12-09, RETENTION-LOG-SWEPT-AT-2026-12-09, TRIB-E2E-2026-12-09)
-**Commits:** `970c6001`, `403fabad`, `04473885` (PUBLIC-UX-POLISH), `c21eab7f` (DROPI-CRON-META + PRIVACY-SCHEMA) y `e6a38619` (RETENTION-LOG-SWEPT-AT) en `origin/main` y desplegados; TRIB-E2E-2026-12-09 y documentación en working tree, sin commit.
+**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06, PROD-CRON-HOTFIX-2026-12-06, PUBLIC-UX-POLISH-2026-12-09, DROPI-CRON-META-2026-12-09, PRIVACY-SCHEMA-2026-12-09, RETENTION-LOG-SWEPT-AT-2026-12-09, TRIB-E2E-2026-12-09, PRIVACY-REFERENCE-UNIQUE-2026-12-10)
+**Commits:** `970c6001`, `403fabad`, `04473885` (PUBLIC-UX-POLISH), `c21eab7f` (DROPI-CRON-META + PRIVACY-SCHEMA), `e6a38619` (RETENTION-LOG-SWEPT-AT) y `91a54e74` (TRIB-E2E) en `origin/main` y desplegados; PRIVACY-REFERENCE-UNIQUE y documentación en working tree, sin commit.
 **Audits completed:** 40+ ciclos históricos; lote financiero y backlog DR2 revisados en dos pasadas independientes.
+
+---
+
+## 0.46. PRIVACY-REFERENCE-UNIQUE-2026-12-10 — Hotfix de retención en producción
+
+**Scope:** la validación posterior al deploy tributario detectó un error vigente
+`Duplicate entry '' for key 'bkr_lt_wallet_transactions.udx_reference'` en el cron
+`LTMS_Privacy_Toolkit::run_retention_policy`. No es un cambio de esquema ni de tarifas.
+
+### Causa y corrección
+
+- `reference` almacena la idempotency key y tiene índice único. El UPDATE asignaba
+  `''` a todas las filas antiguas; la segunda violaba el índice y abortaba la retención.
+- Wallet y payouts ahora escriben `CONCAT('ret-', id)`, un placeholder opaco único
+  por fila. Se conserva la anonimización del valor original y no se cambian montos,
+  estados ni claves de pedidos recientes.
+- `PrivacyRetentionSchemaTest` exige el placeholder por ID y rechaza `reference=''`.
+
+### Evidencia real y suite
+
+- Sonda MySQL con dos filas pendientes `125/126`: antes del fix devolvió
+  `affected=false` y `Duplicate entry ''`; la transacción se revirtió. La misma sonda
+  se repetirá después del hotfix para exigir `affected=2` y `last_error=''`.
+- Suite local completa: **5,873 tests / 13,873 assertions / 3 skipped — OK**.
+- El log anterior también contiene incidentes históricos de otros ciclos ya corregidos;
+  se separa este hotfix del alcance tributario, no se borran logs históricos.
 
 ---
 

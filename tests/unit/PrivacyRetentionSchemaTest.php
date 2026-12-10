@@ -107,16 +107,26 @@ final class PrivacyRetentionSchemaTest extends LTMS_Unit_Test_Case {
 			'bkr_lt_audit_logs',
 			'bkr_lt_security_events',
 		], array_keys( $updates ) );
-		$this->assertStringContainsString( '`reference` = \'\'', $updates['bkr_lt_wallet_transactions'][0] );
+		$this->assertStringContainsString( "`reference` = CONCAT('ret-', `id`)", $updates['bkr_lt_wallet_transactions'][0] );
 		$this->assertStringNotContainsString( 'idempotency_key', $updates['bkr_lt_wallet_transactions'][0] );
 		$this->assertStringContainsString( '`notes` = IF', $updates['bkr_lt_commissions'][0] );
 		$this->assertStringNotContainsString( '`description`', $updates['bkr_lt_commissions'][0] );
 		$this->assertStringContainsString( '`notes` = IF', $updates['bkr_lt_payout_requests'][0] );
-		$this->assertStringContainsString( '`reference` = \'\'', $updates['bkr_lt_payout_requests'][0] );
+		$this->assertStringContainsString( "`reference` = CONCAT('ret-', `id`)", $updates['bkr_lt_payout_requests'][0] );
 		$this->assertStringNotContainsString( 'bank_reference', $updates['bkr_lt_payout_requests'][0] );
 		$this->assertStringContainsString( '`message` = IF', $updates['bkr_lt_audit_logs'][0] );
 		$this->assertStringNotContainsString( '`description`', $updates['bkr_lt_security_events'][0] );
 		$this->assertCount( 10, $report['tables'] );
+	}
+
+	public function test_retention_reference_is_anonymized_per_row_not_with_duplicate_empty_string(): void {
+		\LTMS_Privacy_Toolkit::run_retention_policy();
+		$updates = $this->db()->updates;
+
+		foreach ( [ 'bkr_lt_wallet_transactions', 'bkr_lt_payout_requests' ] as $table ) {
+			$this->assertStringContainsString( "CONCAT('ret-', `id`)", $updates[ $table ][0], "{$table}: el placeholder debe variar por fila para no violar udx_reference." );
+			$this->assertStringNotContainsString( '`reference` = \'\'', $updates[ $table ][0], "{$table}: varias filas no pueden compartir reference=''." );
+		}
 	}
 
 	public function test_extended_erasure_uses_real_audit_and_pii_columns(): void {

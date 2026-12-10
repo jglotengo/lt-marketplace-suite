@@ -1,7 +1,7 @@
 # Lecciones Aprendidas — LT Marketplace Suite
 
 > **Última actualización:** 2026-12-09 (PUBLIC-UX-POLISH + DROPI/PRIVACY + RETENTION-LOG)
-> **Total de lecciones:** 268 (+ 8 de los ciclos 2026-12-09, #261-268; historial completo conservado)
+> **Total de lecciones:** 269 (+ 9 de los ciclos 2026-12-09/10, #261-269; historial completo conservado)
 
 ---
 
@@ -5745,3 +5745,8 @@ deben ocultarse (con aviso), no mostrarse inertes. Validación client-side que e
 
 1. **Caso real:** el primer diseño de contrapartidas por reembolso pasaba sus tests, pero la revisión independiente encontró débitos multi-vendor cruzados, pérdida de historia por períodos, divergencias Alegra/Siigo y una columna ReDi inexistente (`vendor_id` en lugar de `origin_vendor_id`). El acumulado mensual también duplicaba la venta en retry y dejaba fuera ReDi/items mixtos. Se retiró el modelo inseguro en vez de desplegarlo y se rehízo solo el ISR con una base compartida regular+ReDi, además de corregir el débito wallet por línea real.
 2. **Regla preventiva:** la segunda pasada debe incluir esquema real, idempotencia/retry, multi-vendor, períodos contables, integraciones externas y fallos SQL, no solo el caso feliz. Un hallazgo que exige diseño contable nuevo se retira y queda pendiente; no se conserva código muerto para aparentar cobertura. Al consultar varias tablas, mapear por fuente la columna de importe y la del vendor, y probar el flujo completo del fallback, no solo la excepción auxiliar.
+
+### Lección #269: anonimizar una clave única también exige preservar su unicidad
+
+1. **Caso real:** retención sustituía `reference` por `''` para borrar identificadores, pero esa columna es la idempotency key y tiene índice `udx_reference`. La segunda fila de la misma operación provocaba `Duplicate entry ''` y dejaba el cron fallando cada día. El test anterior exigía justamente el valor inseguro, por eso el defecto llegó a producción.
+2. **Regla preventiva:** al anonimizar claves naturales, usar placeholders deterministas y únicos por fila (por ejemplo `ret-{id}`), sin conservar el valor original. Probar al menos dos filas en la misma transacción y revisar el esquema/índice real. La validación post-deploy debe incluir una sonda con rollback y captura del error inmediato; limpiar `$wpdb->last_error` con consultas posteriores puede ocultar el fallo.

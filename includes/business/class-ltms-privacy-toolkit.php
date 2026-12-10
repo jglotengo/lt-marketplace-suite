@@ -741,7 +741,15 @@ class LTMS_Privacy_Toolkit {
             }
 
             foreach ( $config['pii_columns'] as $col ) {
-                $sets[]   = "`{$col}` = ''";
+                if ( 'reference' === $col ) {
+                    // PRIVACY-REFERENCE-UNIQUE-2026-12-10 FIX: reference es la
+                    // idempotency key y tiene índice único. Vaciarla con '' hace
+                    // fallar la segunda fila del UPDATE (Duplicate entry ''). Un
+                    // placeholder opaco por ID anonimiza sin romper la unicidad.
+                    $sets[] = "`{$col}` = CONCAT('ret-', `id`)";
+                } else {
+                    $sets[] = "`{$col}` = ''";
+                }
             }
             $sets[]   = '`retention_anonymized_at` = %s';
             $params[] = $today;

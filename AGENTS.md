@@ -23,9 +23,9 @@
   # 1) Reset OPcache si tocaste vendor/ o includes/ tras el último pull:
   find ~/.opcache -type f -delete 2>/dev/null
   find /tmp/php-opcache-* -type f -delete 2>/dev/null
-  # 2) Suite completa (5,872 tests tras PUBLIC-UX-POLISH + DROPI-CRON-META +
-  #    PRIVACY-SCHEMA + RETENTION-LOG-SWEPT-AT + TRIB-E2E-2026-12-09, ~3-6 min;
-  #    validación 2026-12-09: local 13,869 assertions;
+  # 2) Suite completa (5,873 tests tras TRIB-E2E-2026-12-09 +
+  #    PRIVACY-REFERENCE-UNIQUE-2026-12-10, ~3-6 min;
+  #    validación 2026-12-10: local 13,873 assertions;
   #    SG pendiente para TRIB-E2E; 3 skipped):
   LTMS_UNIT_ONLY=true php -d zend.assertions=1 -d assert.active=1 vendor/bin/phpunit \
     --configuration phpunit.xml --testsuite=unit

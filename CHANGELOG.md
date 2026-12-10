@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-10
+
+### Fixed — `PRIVACY-REFERENCE-UNIQUE-2026-12-10`
+
+> La validación SSH del deploy tributario encontró que el cron de privacidad
+> asignaba `reference=''` en `bkr_lt_wallet_transactions`. Como `reference` es la
+> idempotency key y tiene índice `udx_reference`, la segunda fila fallaba con
+> `Duplicate entry ''`. La anonimización ahora usa `CONCAT('ret-', id)` en wallet
+> y payouts: conserva un placeholder opaco único por fila, sin exponer el valor
+> original ni romper reintentos.
+>
+> Reproducción real antes del fix: filas `125/126`, `affected=false`,
+> `Duplicate entry ''`, rollback ejecutado. `PrivacyRetentionSchemaTest` agrega
+> una regresión que exige placeholder por ID y prohíbe la constante vacía.
+> Suite local: **5,873 tests / 13,873 assertions / 3 skipped — OK**.
+
 ## [Unreleased] — 2026-12-09
 
 ### Fixed — `TRIB-E2E-2026-12-09` (working tree)
