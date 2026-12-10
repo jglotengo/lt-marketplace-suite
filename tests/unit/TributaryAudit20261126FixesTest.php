@@ -627,7 +627,7 @@ class TributaryAudit20261126FixesTest extends TestCase {
 			public function get_results( $q = null, $output = 'OBJECT' ) { return []; }
 		};
 		$avail = \LTMS_Business_Order_Split::available_per_tax_columns( true );
-		$this->assertCount( 10, $avail, 'TRIB-007: sin acceso al esquema, fail-open con las 10 columnas.' );
+		$this->assertCount( 11, $avail, 'TRIB-007/TRIB-E2E-2026-12-09-02: sin acceso al esquema, fail-open con las 11 columnas (incluye ieps_rate).' );
 	}
 
 	public function test_split_source_uses_schema_guard_in_insert_and_heal(): void {

@@ -17,7 +17,9 @@ class LTMS_Auditor_Panel {
         $nivel     = sanitize_text_field( $_GET['nivel']      ?? '' );
 
         // ── Métricas ──────────────────────────────────────────────────
-        $where  = "WHERE status != 'sandbox' AND created_at BETWEEN %s AND %s";
+        // TRIB-E2E-2026-12-09-11: incluir contrapartidas netas y excluir
+        // originales/ajustes reversados; las operaciones no se duplican por refund.
+        $where  = "WHERE status IN ('paid','approved') AND created_at BETWEEN %s AND %s";
         $params = [ $date_from . ' 00:00:00', $date_to . ' 23:59:59' ];
         if ( $country ) { $where .= " AND country_code = %s"; $params[] = $country; }
 

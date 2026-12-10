@@ -13,7 +13,9 @@ class LTMS_Auditor_Export {
 
         // POST-01 FIX (2026-11-27): excluir comisiones reversadas por reembolso —
         // el auditor no debe verlas como ingreso vigente (SAT/DIAN).
-        $where  = "WHERE c.status != 'sandbox' AND c.status != 'reversed' AND c.created_at BETWEEN %s AND %s";
+        // TRIB-E2E-2026-12-09-04 FIX: alinear con SAT/dashboard y excluir
+        // provisionales, disputadas, sandbox y reversadas del ingreso vigente.
+        $where  = "WHERE c.status IN ('paid','approved') AND c.created_at BETWEEN %s AND %s";
         $params = [ $date_from . ' 00:00:00', $date_to . ' 23:59:59' ];
         if ( $country ) { $where .= " AND c.country_code = %s"; $params[] = $country; }
 
@@ -96,10 +98,11 @@ class LTMS_Auditor_Export {
 
         foreach ( $rows as $r ) {
             $gross     = (float) $r['gross_amount'];
-            // iva_amount contiene el IVA real trasladado (32189.80 para CO)
-            // precio sin IVA = gross - iva_amount
+            // TRIB-E2E-2026-12-09-05 FIX: gross_amount es la base SIN IVA
+            // capturada de WC_Order_Item::get_total(); total_con_iva = base + IVA.
             $iva_trasl = (float) $r['iva_amount'];
-            $sin_iva   = $gross - $iva_trasl;
+            $sin_iva   = $gross;
+            $con_iva   = $gross + $iva_trasl;
 
             fputcsv( $fp, [
                 'I',
@@ -111,7 +114,7 @@ class LTMS_Auditor_Export {
                 $csv_field( $r['rfc_cliente']          ?: '' ),
                 number_format( $sin_iva,   2, '.', '' ),
                 number_format( $iva_trasl, 2, '.', '' ),
-                number_format( $gross,     2, '.', '' ),
+                number_format( $con_iva,   2, '.', '' ),
                 $csv_field( $r['cfdi_folio']           ?: '' ),
                 $csv_field( $r['payment_method_buyer'] ?: '' ),
                 $csv_field( $r['vendor_id'] ),
@@ -166,7 +169,9 @@ class LTMS_Auditor_Export {
             $v['iva']     += (float) $r['iva_amount'];      // IVA trasladado real
             $v['ieps']    += (float) $r['ieps_amount'];
             $v['isr_ret'] += (float) $r['isr_amount'];
-            $v['iva_ret'] += (float) $r['iva_retenido'];
+            // TRIB-E2E-2026-12-09-06 FIX: preferir el desglose del engine.
+            $reteiva   = (float) ( $r['reteiva_amount'] ?? 0.0 );
+            $v['iva_ret'] += $reteiva !== 0.0 ? $reteiva : (float) ( $r['iva_retenido'] ?? 0.0 );
             $v['ieps_ret']+= (float) $r['ieps_retenido'];
             if ( $r['payment_method_buyer'] )    $v['pm_a'][] = $r['payment_method_buyer'];
             if ( $r['payment_method_vendor'] )   $v['pm_o'][] = $r['payment_method_vendor'];

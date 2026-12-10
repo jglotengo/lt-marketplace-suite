@@ -903,6 +903,12 @@ final class LTMS_Dashboard_Logic {
         // v2.9.114 P0-4: also sync document_type so admin modal and downstream consumers see it.
         update_user_meta( $vendor_id, 'ltms_document_type', $document_type );
         update_user_meta( $vendor_id, 'ltms_country',        $vendor_country );
+        // TRIB-E2E-2026-12-09-01 FIX: sincronizar el régimen SAT capturado en
+        // KYC con la frontera fiscal del Order Split. Antes solo quedaba en la
+        // tabla KYC y get_vendor_data() caía al default CO "simplified".
+        if ( $is_mx && ! empty( $insert_data['fiscal_regime_mx'] ) ) {
+            update_user_meta( $vendor_id, 'ltms_tax_regime', $insert_data['fiscal_regime_mx'] );
+        }
 
         // v2.9.299 FIX: Guardar documentos en user_meta INMEDIATAMENTE después del insert
         // (antes estaban después y si el insert fallaba, los paths se perdían).

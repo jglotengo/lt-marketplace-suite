@@ -203,16 +203,18 @@ class LTMS_Fiscal_Annual_Close {
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery
         $vendors = $wpdb->get_results( $wpdb->prepare(
             "SELECT vendor_id,
-                    SUM(tax_withholding) as total_retefuente,
+                    SUM(COALESCE(retefuente_amount,tax_withholding,0)) as total_retefuente,
+                    SUM(COALESCE(isr_amount,tax_withholding,0)) as total_isr,
+                    SUM(CASE WHEN COALESCE(reteiva_amount,0) <> 0 THEN reteiva_amount ELSE COALESCE(iva_retenido,0) END) as total_reteiva,
+                    SUM(COALESCE(reteica_amount,0)) as total_reteica,
                     SUM(iva_amount) as total_iva,
                     SUM(ieps_amount) as total_ieps,
-                    SUM(iva_retenido) as total_iva_retenido,
                     SUM(ieps_retenido) as total_ieps_retenido,
                     COUNT(*) as total_ops,
                     SUM(gross_amount) as total_bruto,
                     SUM(vendor_amount) as total_neto
              FROM `{$c_table}`
-             WHERE created_at BETWEEN %s AND %s
+             WHERE status IN ('paid','approved') AND created_at BETWEEN %s AND %s
              GROUP BY vendor_id",
             $date_from . ' 00:00:00', $date_to . ' 23:59:59'
         ), ARRAY_A );
@@ -236,9 +238,11 @@ class LTMS_Fiscal_Annual_Close {
 
             if ( $country === 'CO' ) {
                 // Certificado de retenciones Colombia.
+                // TRIB-E2E-2026-12-09-07 FIX: el desglose ya persiste en
+                // lt_commissions; no emitir certificados con ReteIVA/ICA en cero.
                 $cert['retefuente'] = round( (float) $v['total_retefuente'], 2 );
-                $cert['reteiva']    = round( (float) 0, 2 ); // ReteIVA se calcula en tax engine, no en commissions.
-                $cert['reteica']    = round( (float) 0, 2 ); // ReteICA se calcula en tax engine.
+                $cert['reteiva']    = round( (float) $v['total_reteiva'], 2 );
+                $cert['reteica']    = round( (float) $v['total_reteica'], 2 );
                 $cert['iva_trasladado'] = round( (float) $v['total_iva'], 2 );
 
                 // GMF acumulado del año.
@@ -248,8 +252,10 @@ class LTMS_Fiscal_Annual_Close {
                 $cert['norma'] = 'Estatuto Tributario art. 381 + Res. DIAN 0227/2020';
             } else {
                 // Constancia de retenciones México.
-                $cert['isr_retenido']    = round( (float) $v['total_retefuente'], 2 ); // ISR = tax_withholding.
-                $cert['iva_retenido']    = round( (float) $v['total_iva_retenido'], 2 );
+                // TRIB-E2E-2026-12-09-07: ISR e IVA retenido son conceptos
+                // independientes; tax_withholding incluye ambos y no sirve como ISR.
+                $cert['isr_retenido']    = round( (float) $v['total_isr'], 2 );
+                $cert['iva_retenido']    = round( (float) $v['total_reteiva'], 2 );
                 $cert['ieps_retenido']   = round( (float) $v['total_ieps_retenido'], 2 );
                 $cert['iva_trasladado']  = round( (float) $v['total_iva'], 2 );
                 $cert['ieps_trasladado'] = round( (float) $v['total_ieps'], 2 );

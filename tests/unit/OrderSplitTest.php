@@ -765,6 +765,7 @@ class OrderSplitTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
         return new class {
             public array  $updates           = [];
             public array  $inserts           = [];
+            public array  $queries           = [];
             public string $commissions_table = 'wp_lt_commissions';
         };
     }
@@ -814,6 +815,7 @@ class OrderSplitTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
 
             public function get_row( mixed $q = null, string $output = 'OBJECT', int $y = 0 ): mixed {
                 if ( is_string( $q ) && str_contains( $q, 'lt_commissions' ) ) {
+                    $this->capture->queries[] = $q;
                     return $output === ARRAY_A ? $this->commission_row : (object) $this->commission_row;
                 }
                 if ( is_string( $q ) && str_contains( $q, 'lt_vendor_wallets' ) ) {
@@ -1024,6 +1026,7 @@ class OrderSplitTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
         $this->assertEqualsWithDelta( 0.0, (float) $data['reteiva_amount'], 0.01, 'Sin ReteIVA (buyer no es gran contribuyente)' );
         $this->assertEqualsWithDelta( 0.0, (float) $data['isr_amount'], 0.01, 'CO: ISR siempre 0' );
         $this->assertEqualsWithDelta( 0.0, (float) $data['ieps_amount'], 0.01 );
+        $this->assertEqualsWithDelta( 0.0, (float) $data['ieps_rate'], 0.000001, 'TRIB-E2E-2026-12-09-02: ieps_rate también debe persistirse.' );
         $this->assertEqualsWithDelta( 0.0, (float) $data['impoconsumo_amount'], 0.01, 'booking NO es food_service → sin INC 8%' );
     }
 
@@ -1068,6 +1071,10 @@ class OrderSplitTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
         $this->assertEqualsWithDelta( 19000.0, (float) $data['iva_amount'], 0.01, 'IVA 19% physical coincide — se preserva' );
         $this->assertEqualsWithDelta( 414.0, (float) $data['reteica_amount'], 0.01, 'ReteICA real del engine debe aparecer' );
         $this->assertEqualsWithDelta( 414.0, (float) $data['tax_withholding'], 0.01, 'withholding agregado = reteica (única retención aplicable)' );
+        $this->assertEqualsWithDelta( 0.0, (float) $data['ieps_rate'], 0.000001, 'TRIB-E2E-2026-12-09-02: el heal también alinea ieps_rate.' );
+        $select = implode( ' ', array_filter( $capture->queries, static fn( string $q ): bool => str_contains( $q, 'SELECT gross_amount' ) ) );
+        $this->assertStringContainsString( 'iva_amount,', $select, 'TRIB-E2E-2026-12-09-02: iva_amount no puede quedar convertido en alias del primer campo fiscal.' );
+        $this->assertStringContainsString( 'ieps_rate', $select );
     }
 
     // -----------------------------------------------------------------------

@@ -1253,9 +1253,10 @@ final class LTMS_Alegra_Sync {
         // UI guarda: 'iva' (responsable), 'no_iva' (no responsable), 'gran_contribuyente', 'simplified'.
         // Strategy espera: 'simplified', 'common', 'special', 'gran_contribuyente'.
         $normalized_regime = $tax_regime;
-        if ( $tax_regime === 'iva' ) {
+        if ( in_array( $tax_regime, [ 'iva', 'responsable_iva', 'persona_juridica' ], true ) ) {
+            // TRIB-E2E-2026-12-09-01: aliases reales del registro público.
             $normalized_regime = 'common';
-        } elseif ( $tax_regime === 'no_iva' ) {
+        } elseif ( in_array( $tax_regime, [ 'no_iva', 'no_responsable_iva', 'simplificado' ], true ) ) {
             $normalized_regime = 'simplified';
         } elseif ( $tax_regime === 'gran_contribuyente' ) {
             $normalized_regime = 'gran_contribuyente';
@@ -1364,7 +1365,7 @@ final class LTMS_Alegra_Sync {
 
         // Solo aplicar retención de IVA si el vendor es persona moral.
         // Personas físicas (incluyendo RIF) NO retienen IVA al marketplace.
-        if ( $tax_regime === 'morale' || $tax_regime === 'moral' ) {
+        if ( in_array( $tax_regime, [ 'morale', 'moral', 'pm', 'persona_juridica' ], true ) ) { // TRIB-E2E-2026-12-09-01: incluir pm de KYC.
             $iva_retenido_tax_id = (int) LTMS_Core_Config::get( 'ltms_alegra_iva_retenido_mx_tax_id', 0 );
             if ( $iva_retenido_tax_id > 0 ) {
                 $tax_ids[] = $iva_retenido_tax_id;

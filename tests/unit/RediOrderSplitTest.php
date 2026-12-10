@@ -208,7 +208,11 @@ class RediOrderSplitTest extends LTMS_Unit_Test_Case {
     // Helper: invoca get_vendor_data con get_user_meta stubbed a ''
 
     private function call_get_vendor_data( int $vendor_id ): array {
+        \Brain\Monkey\Functions\when( 'get_userdata' )->justReturn( (object) [ 'ID' => $vendor_id, 'roles' => [] ] );
         \Brain\Monkey\Functions\when( 'get_user_meta' )->justReturn( '' );
+        \Brain\Monkey\Functions\when( 'sanitize_key' )->alias(
+            static fn( $value ): string => (string) preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $value ) )
+        );
         $ref = new \ReflectionMethod( 'LTMS_Business_Redi_Order_Split', 'get_vendor_data' );
         $ref->setAccessible( true );
         return $ref->invoke( null, $vendor_id );

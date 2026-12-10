@@ -119,6 +119,9 @@ class FiscalAnnualCloseTest extends LTMS_Unit_Test_Case {
         $row = [
             'vendor_id'            => 42,
             'total_retefuente'     => '100.00',
+            'total_reteiva'        => '20.00',
+            'total_reteica'        => '30.00',
+            'total_isr'            => '50.00',
             'total_iva'            => '1900.00',
             'total_ieps'            => '0.00',
             'total_iva_retenido'   => '0.00',

@@ -354,7 +354,7 @@ final class LTMS_Business_Order_Split {
                         // under MySQL REPEATABLE READ where two concurrent process()
                         // calls both see no existing commission and both INSERT.
                         // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-                        "SELECT id FROM `{$wpdb->prefix}lt_commissions` WHERE order_id = %d AND vendor_id = %d LIMIT 1 FOR UPDATE",
+                        "SELECT id FROM `{$wpdb->prefix}lt_commissions` WHERE order_id = %d AND vendor_id = %d AND type != 'refund_adjustment' ORDER BY id ASC LIMIT 1 FOR UPDATE",
                         $order->get_id(),
                         $vendor_id
                     )
@@ -651,6 +651,57 @@ final class LTMS_Business_Order_Split {
     }
 
     /**
+     * TRIB-E2E-2026-12-09-10: base completa del vendor en este pedido/moneda.
+     * Regular y ReDi comparten el mismo total para el tramo mensual ISR; se
+     * calcula con las mismas fórmulas de fee usadas por ambos splits.
+     */
+    public static function get_current_order_vendor_gross( \WC_Order $order, int $vendor_id ): float {
+        $regular_gross = 0.0;
+        $redi_gross    = 0.0;
+        $platform_rate = class_exists( 'LTMS_Commission_Strategy' )
+            ? LTMS_Commission_Strategy::get_rate( $vendor_id, $order )
+            : (float) LTMS_Core_Config::get( 'ltms_platform_commission_rate', 0.15 );
+        if ( ! is_finite( $platform_rate ) || $platform_rate < 0.0 || $platform_rate > 1.0 ) {
+            $platform_rate = 0.15;
+        }
+
+        foreach ( $order->get_items() as $item ) {
+            $product_id = (int) $item->get_product_id();
+            $line_total = (float) $item->get_total();
+            if ( $product_id <= 0 || $line_total <= 0.0 ) {
+                continue;
+            }
+
+            $origin_product_id = (int) get_post_meta( $product_id, '_ltms_redi_origin_product_id', true );
+            if ( $origin_product_id > 0 ) {
+                $origin_vendor_id = (int) get_post_meta( $product_id, '_ltms_redi_origin_vendor_id', true );
+                if ( $origin_vendor_id === $vendor_id ) {
+                    $redi_rate = (float) get_post_meta( $product_id, '_ltms_redi_rate', true );
+                    $reseller_id = (int) get_post_meta( $product_id, '_ltms_vendor_id', true );
+                    // TRIB-E2E-2026-12-09-14 FIX: compartir también la regla
+                    // self-purchase del split real: reseller_commission = 0.
+                    $is_self_purchase = (int) $order->get_customer_id() > 0
+                        && (int) $order->get_customer_id() === $reseller_id;
+                    $platform_fee = round( $line_total * $platform_rate, 2 );
+                    $reseller_fee = $is_self_purchase ? 0.0 : round( $line_total * $redi_rate, 2 );
+                    $redi_gross  += max( 0.0, $line_total - $platform_fee - $reseller_fee );
+                }
+                continue;
+            }
+
+            $item_vendor_id = (int) get_post_meta( $product_id, '_ltms_vendor_id', true );
+            if ( $item_vendor_id <= 0 ) {
+                $item_vendor_id = (int) get_post_field( 'post_author', $product_id );
+            }
+            if ( $item_vendor_id === $vendor_id ) {
+                $regular_gross += $line_total;
+            }
+        }
+
+        return round( $regular_gross + $redi_gross, 2 );
+    }
+
+    /**
      * TRIB-007 FIX (2026-11-26): set de columnas de desglose por-impuesto que
      * REALMENTE existen en lt_commissions (lookup por SHOW COLUMNS, cacheado
      * en transient 1h — patrón CICLO20 AD-067).
@@ -679,6 +730,7 @@ final class LTMS_Business_Order_Split {
             'isr_amount'         => true,
             'isr_rate'           => true,
             'ieps_amount'        => true,
+            'ieps_rate'          => true, // TRIB-E2E-2026-12-09-02 FIX: la tasa ya existe desde migrate_2_2_0.
             'impoconsumo_amount' => true,
         ];
 
@@ -844,7 +896,6 @@ final class LTMS_Business_Order_Split {
             (string) $order->get_meta( '_ltms_product_type' ) ?: $product_type
         );
 
-        $vendor_data = self::get_vendor_data( $vendor_id );
         $order_data  = [
             'order_id'     => $order->get_id(),
             'product_type' => $resolved_type,
@@ -861,6 +912,10 @@ final class LTMS_Business_Order_Split {
         ];
 
         try {
+            // TRIB-E2E-2026-12-09-10: la resolución completa queda dentro del
+            // fallback, incluidos SQL del acumulado y datos del vendor.
+            $current_order_gross = self::get_current_order_vendor_gross( $order, $vendor_id );
+            $vendor_data = self::get_vendor_data( $vendor_id, $current_order_gross, $order->get_id(), $order->get_currency() );
             return LTMS_Tax_Engine::calculate( $gross_amount, $order_data, $vendor_data, $country );
         } catch ( \Throwable $e ) {
             // RE-AUDIT P1 FIX: returning withholding_total=0 on failure → vendor
@@ -977,6 +1032,7 @@ final class LTMS_Business_Order_Split {
             'isr_amount'         => [ (float) ( $tax_breakdown['isr'] ?? 0.0 ), '%f' ],
             'isr_rate'           => [ (float) ( $tax_breakdown['isr_rate'] ?? 0.0 ), '%f' ],
             'ieps_amount'        => [ (float) ( $tax_breakdown['ieps'] ?? 0.0 ), '%f' ],
+            'ieps_rate'          => [ (float) ( $tax_breakdown['ieps_rate'] ?? 0.0 ), '%f' ],
             'impoconsumo_amount' => [ (float) ( $tax_breakdown['impoconsumo'] ?? 0.0 ), '%f' ],
         ];
         foreach ( array_intersect_key( $per_tax_all, self::available_per_tax_columns() ) as $col => [ $value, $format ] ) {
@@ -1044,14 +1100,15 @@ final class LTMS_Business_Order_Split {
         // existen — con drift de esquema, una columna inexistente en el SELECT
         // produce SQL error → get_row null → heal silenciosamente omitido.
         $available_cols = self::available_per_tax_columns();
-        $per_tax_select = implode( ', ', array_keys( $available_cols ) );
+        // TRIB-E2E-2026-12-09-02: la coma pertenece a la lista opcional;
+        // evita tanto el alias de iva_amount como "iva_amount, FROM" si no hay columnas.
+        $per_tax_select = $available_cols !== [] ? ', ' . implode( ', ', array_keys( $available_cols ) ) : '';
 
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery
         $row = $wpdb->get_row(
             $wpdb->prepare(
                 // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-                "SELECT gross_amount, commission_amount, commission_rate, vendor_amount, tax_withholding, iva_amount
-                        {$per_tax_select}
+                "SELECT gross_amount, commission_amount, commission_rate, vendor_amount, tax_withholding, iva_amount{$per_tax_select}
                  FROM `{$table}` WHERE id = %d",
                 $commission_id
             )
@@ -1083,6 +1140,7 @@ final class LTMS_Business_Order_Split {
             'isr_amount'         => (float) ( $r['tax_breakdown']['isr'] ?? 0.0 ),
             'isr_rate'           => (float) ( $r['tax_breakdown']['isr_rate'] ?? 0.0 ),
             'ieps_amount'        => (float) ( $r['tax_breakdown']['ieps'] ?? 0.0 ),
+            'ieps_rate'          => (float) ( $r['tax_breakdown']['ieps_rate'] ?? 0.0 ),
             'impoconsumo_amount' => (float) ( $r['tax_breakdown']['impoconsumo'] ?? 0.0 ),
         ];
         $per_tax = array_intersect_key( $per_tax_all, $available_cols );
@@ -1117,32 +1175,37 @@ final class LTMS_Business_Order_Split {
             break;
         }
 
+        $update_data = array_merge(
+            [
+                'gross_amount'      => $gross,
+                'commission_amount' => $fee,
+                // COMMISSION-RATE-FIX: persistir la tasa aplicada (ver record_commission).
+                'commission_rate'   => $rate,
+                'vendor_amount'     => $vendor_net,
+                'tax_withholding'   => $withholding,
+                'iva_amount'        => $iva,
+            ],
+            $per_tax,
+            [
+                'product_id'        => $first_product_id,
+                'currency'          => $order->get_currency(),
+                'status'            => 'paid',
+            ]
+        );
+        // TRIB-E2E-2026-12-09-02: los formatos deben seguir al guard de esquema;
+        // una lista fija quedaba desalineada al agregar ieps_rate o filtrar columnas.
+        $update_formats = array_merge(
+            array_fill( 0, 6, '%f' ),
+            array_fill( 0, count( $per_tax ), '%f' ),
+            [ '%d', '%s', '%s' ]
+        );
+
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery
         $result = $wpdb->update(
             $table,
-            array_merge(
-                [
-                    'gross_amount'      => $gross,
-                    'commission_amount' => $fee,
-                    // COMMISSION-RATE-FIX: persistir la tasa aplicada (ver record_commission).
-                    'commission_rate'   => $rate,
-                    'vendor_amount'     => $vendor_net,
-                    'tax_withholding'   => $withholding,
-                    'iva_amount'        => $iva,
-                ],
-                $per_tax,
-                [
-                    'product_id'        => $first_product_id,
-                    'currency'          => $order->get_currency(),
-                    'status'            => 'paid',
-                ]
-            ),
+            $update_data,
             [ 'id' => $commission_id ],
-            [
-                '%f', '%f', '%f', '%f', '%f', '%f',
-                '%f', '%f', '%f', '%f', '%f', '%f', '%f', '%f', '%f', '%f',
-                '%d', '%s', '%s',
-            ],
+            $update_formats,
             [ '%d' ]
         );
 
@@ -1245,24 +1308,171 @@ final class LTMS_Business_Order_Split {
      * usa el split (régimen, CIIU, municipio DANE, ingreso mensual) — una
      * réplica privada divergiría del engine en el lookup municipal de ReteICA.
      *
-     * @param int $vendor_id ID del vendedor.
+     * @param int    $vendor_id     ID del vendedor.
+     * @param float  $current_gross Base de la venta actual; >0 activa el acumulado mensual real.
+     * @param int    $order_id      Pedido actual, excluido del acumulado antes de sumarlo una vez.
+     * @param string $currency      Moneda funcional del acumulado y de los tramos.
      * @return array
      */
-    public static function get_vendor_data( int $vendor_id ): array {
+    public static function get_vendor_data( int $vendor_id, float $current_gross = 0.0, int $order_id = 0, string $currency = '' ): array {
         $user = get_userdata( $vendor_id );
         if ( ! $user ) {
             return [];
         }
 
+        // TRIB-E2E-2026-12-09-01 FIX: normalizar TODOS los vocabularios que
+        // escriben registro, settings y KYC. El formulario de registro guarda
+        // responsable_iva/persona_juridica/no_responsable_iva/simplificado,
+        // mientras las estrategias solo conocen common/simplified/gran_contribuyente
+        // (CO) y resico/pf_actividad/pm/etc. (MX). Sin esta frontera, un vendor
+        // responsable de IVA quedaba sin ReteFuente ni ReteIVA y MX heredaba el
+        // default CO "simplified", desactivando el ISR.
+        $vendor_country = strtoupper( (string) get_user_meta( $vendor_id, 'ltms_country', true ) );
+        if ( ! in_array( $vendor_country, [ 'CO', 'MX' ], true ) ) {
+            $vendor_country = LTMS_Core_Config::get_country();
+        }
+
+        $raw_regime = sanitize_key( (string) get_user_meta( $vendor_id, 'ltms_tax_regime', true ) );
+
+        // KYC MX es la fuente verificada cuando el user_meta aún no fue sincronizado.
+        if ( $vendor_country === 'MX' && $raw_regime === '' ) {
+            global $wpdb;
+            $kyc_table = $wpdb->prefix . 'lt_vendor_kyc';
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+            $raw_regime = sanitize_key( (string) $wpdb->get_var( $wpdb->prepare(
+                "SELECT fiscal_regime_mx FROM `{$kyc_table}`
+                 WHERE vendor_id = %d AND status = 'approved'
+                   AND fiscal_regime_mx IS NOT NULL AND fiscal_regime_mx != ''
+                 ORDER BY id DESC LIMIT 1",
+                $vendor_id
+            ) ) );
+        }
+
+        $regime_aliases = [
+            'iva'                => 'common',
+            'responsable_iva'    => 'common',
+            'persona_juridica'   => $vendor_country === 'MX' ? 'pm' : 'common',
+            'no_iva'             => 'simplified',
+            'no_responsable_iva' => 'simplified',
+            'simplificado'       => $vendor_country === 'MX' ? 'resico' : 'simplified',
+            'morale'             => 'pm',
+            'moral'              => 'pm',
+            'fisica'             => 'pf_actividad',
+        ];
+        $tax_regime = $regime_aliases[ $raw_regime ] ?? $raw_regime;
+        if ( $tax_regime === '' ) {
+            $tax_regime = $vendor_country === 'MX' ? 'resico' : 'simplified';
+        }
+
         return [
             'vendor_id'               => $vendor_id,
-            'tax_regime'              => get_user_meta( $vendor_id, 'ltms_tax_regime', true ) ?: 'simplified', // M-81: era 'regime', tax-strategy espera 'tax_regime'
+            'country_code'            => $vendor_country,
+            'tax_regime'              => $tax_regime,
             'nit'                     => get_user_meta( $vendor_id, 'ltms_nit', true ) ?: '',
-            'is_gran_contribuyente'   => (bool) get_user_meta( $vendor_id, 'ltms_is_gran_contribuyente', true ),   // M-83: era 'is_gran_contrib'
+            'is_gran_contribuyente'   => $tax_regime === 'gran_contribuyente' || (bool) get_user_meta( $vendor_id, 'ltms_is_gran_contribuyente', true ),
             'ciiu_code'               => get_user_meta( $vendor_id, 'ltms_ciiu_code', true ) ?: '4791',
-            'municipality_code'       => self::resolve_vendor_municipality_dane( $vendor_id ),                    // M-200: resuelve slug legacy → DANE para lookup ReteICA municipal
-            'monthly_income'          => (float) get_user_meta( $vendor_id, 'ltms_monthly_income_avg', true ),
+            'municipality_code'       => self::resolve_vendor_municipality_dane( $vendor_id ),
+            'monthly_income'          => self::resolve_monthly_income( $vendor_id, $current_gross, $order_id, $currency ),
+            'is_border_north_zone'    => in_array(
+                strtolower( (string) get_user_meta( $vendor_id, 'ltms_is_border_north_zone', true ) ),
+                [ '1', 'yes', 'true', 'on' ],
+                true
+            ),
         ];
+    }
+
+    /**
+     * TRIB-E2E-2026-12-09-10 FIX: ingreso mensual real para tramos ISR MX.
+     * La orden actual se excluye del histórico y se suma una sola vez, incluso
+     * cuando process()/heal se ejecuta de nuevo por idempotencia.
+     */
+    private static function resolve_monthly_income( int $vendor_id, float $current_gross, int $order_id, string $currency ): float {
+        $declared = (float) get_user_meta( $vendor_id, 'ltms_monthly_income_avg', true );
+        if ( $current_gross <= 0.0 ) {
+            return $declared;
+        }
+
+        $before_order = self::get_monthly_income_before_order( $vendor_id, $order_id, $currency, $declared );
+        return round( $before_order + $current_gross, 2 );
+    }
+
+    /**
+     * Acumulado del mes calendario en una única moneda, incluyendo ReDi.
+     * Un error SQL se eleva: jamás se convierte silenciosamente en ingreso 0.
+     */
+    private static function get_monthly_income_before_order( int $vendor_id, int $order_id, string $currency, float $declared ): float {
+        global $wpdb;
+
+        $currency = $currency !== '' ? $currency : LTMS_Core_Config::get_currency();
+        $from     = gmdate( 'Y-m-01 00:00:00' );
+        $to       = gmdate( 'Y-m-01 00:00:00', strtotime( 'first day of next month' ) );
+        $total    = 0.0;
+        $resolved = false;
+
+        $sources = [
+            [
+                'table'         => $wpdb->prefix . 'lt_commissions',
+                'amount_column' => 'gross_amount',
+                'vendor_column' => 'vendor_id',
+            ],
+            [
+                'table'         => $wpdb->prefix . 'lt_redi_commissions',
+                'amount_column' => 'origin_vendor_gross',
+                'vendor_column' => 'origin_vendor_id',
+            ],
+        ];
+
+        foreach ( $sources as $source ) {
+            $table = $source['table'];
+            // SHOW TABLES evita romper instalaciones sin el módulo ReDi.
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            $exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) );
+            if ( $exists === false ) {
+                self::throw_monthly_income_query_error( $table, $wpdb->last_error );
+            }
+            if ( $exists === null || $exists === '' ) {
+                continue;
+            }
+
+            $params = [ $vendor_id, $currency, $from, $to ];
+            $exclude_current = '';
+            if ( $order_id > 0 ) {
+                $exclude_current = ' AND order_id != %d';
+                $params[] = $order_id;
+            }
+
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+            $actual = $wpdb->get_var( $wpdb->prepare(
+                "SELECT COALESCE(SUM({$source['amount_column']}),0) FROM `{$table}`
+                 WHERE {$source['vendor_column']} = %d AND status IN ('paid','approved') AND currency = %s
+                   AND created_at >= %s AND created_at < %s{$exclude_current}",
+                ...$params
+            ) );
+            if ( $actual === false || ( $actual === null && $wpdb->last_error !== '' ) ) {
+                self::throw_monthly_income_query_error( $table, $wpdb->last_error );
+            }
+            if ( is_numeric( $actual ) ) {
+                $resolved = true;
+                $total += (float) $actual;
+            } else {
+                self::throw_monthly_income_query_error( $table, $wpdb->last_error );
+            }
+        }
+
+        // En mocks sin soporte SQL el valor declarado sigue siendo el único
+        // fallback; en MySQL real $resolved es true incluso cuando el total es 0.
+        return $resolved ? $total : $declared;
+    }
+
+    private static function throw_monthly_income_query_error( string $table, string $error ): void {
+        if ( class_exists( 'LTMS_Core_Logger' ) ) {
+            LTMS_Core_Logger::critical(
+                'MONTHLY_INCOME_QUERY_FAILED',
+                sprintf( 'No se pudo calcular el acumulado ISR mensual en %s: %s', $table, $error ?: 'resultado no numérico' ),
+                [ 'table' => $table, 'error' => $error ]
+            );
+        }
+        throw new \RuntimeException( sprintf( 'Monthly income query failed for %s: %s', $table, $error ?: 'unknown SQL error' ) );
     }
 
     /**

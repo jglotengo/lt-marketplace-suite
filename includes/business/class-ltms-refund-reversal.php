@@ -110,6 +110,7 @@ final class LTMS_Business_Refund_Reversal {
 		$is_full          = $cumulative_ratio >= 0.999;
 
 		$vendors = self::resolve_vendors( $order );
+		$vendor_ratios = self::resolve_vendor_refund_ratios( $order, $refund, $vendors, $ratio );
 		if ( empty( $vendors ) ) {
 			if ( class_exists( 'LTMS_Core_Logger' ) ) {
 				LTMS_Core_Logger::info(
@@ -138,25 +139,32 @@ final class LTMS_Business_Refund_Reversal {
 		foreach ( $vendors as $vendor ) {
 			$vendor_id     = (int) $vendor['vendor_id'];
 			$vendor_net    = (float) $vendor['vendor_net'];
-			$rev_amount    = round( $vendor_net * $ratio, 2 );
+			$vendor_ratio  = (float) ( $vendor_ratios[ $vendor_id ] ?? 0.0 );
+			$rev_amount    = round( $vendor_net * $vendor_ratio, 2 );
 
-			if ( $vendor_id <= 0 || $rev_amount <= 0.0 ) {
+			if ( $vendor_id <= 0 ) {
 				continue;
 			}
 
 			$wallet_handled = isset( $dispute_debited[ $vendor_id ] );
 
-			if ( ! $wallet_handled ) {
+			// TRIB-E2E-2026-12-09-13 FIX: wallet solo se mueve con monto
+			// positivo, pero al 100% acumulado TODAS las filas originales
+			// deben evaluarse aunque este refund no afecte al vendor actual.
+			if ( $rev_amount > 0.0 && ! $wallet_handled ) {
 				$wallet_handled = self::reverse_wallet_for_vendor( $vendor_id, $order_id, $refund_id, $rev_amount );
 			}
 
-			self::reverse_commission_rows( $vendor_id, $order_id, $is_full, $refund_id, $ratio );
+			self::reverse_commission_rows( $vendor_id, $order_id, $is_full, $refund_id, $vendor_ratio );
 
-			$reversed[] = [
-				'vendor_id' => $vendor_id,
-				'amount'    => $rev_amount,
-				'wallet'    => $wallet_handled,
-			];
+			if ( $rev_amount > 0.0 ) {
+				$reversed[] = [
+					'vendor_id' => $vendor_id,
+					'amount'    => $rev_amount,
+					'ratio'     => $vendor_ratio,
+					'wallet'    => $wallet_handled,
+				];
+			}
 		}
 
 		// POST-01 fase 3: revertir también los créditos de REFERIDO del pedido
@@ -208,7 +216,11 @@ final class LTMS_Business_Refund_Reversal {
 				$vid    = (int) $vid;
 				$v_net  = (float) ( is_array( $data ) ? ( $data['vendor_net'] ?? 0 ) : 0 );
 				if ( $vid > 0 && $v_net > 0 ) {
-					$vendors[] = [ 'vendor_id' => $vid, 'vendor_net' => $v_net ];
+					$vendors[] = [
+						'vendor_id'    => $vid,
+						'vendor_net'   => $v_net,
+						'gross_amount' => (float) ( is_array( $data ) ? ( $data['gross_amount'] ?? 0.0 ) : 0.0 ),
+					];
 				}
 			}
 			return $vendors;
@@ -217,10 +229,101 @@ final class LTMS_Business_Refund_Reversal {
 		$vendor_id  = (int) $order->get_meta( '_ltms_vendor_id' );
 		$vendor_net = (float) $order->get_meta( '_ltms_vendor_net' );
 		if ( $vendor_id > 0 && $vendor_net > 0 ) {
-			$vendors[] = [ 'vendor_id' => $vendor_id, 'vendor_net' => $vendor_net ];
+			$vendor_gross = 0.0;
+			foreach ( $order->get_items() as $item ) {
+				$product_id = (int) $item->get_product_id();
+				if ( get_post_meta( $product_id, '_ltms_redi_origin_product_id', true ) ) {
+					continue;
+				}
+				$item_vendor = (int) get_post_meta( $product_id, '_ltms_vendor_id', true );
+				if ( $item_vendor <= 0 ) {
+					$item_vendor = (int) get_post_field( 'post_author', $product_id );
+				}
+				if ( $item_vendor === $vendor_id ) {
+					$vendor_gross += (float) $item->get_total();
+				}
+			}
+			$vendors[] = [
+				'vendor_id'    => $vendor_id,
+				'vendor_net'   => $vendor_net,
+				'gross_amount' => $vendor_gross,
+			];
 		}
 
 		return $vendors;
+	}
+
+	/**
+	 * TRIB-E2E-2026-12-09-12 FIX: ratios por líneas reales del reembolso.
+	 * Un refund multi-vendor solo debita a vendors con items afectados; un
+	 * refund global sin items conserva el prorrateo legacy por order_total.
+	 *
+	 * @param array<int,array{vendor_id:int,vendor_net:float,gross_amount?:float}> $vendors
+	 * @return array<int,float>
+	 */
+	private static function resolve_vendor_refund_ratios( $order, $refund, array $vendors, float $fallback_ratio ): array {
+		$ratios = [];
+		foreach ( $vendors as $vendor ) {
+			$ratios[ (int) $vendor['vendor_id'] ] = $fallback_ratio;
+		}
+
+		$known_vendors = array_fill_keys( array_keys( $ratios ), true );
+		$refunded      = [];
+		$unresolved    = false;
+		foreach ( $refund->get_items() as $item ) {
+			$amount = abs( (float) $item->get_total() );
+			if ( $amount <= 0.0 ) {
+				continue;
+			}
+			$product_id = (int) $item->get_product_id();
+			$vendor_id  = (int) get_post_meta( $product_id, '_ltms_vendor_id', true );
+			if ( $vendor_id <= 0 ) {
+				$vendor_id = (int) get_post_field( 'post_author', $product_id );
+			}
+			if ( $vendor_id <= 0 || ! isset( $known_vendors[ $vendor_id ] ) ) {
+				$unresolved = true;
+				break;
+			}
+			$refunded[ $vendor_id ] = ( $refunded[ $vendor_id ] ?? 0.0 ) + $amount;
+		}
+
+		if ( $unresolved ) {
+			if ( class_exists( 'LTMS_Core_Logger' ) ) {
+				LTMS_Core_Logger::critical(
+					'REFUND_ITEM_VENDOR_UNRESOLVED',
+					'No se pudo asignar una línea del reembolso a un vendor del split; se usa prorrateo global conservador.'
+				);
+			}
+			return $ratios;
+		}
+
+		if ( empty( $refunded ) ) {
+			return $ratios;
+		}
+
+		foreach ( $ratios as $vendor_id => $_ ) {
+			$ratios[ $vendor_id ] = 0.0;
+		}
+		foreach ( $vendors as $vendor ) {
+			$vendor_id = (int) $vendor['vendor_id'];
+			$gross     = (float) ( $vendor['gross_amount'] ?? 0.0 );
+			if ( ! isset( $refunded[ $vendor_id ] ) ) {
+				continue;
+			}
+			if ( $gross <= 0.0 ) {
+				if ( class_exists( 'LTMS_Core_Logger' ) ) {
+					LTMS_Core_Logger::critical(
+						'REFUND_VENDOR_GROSS_MISSING',
+						sprintf( 'Vendor #%d tiene líneas reembolsadas pero gross_amount=0; se usa ratio global para ese vendor.', $vendor_id )
+					);
+				}
+				$ratios[ $vendor_id ] = $fallback_ratio;
+				continue;
+			}
+			$ratios[ $vendor_id ] = min( 1.0, $refunded[ $vendor_id ] / $gross );
+		}
+
+		return $ratios;
 	}
 
 	/**
@@ -753,7 +856,7 @@ final class LTMS_Business_Refund_Reversal {
 				$order_id,
 				$refund_id,
 				number_format( (float) $r['amount'], 2 ),
-				number_format( $ratio * 100, 0 )
+				number_format( (float) ( $r['ratio'] ?? $ratio ) * 100, 0 )
 			);
 
 			wp_mail( $user->user_email, $subject, $message );

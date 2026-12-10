@@ -1,7 +1,7 @@
 # Lecciones Aprendidas — LT Marketplace Suite
 
 > **Última actualización:** 2026-12-09 (PUBLIC-UX-POLISH + DROPI/PRIVACY + RETENTION-LOG)
-> **Total de lecciones:** 266 (+ 6 de los ciclos 2026-12-09, #261-266; historial completo conservado)
+> **Total de lecciones:** 268 (+ 8 de los ciclos 2026-12-09, #261-268; historial completo conservado)
 
 ---
 
@@ -5733,3 +5733,15 @@ deben ocultarse (con aviso), no mostrarse inertes. Validación client-side que e
 
 1. **Caso real:** home, catbar y shop dejaron de mostrar `NO APLICA`, pero la re-auditoría live encontró que el desplegable del header conservaba el antiguo filtro exacto `slug !== 'no-aplica'`. Los slugs canónicos con sufijo numérico seguían escapando de esa exclusión.
 2. **Regla preventiva:** centralizar el guard y aplicarlo a todos los consumidores, incluidos fallbacks. Validar slug y nombre (`no-aplica`, `uncategorized`, `sin-categoria` y sufijos), conservar las categorías reales y comprobar HTML fresco en cada superficie. Al cerrar un filtro, hacer re-auditoría específica de consumidores antes de declarar el hallazgo resuelto.
+
+## 42. TRIB-E2E — contratos de datos fiscales y verificación de extremo a extremo
+
+### Lección #267: un cálculo correcto no salva un contrato roto entre productor y consumidores
+
+1. **Caso real:** el engine ya calculaba retenciones, pero el registro usaba otros nombres de régimen, ReDi leía otra clave de total, el writer desalineó formatos al retirar columnas y varios reportes interpretaban la misma base de dos formas. Los tests unitarios del cálculo estaban verdes mientras el dinero retenido y las salidas fiscales eran incorrectos. El mismo patrón reapareció en KYC histórico: un join 1:N duplicaba importes aunque cada fila individual fuera válida.
+2. **Regla preventiva:** cada campo fiscal necesita un contrato explícito de nombre, unidad, base, signo, formato SQL y cardinalidad. Normalizar vocabularios en una única frontera, derivar formatos del array real y consumir columnas canónicas con fallback histórico. Probar la cadena productor → split → DB → reporte/API/certificado con cifras concretas, incluyendo reenvíos KYC y esquema incompleto. Una prueba de fórmula o de texto fuente no basta; tampoco se debe cambiar una tasa o regla normativa para resolver lo que es un error de mapeo.
+
+### Lección #268: una suite feliz no sustituye la segunda revisión financiera ni el esquema real
+
+1. **Caso real:** el primer diseño de contrapartidas por reembolso pasaba sus tests, pero la revisión independiente encontró débitos multi-vendor cruzados, pérdida de historia por períodos, divergencias Alegra/Siigo y una columna ReDi inexistente (`vendor_id` en lugar de `origin_vendor_id`). El acumulado mensual también duplicaba la venta en retry y dejaba fuera ReDi/items mixtos. Se retiró el modelo inseguro en vez de desplegarlo y se rehízo solo el ISR con una base compartida regular+ReDi, además de corregir el débito wallet por línea real.
+2. **Regla preventiva:** la segunda pasada debe incluir esquema real, idempotencia/retry, multi-vendor, períodos contables, integraciones externas y fallos SQL, no solo el caso feliz. Un hallazgo que exige diseño contable nuevo se retira y queda pendiente; no se conserva código muerto para aparentar cobertura. Al consultar varias tablas, mapear por fuente la columna de importe y la del vendor, y probar el flujo completo del fallback, no solo la excepción auxiliar.

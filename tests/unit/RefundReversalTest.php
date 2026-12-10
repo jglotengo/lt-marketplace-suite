@@ -183,6 +183,8 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 				},
 				'wp_mail'   => static fn( ...$args ) => true,
 				'get_userdata' => static fn( $id ) => null,
+				'get_post_meta' => static fn() => '',
+				'get_post_field' => static fn() => 0,
 				'wc_create_refund' => static fn( $args = [] ) => false,
 				'update_option' => static fn( ...$args ) => true,
 			]
@@ -196,13 +198,16 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 
 	// ── Helpers ──────────────────────────────────────────────────────────
 
-	private function make_order( int $id, array $meta, float $total ): object {
-		return new class( $id, $meta, $total ) {
+	private function make_order( int $id, array $meta, float $total, array $items = [] ): object {
+		return new class( $id, $meta, $total, $items ) {
 			public array $updated_meta = [];
 			public float $refunded     = 0.0;
-			public function __construct( private int $id, private array $meta, private float $total ) {}
+			public function __construct( private int $id, private array $meta, private float $total, private array $items ) {}
 			public function get_id(): int {
 				return $this->id;
+			}
+			public function get_items(): array {
+				return $this->items;
 			}
 			public function get_total(): float {
 				return $this->total;
@@ -220,14 +225,17 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 		};
 	}
 
-	private function make_refund( int $id, float $amount ): object {
-		return new class( $id, $amount ) {
-			public function __construct( private int $id, private float $amount ) {}
+	private function make_refund( int $id, float $amount, array $items = [] ): object {
+		return new class( $id, $amount, $items ) {
+			public function __construct( private int $id, private float $amount, private array $items ) {}
 			public function get_id(): int {
 				return $this->id;
 			}
 			public function get_amount(): float {
 				return $this->amount;
+			}
+			public function get_items(): array {
+				return $this->items;
 			}
 		};
 	}
@@ -407,6 +415,95 @@ $order->refunded = 100.0; // el hook dispara post-persistencia del refund comple
 		$this->assertEmpty( $reversal_queries, 'Parcial: filas de comisión sin revertir (fase 2).' );
 	}
 
+	public function test_itemized_multivendor_refund_only_reverses_affected_vendor(): void {
+		$line = static function ( int $product_id, float $total ): object {
+			return new class( $product_id, $total ) {
+				public function __construct( private int $product_id, private float $total ) {}
+				public function get_product_id(): int { return $this->product_id; }
+				public function get_total(): float { return $this->total; }
+			};
+		};
+		$order = $this->make_order(
+			100,
+			[
+				'_ltms_vendor_split_breakdown' => [
+					7 => [ 'vendor_net' => 80.0, 'gross_amount' => 100.0 ],
+					8 => [ 'vendor_net' => 80.0, 'gross_amount' => 100.0 ],
+				],
+			],
+			200.0,
+			[ $line( 10, 100.0 ), $line( 20, 100.0 ) ]
+		);
+		$refund = $this->make_refund( 90, 100.0, [ $line( 10, -100.0 ) ] );
+		$this->register( $order, $refund );
+		$this->hold_row = null;
+		\Brain\Monkey\Functions\when( 'get_post_meta' )->alias(
+			static fn( int $product_id, string $key ): mixed => match ( $key ) {
+				'_ltms_vendor_id' => 10 === $product_id ? 7 : 8,
+				default => '',
+			}
+		);
+		\Brain\Monkey\Functions\when( 'get_post_field' )->justReturn( 0 );
+
+		\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 90 );
+
+		$events = array_values( array_filter( $this->actions, static fn( array $action ): bool => $action[0] === 'ltms_refund_reversed' ) );
+		$this->assertCount( 1, $events );
+		$reversed = $events[0][1][2];
+		$this->assertCount( 1, $reversed, 'Solo el vendor de la línea reembolsada puede aparecer en la reversión.' );
+		$this->assertSame( 7, $reversed[0]['vendor_id'] );
+		$this->assertSame( 80.0, $reversed[0]['amount'] );
+		$this->assertSame( 1.0, $reversed[0]['ratio'] );
+		$references = array_column( $this->tx_inserts(), 'data' );
+		$this->assertStringContainsString( 'refund_clawback_r90_v7', implode( '|', array_column( $references, 'reference' ) ) );
+		$this->assertStringNotContainsString( '_v8', implode( '|', array_column( $references, 'reference' ) ) );
+	}
+
+	public function test_cumulative_itemized_refunds_reverse_all_original_vendors_at_full_threshold(): void {
+		$line = static function ( int $product_id, float $total ): object {
+			return new class( $product_id, $total ) {
+				public function __construct( private int $product_id, private float $total ) {}
+				public function get_product_id(): int { return $this->product_id; }
+				public function get_total(): float { return $this->total; }
+			};
+		};
+		$order = $this->make_order(
+			100,
+			[
+				'_ltms_vendor_split_breakdown' => [
+					7 => [ 'vendor_net' => 80.0, 'gross_amount' => 100.0 ],
+					8 => [ 'vendor_net' => 80.0, 'gross_amount' => 100.0 ],
+				],
+			],
+			200.0,
+			[ $line( 10, 100.0 ), $line( 20, 100.0 ) ]
+		);
+		$refund_a = $this->make_refund( 91, 100.0, [ $line( 10, -100.0 ) ] );
+		$refund_b = $this->make_refund( 92, 100.0, [ $line( 20, -100.0 ) ] );
+		$this->register( $order, $refund_a );
+		$this->register( $order, $refund_b );
+		$this->hold_row = null;
+		\Brain\Monkey\Functions\when( 'get_post_meta' )->alias(
+			static fn( int $product_id, string $key ): mixed => match ( $key ) {
+				'_ltms_vendor_id' => 10 === $product_id ? 7 : 8,
+				default => '',
+			}
+		);
+		\Brain\Monkey\Functions\when( 'get_post_field' )->justReturn( 0 );
+
+		$order->refunded = 100.0;
+		\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 91 );
+		$order->refunded = 200.0;
+		\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 92 );
+
+		$reversal_sql = implode( '\n', array_filter(
+			$this->queries,
+			static fn( string $query ): bool => str_contains( $query, "status = 'reversed'" )
+		) );
+		$this->assertStringContainsString( 'vendor_id = 7', $reversal_sql, 'El vendor A también debe reversarse al completar 100%, aunque su ratio en el segundo refund sea 0.' );
+		$this->assertStringContainsString( 'vendor_id = 8', $reversal_sql );
+	}
+
 	// ── 5. Marcador de disputa (anti doble débito) ───────────────────────
 
 	public function test_dispute_marker_skips_wallet_but_reverses_commission(): void {
@@ -583,10 +680,10 @@ $order->refunded = 100.0; // el hook dispara post-persistencia del refund comple
 		$base = dirname( __DIR__, 2 );
 
 		$auditor = (string) file_get_contents( $base . '/includes/admin/class-ltms-auditor-export.php' );
-		$this->assertStringContainsString( "c.status != 'reversed'", $auditor, 'POST-01: auditor-export excluye comisiones reversadas.' );
+		$this->assertStringContainsString( "c.status IN ('paid','approved')", $auditor, 'POST-01/TRIB-E2E-2026-12-09-04: auditor-export solo incluye liquidadas y excluye reversadas.' );
 
 		$fiscal = (string) file_get_contents( $base . '/includes/admin/class-ltms-fiscal-exporter.php' );
-		$this->assertStringContainsString( "c.status != 'reversed'", $fiscal, 'POST-01: fiscal-exporter excluye comisiones reversadas.' );
+		$this->assertStringContainsString( "c.status IN ('paid','approved')", $fiscal, 'POST-01/TRIB-E2E-2026-12-09-04: fiscal-exporter solo incluye liquidadas y excluye reversadas.' );
 
 		$dashboard = (string) file_get_contents( $base . '/includes/admin/views/view-auditor-dashboard.php' );
 		$this->assertStringContainsString( "status != 'reversed'", $dashboard, 'POST-01: dashboard fiscal del auditor excluye comisiones reversadas.' );

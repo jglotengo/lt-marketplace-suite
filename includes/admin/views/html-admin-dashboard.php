@@ -22,7 +22,7 @@ $month_start = gmdate( 'Y-m-01' );
 // phpcs:disable WordPress.DB.DirectDatabaseQuery
 $total_sales_month = (float) $wpdb->get_var(
     $wpdb->prepare(
-        "SELECT SUM(gross_amount) FROM `{$commissions_table}` WHERE DATE(created_at) >= %s",
+        "SELECT SUM(gross_amount) FROM `{$commissions_table}` WHERE status IN ('paid','approved') AND DATE(created_at) >= %s",
         $month_start
     )
 );

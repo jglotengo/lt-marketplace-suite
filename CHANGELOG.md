@@ -6,6 +6,55 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased] — 2026-12-09
 
+### Fixed — `TRIB-E2E-2026-12-09` (working tree)
+
+> Auditoría tributaria de configuración → registro/KYC → Order Split/ReDi →
+> persistencia → wallet/reportes/exportadores/cierre anual. Once grupos de
+> defectos corregidos con **18 tests y 73 assertions nuevas**. No hay commit,
+> deploy ni validación SSH de este lote.
+>
+> - **P0 — regímenes desconectados:** el registro escribe `responsable_iva`,
+>   `persona_juridica`, `no_responsable_iva` y `simplificado`, pero las
+>   estrategias esperaban otro vocabulario; responsables CO quedaban sin
+>   ReteFuente/ReteIVA y MX heredaba el default colombiano. Se normaliza una
+>   sola frontera, se consume el régimen KYC aprobado y se sincroniza su meta.
+> - **P0 — ReDi sin retenciones:** el split leía `withholding_total`, mientras
+>   las estrategias devuelven `total_withholding`; ahora acepta ambas claves y
+>   reutiliza los datos fiscales canónicos del vendor y del comprador.
+> - **Persistencia:** `ieps_rate` se guarda y sana con el resto del desglose;
+>   los formatos del heal siguen al esquema disponible y su SELECT no convierte
+>   `iva_amount` en alias ni deja comas inválidas. El writer ya no serializa
+>   `country_code`/`updated_at` como floats tras retirar columnas antiguas.
+> - **Salidas fiscales:** CSV y acceso en línea usan `gross_amount` como base
+>   sin IVA y `base + IVA` como total; separan ISR, ReteIVA y el agregado de
+>   retenciones, conservan fallback histórico y solo incluyen `paid/approved`.
+> - **Cierre anual:** certificados CO dejan de emitir ReteIVA/ReteICA en cero;
+>   MX separa ISR del IVA retenido y todas las consultas excluyen provisionales
+>   y reversadas. SAT/DIAN seleccionan una sola fila KYC por vendor para evitar
+>   duplicar operaciones cuando hay reenvíos.
+> - **ISR mensual MX:** acumulado real `paid/approved` del mes + pedido actual,
+>   con exclusión del pedido en retry, una base compartida regular+ReDi por
+>   vendor/moneda y fallback conservador ante errores SQL. Los tramos ya no
+>   dependen de una meta sin productor ni dejan items ReDi/mixtos fuera.
+> - **P0 heredado — refunds multi-vendor:** el débito wallet ahora usa las
+>   líneas reales del reembolso; un vendor no afectado recibe ratio 0, pero al
+>   completar 100% acumulado todas las filas originales se evalúan para reversión.
+>   ReDi self-purchase también comparte la supresión de fee del split real. La
+>   implementación de contrapartidas negativas se retiró tras segunda revisión
+>   por requerir diseño contable/integración dedicado y no queda código muerto.
+>
+> Verificación: suite unitaria completa **5,872 tests / 13,869 assertions /
+> 3 skipped — OK**; lint **357 PHP + 50 JS — OK**; `git diff --check` limpio.
+> PHPStan no arrancó porque `vendor/szepeviktor/phpstan-wordpress` no está
+> instalado. Integración WP/WC y E2E de navegador no ejecutados: falta la WP
+> test suite local, Docker está detenido y Cypress no figura en dependencias.
+>
+> **Pendientes de negocio/QA:** ajuste contable de reembolsos parciales por
+> línea/impuesto con conciliación temporal y notas Siigo/Alegra; una matriz E2E
+> real con datos CO/MX, pedidos mixtos, ReDi, refunds y conciliación externa.
+> La decisión de base mensual ISR quedó implementada como acumulado real +
+> pedido actual, no como proyección ni promedio declarado.
+
 ### Fixed — `RETENTION-LOG-SWEPT-AT-2026-12-09` (v2.9.454 / DB 2.9.21)
 
 > Commit `e6a38619` desplegado. La tabla legacy `bkr_lt_retention_log` usaba

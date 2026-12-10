@@ -3,9 +3,73 @@
 **Version:** 2.9.454
 **Report Date:** 2026-12-09
 **Environment:** Ubuntu 22.04 · PHP 8.2 · MySQL 8.0 · WordPress 6.3+ · WooCommerce 8.0+
-**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06, PROD-CRON-HOTFIX-2026-12-06, PUBLIC-UX-POLISH-2026-12-09, DROPI-CRON-META-2026-12-09, PRIVACY-SCHEMA-2026-12-09, RETENTION-LOG-SWEPT-AT-2026-12-09)
-**Commits:** `970c6001`, `403fabad`, `04473885` (PUBLIC-UX-POLISH), `c21eab7f` (DROPI-CRON-META + PRIVACY-SCHEMA) y `e6a38619` (RETENTION-LOG-SWEPT-AT) en `origin/main` y desplegados; documentación actualizada en working tree.
+**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06, PROD-CRON-HOTFIX-2026-12-06, PUBLIC-UX-POLISH-2026-12-09, DROPI-CRON-META-2026-12-09, PRIVACY-SCHEMA-2026-12-09, RETENTION-LOG-SWEPT-AT-2026-12-09, TRIB-E2E-2026-12-09)
+**Commits:** `970c6001`, `403fabad`, `04473885` (PUBLIC-UX-POLISH), `c21eab7f` (DROPI-CRON-META + PRIVACY-SCHEMA) y `e6a38619` (RETENTION-LOG-SWEPT-AT) en `origin/main` y desplegados; TRIB-E2E-2026-12-09 y documentación en working tree, sin commit.
 **Audits completed:** 40+ ciclos históricos; lote financiero y backlog DR2 revisados en dos pasadas independientes.
+
+---
+
+## 0.45. TRIB-E2E-2026-12-09 — Auditoría tributaria E2E y QA (working tree)
+
+**Scope:** configuración y registro/KYC → Order Split/ReDi → persistencia en
+`lt_commissions` → CSV/API SAT-DIAN → certificados anuales. Se revisaron también
+reembolsos, Alegra/Siigo y la infraestructura Cypress/CI. Cambios en working tree,
+sin commit ni deploy.
+
+### Hallazgos y correcciones
+
+- **P0:** aliases de registro incompatibles con las estrategias dejaban vendors CO
+  responsables sin ReteFuente/ReteIVA y MX con el default colombiano. Se normaliza
+  la frontera común, se lee el último régimen KYC aprobado y se sincroniza la meta.
+- **P0:** ReDi buscaba `withholding_total`; el engine entrega `total_withholding`,
+  por lo que retenía cero. Ahora acepta ambas claves y comparte vendor/order data.
+- **P1:** `ieps_rate` faltaba en insert/heal; el SELECT del heal convertía IVA en
+  alias y los formatos no seguían el esquema. Writer serializaba país y fecha como
+  floats. Todo quedó alineado con datos reales y lista dinámica.
+- **P1:** dos CSV y la API restaban IVA a una base que ya era neta; otras consultas
+  confundían ISR con el agregado o leían columnas legacy. Se unifica `base`, `base+IVA`,
+  `isr_amount` y `reteiva_amount`, con fallback histórico y filtro `paid/approved`.
+- **P1:** certificados CO emitían ReteIVA/ReteICA en cero y MX etiquetaba todo el
+  withholding como ISR. Se consumen las columnas canónicas. Los reportes SAT/DIAN
+  seleccionan solo la fila KYC más reciente para evitar duplicar montos por reenvíos.
+- **P1:** el ingreso ISR mensual dependía de metadata sin productor. Ahora se usa
+  acumulado real + pedido actual con retry estable, ReDi y moneda incluidos, y
+  fallback conservador probado en el flujo completo.
+- **P0 heredado:** refunds multi-vendor prorrateaban a todos. Se corrige wallet por
+  líneas reales sin introducir el modelo de contrapartidas que la segunda revisión
+  rechazó por conciliación contable/externa.
+
+### Verificación
+
+- Las pruebas fallaron primero contra el código anterior: régimen CO `840` en lugar de
+  base `1000` en CSV, frontera MX `16%` en lugar de `8%`, ReDi sin clave canónica y
+  certificados con retenciones en cero. Después pasan sobre clases reales.
+- **18 tests / 73 assertions nuevas**; E2E unitarios + refunds finales: **35 tests / 136 assertions**.
+  Suite completa: **5,872 tests / 13,869 assertions / 3 skipped — OK**.
+- `php -l` en todos los archivos tocados, lint completo **357 PHP + 50 JS**, y
+  `git diff --check`: correctos. Segunda pasada manual sobre el diff financiero;
+  el subagente independiente no estuvo disponible por saturación del servicio.
+- PHPStan no ejecutado: `phpstan.neon` incluye `vendor/szepeviktor/phpstan-wordpress`,
+  ausente del `composer.json`/`vendor`. No se ocultó el error con `|| true`.
+
+### Límites y pendientes
+
+- **Sin E2E de navegador:** `tests/e2e/vendor-checkout.spec.js` no tiene Cypress en
+  `package.json`, configuración ni job CI; intercepta el endpoint AJAX legacy. Docker
+  está detenido y la WP test suite local no existe. Solo hay dos tests de integración
+  generales (kernel/capabilities), no un recorrido WooCommerce tributario.
+- **ISR mensual implementado:** acumulado real `paid/approved` del mes + pedido
+  actual, retry idempotente, base compartida regular+ReDi por vendor/moneda y
+  fallback conservador ante SQL. La decisión de negocio quedó aplicada, no pendiente.
+- **P0 heredado corregido:** refunds itemizados multi-vendor solo debitan a los
+  vendors afectados; A=100/B=100 con refund A revierte A=80 y B=0. Al completar
+  100% acumulado A+B, ambas filas originales se reversan. ReDi self-purchase usa
+  la misma supresión de reseller_fee que el split real (base 90, no 70).
+- **Reembolsos parciales:** wallet prorratea, pero el detalle fiscal conserva la venta
+  completa hasta el 100% acumulado. Requiere política de ajuste por línea/impuesto y
+  conciliación con notas de crédito, no un parche silencioso.
+- **Cross-border:** US/EU/BR carecen de una cadena E2E WooCommerce equivalente; tasas
+  simplificadas y thresholds requieren validación normativa, no se alteraron.
 
 ---
 

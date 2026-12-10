@@ -85,6 +85,8 @@ class LTMS_Admin_SAT_Report {
         $c = $wpdb->prefix . 'lt_commissions';
         $k = $wpdb->prefix . 'lt_vendor_kyc';
 
+        // TRIB-E2E-2026-12-09-09 FIX: una sola fila KYC (la más reciente)
+        // por vendor; el historial múltiple no puede duplicar montos fiscales.
         $where  = "WHERE c.country_code = %s AND c.status IN ('paid','approved') AND DATE_FORMAT(c.created_at, '%%Y-%%m') = %s";
         $params = [ 'MX', $period ];
 
@@ -130,7 +132,11 @@ class LTMS_Admin_SAT_Report {
                     COALESCE(c.payment_method_platform, '') AS payment_method_platform,
                     c.created_at
                 FROM `{$c}` c
-                LEFT JOIN `{$k}` k ON k.vendor_id = c.vendor_id
+                LEFT JOIN `{$k}` k ON k.id = (
+                    SELECT k2.id FROM `{$k}` k2
+                    WHERE k2.vendor_id = c.vendor_id
+                    ORDER BY k2.id DESC LIMIT 1
+                )
                 {$where}
                 ORDER BY c.created_at ASC",
                 ...$params
@@ -379,7 +385,11 @@ class LTMS_Admin_SAT_Report {
                     c.created_at,
                     c.strategy_applied
                 FROM `{$c}` c
-                LEFT JOIN `{$k}` k ON k.vendor_id = c.vendor_id
+                LEFT JOIN `{$k}` k ON k.id = (
+                    SELECT k2.id FROM `{$k}` k2
+                    WHERE k2.vendor_id = c.vendor_id
+                    ORDER BY k2.id DESC LIMIT 1
+                )
                 {$where}
                 ORDER BY c.created_at ASC",
                 ...$params

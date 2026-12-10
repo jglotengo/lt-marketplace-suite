@@ -198,12 +198,11 @@ class LTMS_Commission_Writer {
                     'updated_at'              => current_time( 'mysql' ),
                 ];
 
-                $formats = [
-                    '%s', '%s', '%s', '%s', '%s',
-                    '%s', '%s',
-                    '%f', '%f',
-                    '%s', '%s',
-                ];
+                // TRIB-E2E-2026-12-09-08 FIX: TRIB-003 eliminó dos columnas
+                // monetarias pero dejó sus %f alineados con country_code y
+                // updated_at. En el hook posterior al split eso convertía el
+                // país a 0 y la fecha a número en cada UPDATE.
+                $formats = array_fill( 0, count( $data ), '%s' );
 
                 if ( $row ) {
                     // Actualizar fila existente

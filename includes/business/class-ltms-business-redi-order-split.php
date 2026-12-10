@@ -136,13 +136,16 @@ class LTMS_Business_Redi_Order_Split {
         $origin_product_type = LTMS_Business_Order_Split::normalize_ltms_product_type(
             (string) get_post_meta( (int) ( $item_data['origin_product_id'] ?? 0 ), '_ltms_product_type', true )
         );
-        $origin_vendor_data = self::get_vendor_data( $origin_vendor_id );
         $order_data         = [
             'order_id'     => $order->get_id(),
             'product_type' => $origin_product_type,
             // TRIB-006: gate turismo de las estrategias (NT-1 CO / NT-2 MX).
             'is_booking'   => ( 'booking' === $origin_product_type ),
             'buyer_type'   => $order->get_meta( '_ltms_buyer_type' ) ?: 'person',
+            'buyer_regime' => $order->get_meta( '_ltms_buyer_regime' ) ?: 'persona_natural',
+            'buyer_is_gran_contribuyente' => (bool) $order->get_meta( '_ltms_buyer_is_gran_contribuyente' ),
+            'buyer_municipality_code' => (string) $order->get_meta( '_ltms_billing_municipality_code' ),
+            'shipping_state' => (string) $order->get_shipping_state(),
             'municipality' => $order->get_billing_city(),
         ];
 
@@ -150,10 +153,25 @@ class LTMS_Business_Redi_Order_Split {
         $tax_withholding = 0.0;
         if ( class_exists( 'LTMS_Tax_Engine' ) ) {
             try {
+                // TRIB-E2E-2026-12-09-10: vendor/acumulado también entran en
+                // la frontera de fallback, nunca se propagan antes del engine.
+                $current_order_gross = LTMS_Business_Order_Split::get_current_order_vendor_gross( $order, $origin_vendor_id );
+                $origin_vendor_data = self::get_vendor_data( $origin_vendor_id, $current_order_gross, $order->get_id(), $order->get_currency() );
                 $tax_breakdown   = LTMS_Tax_Engine::calculate( $origin_vendor_gross, $order_data, $origin_vendor_data, $country );
-                $tax_withholding = (float) ( $tax_breakdown['withholding_total'] ?? 0.0 );
+                // TRIB-E2E-2026-12-09-03 FIX: las estrategias devuelven
+                // total_withholding; withholding_total solo existe como alias
+                // defensivo. Antes ReDi retenía $0 en TODAS las ventas.
+                $tax_withholding = (float) ( $tax_breakdown['withholding_total'] ?? $tax_breakdown['total_withholding'] ?? 0.0 );
             } catch ( \Throwable $e ) {
-                LTMS_Core_Logger::warning( 'REDI_TAX_CALC_FAILED', $e->getMessage() );
+                // TRIB-E2E-2026-12-09-10: nunca convertir un fallo del
+                // acumulado/engine en retención cero; usar la tasa conservadora.
+                $fallback_rate = (float) LTMS_Core_Config::get( 'ltms_tax_fallback_withholding_rate', 0.10 );
+                $tax_withholding = round( $origin_vendor_gross * $fallback_rate, 2 );
+                LTMS_Core_Logger::critical(
+                    'REDI_TAX_CALC_FAILED',
+                    sprintf( 'Order #%d: %s. Fallback withholding %.2f aplicado.', $order->get_id(), $e->getMessage(), $tax_withholding ),
+                    [ 'order_id' => $order->get_id(), 'error' => $e->getMessage(), 'fallback_withholding' => $tax_withholding ]
+                );
             }
         }
 
@@ -270,18 +288,10 @@ class LTMS_Business_Redi_Order_Split {
         );
     }
 
-    private static function get_vendor_data( int $vendor_id ): array {
-        // M-QA-01: aligned key names with LTMS_Business_Order_Split::get_vendor_data()
-        // so LTMS_Tax_Engine receives consistent field names regardless of order type.
-        return [
-            'vendor_id'             => $vendor_id,
-            'tax_regime'            => get_user_meta( $vendor_id, 'ltms_tax_regime', true ) ?: 'simplified',
-            'nit'                   => get_user_meta( $vendor_id, 'ltms_nit', true ) ?: '',
-            'is_gran_contribuyente' => (bool) get_user_meta( $vendor_id, 'ltms_is_gran_contribuyente', true ),
-            'ciiu_code'             => get_user_meta( $vendor_id, 'ltms_ciiu_code', true ) ?: '4791',
-            'municipality_code'     => get_user_meta( $vendor_id, 'ltms_municipality', true ) ?: '',
-            'monthly_income'        => (float) get_user_meta( $vendor_id, 'ltms_monthly_income_avg', true ),
-        ];
+    private static function get_vendor_data( int $vendor_id, float $current_gross = 0.0, int $order_id = 0, string $currency = '' ): array {
+        // TRIB-E2E-2026-12-09-01/10: reutilizar la frontera canónica para no
+        // divergir en aliases de registro/KYC, DANE, frontera MX o ISR mensual.
+        return LTMS_Business_Order_Split::get_vendor_data( $vendor_id, $current_gross, $order_id, $currency );
     }
 }
 

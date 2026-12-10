@@ -42,7 +42,9 @@ class LTMS_Fiscal_Exporter {
 
         // POST-01 FIX (2026-11-27): excluir comisiones reversadas por reembolso —
         // el export fiscal Art. 30-B CFF / E.T. 437-2 no debe contarlas como ingreso.
-        $where  = "WHERE c.status != 'sandbox' AND c.status != 'reversed' AND c.created_at BETWEEN %s AND %s";
+        // TRIB-E2E-2026-12-09-04 FIX: solo operaciones liquidadas; las filas
+        // provisionales del checkout y las reversadas no son ingreso vigente.
+        $where  = "WHERE c.status IN ('paid','approved') AND c.created_at BETWEEN %s AND %s";
         $params = [ $date_from . ' 00:00:00', $date_to . ' 23:59:59' ];
         if ( $country ) { $where .= " AND c.country_code = %s"; $params[] = $country; }
         // AUDIT-ADMIN-003-002 FIX (cont.): $limit como placeholder en $params.
@@ -121,11 +123,15 @@ class LTMS_Fiscal_Exporter {
         foreach ( $rows as $r ) {
             $gross     = (float) $r['gross_amount'];
             $iva_trasl = (float) $r['iva_amount'];
-            $sin_iva   = $gross - $iva_trasl;
+            // TRIB-E2E-2026-12-09-05 FIX: Order Split persiste gross_amount
+            // desde WC_Order_Item::get_total() (base SIN IVA). No restar el IVA
+            // otra vez; el total final es base + impuesto, igual que dashboard.
+            $sin_iva   = $gross;
+            $con_iva   = $gross + $iva_trasl;
             fputcsv( $fp, [ 'I', $csv_field( $r['id'] ), $csv_field( $r['order_id'] ), $csv_field( $r['country_code'] ), $csv_field( $r['created_at'] ),
                 $csv_field( $r['service_type'] ?: '' ), $csv_field( $r['rfc_cliente'] ?: '' ),
                 number_format($sin_iva,2,'.',''),(number_format($iva_trasl,2,'.','')),
-                number_format($gross,2,'.',''),($csv_field( $r['cfdi_folio'] ?: '' )),
+                number_format($con_iva,2,'.',''),($csv_field( $r['cfdi_folio'] ?: '' )),
                 $csv_field( $r['payment_method_buyer'] ?: '' ), $csv_field( $r['vendor_id'] ) ] );
         }
 
@@ -161,7 +167,10 @@ class LTMS_Fiscal_Exporter {
             $v['iva']     += (float)$r['iva_amount'];
             $v['ieps']    += (float)$r['ieps_amount'];
             $v['isr_ret'] += (float)$r['isr_amount'];
-            $v['iva_ret'] += (float)$r['iva_retenido'];
+            // TRIB-E2E-2026-12-09-06 FIX: reteiva_amount es la columna
+            // canónica del engine; iva_retenido queda como fallback histórico.
+            $reteiva   = (float) ( $r['reteiva_amount'] ?? 0.0 );
+            $v['iva_ret'] += $reteiva !== 0.0 ? $reteiva : (float) ( $r['iva_retenido'] ?? 0.0 );
             $v['ieps_ret']+= (float)$r['ieps_retenido'];
             if($r['payment_method_buyer'])    $v['pm_a'][]=$r['payment_method_buyer'];
             if($r['payment_method_vendor'])   $v['pm_o'][]=$r['payment_method_vendor'];

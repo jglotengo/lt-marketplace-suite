@@ -121,13 +121,13 @@ class LTMS_Fiscal_Online_Access {
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery
         $rows = $wpdb->get_results( $wpdb->prepare(
             "SELECT id, order_id, vendor_id, service_type, gross_amount, iva_amount,
-                    iva_retenido, ieps_amount, ieps_retenido, tax_withholding,
+                    iva_retenido, reteiva_amount, ieps_amount, ieps_retenido, isr_amount, tax_withholding,
                     vendor_amount, currency, country_code, created_at,
                     cfdi_folio, sat_cfdi_folio, customer_rfc,
                     payment_method_buyer, payment_method_vendor, payment_method_platform,
                     is_import, aranceles_amount, is_hospedaje, property_address_mx
              FROM `{$c}`
-             WHERE created_at BETWEEN %s AND %s
+             WHERE status IN ('paid','approved') AND created_at BETWEEN %s AND %s
              ORDER BY created_at ASC
              LIMIT %d",
             $date_from . ' 00:00:00',
@@ -147,16 +147,21 @@ class LTMS_Fiscal_Online_Access {
                 // Fracción I
                 'a_tipo_servicio'     => $r['service_type'] ?: 'producto',
                 'b_rfc_cliente'       => $r['customer_rfc'] ?: '',
-                'c_precio_sin_iva'    => round( $gross - $iva, 2 ),
+                // TRIB-E2E-2026-12-09-05 FIX: gross_amount ya es la base sin IVA.
+                'c_precio_sin_iva'    => round( $gross, 2 ),
                 'd_iva_trasladado'    => $iva,
-                'e_precio_final_iva'  => $gross,
+                'e_precio_final_iva'  => round( $gross + $iva, 2 ),
                 'f_folio_cfdi'        => $r['sat_cfdi_folio'] ?: $r['cfdi_folio'] ?: '',
                 'g_metodo_pago'       => $r['payment_method_buyer'] ?: '',
                 // Fracción II (por vendor)
                 'vendor_id'           => (int) $r['vendor_id'],
-                'iva_retenido'        => (float) $r['iva_retenido'],
+                // TRIB-E2E-2026-12-09-06 FIX: separar IVA retenido del ISR;
+                // tax_withholding incluye AMBOS y duplicaba el concepto.
+                'iva_retenido'        => (float) ( $r['reteiva_amount'] ?? 0.0 ) !== 0.0
+                    ? (float) $r['reteiva_amount']
+                    : (float) $r['iva_retenido'],
                 'ieps_retenido'       => (float) $r['ieps_retenido'],
-                'isr_retenido'        => (float) $r['tax_withholding'],
+                'isr_retenido'        => (float) $r['isr_amount'],
                 'is_import'           => (int) $r['is_import'],
                 'aranceles'           => (float) $r['aranceles_amount'],
                 'is_hospedaje'        => (int) $r['is_hospedaje'],
@@ -187,17 +192,17 @@ class LTMS_Fiscal_Online_Access {
             "SELECT c.vendor_id, u.display_name, u.user_email,
                     MAX(c.vendor_rfc) as rfc, MAX(c.vendor_curp) as curp,
                     MAX(c.vendor_clabe) as clabe,
-                    SUM(c.gross_amount) as total_isr,
+                    SUM(c.isr_amount) as total_isr,
                     SUM(c.iva_amount) as total_iva,
                     SUM(c.ieps_amount) as total_ieps,
-                    SUM(c.iva_retenido) as iva_ret,
+                    SUM(CASE WHEN COALESCE(c.reteiva_amount,0) <> 0 THEN c.reteiva_amount ELSE COALESCE(c.iva_retenido,0) END) as iva_ret,
                     SUM(c.ieps_retenido) as ieps_ret,
-                    SUM(c.tax_withholding) as isr_ret,
+                    SUM(c.isr_amount) as isr_ret,
                     COUNT(*) as ops,
                     MIN(c.created_at) as primera, MAX(c.created_at) as ultima
              FROM `{$c}` c
              LEFT JOIN {$wpdb->users} u ON u.ID = c.vendor_id
-             WHERE c.created_at BETWEEN %s AND %s
+             WHERE c.status IN ('paid','approved') AND c.created_at BETWEEN %s AND %s
              GROUP BY c.vendor_id
              ORDER BY total_isr DESC",
             $date_from . ' 00:00:00',
@@ -254,12 +259,12 @@ class LTMS_Fiscal_Online_Access {
                 COUNT(DISTINCT vendor_id) as total_vendors,
                 COALESCE(SUM(gross_amount), 0) as total_gross,
                 COALESCE(SUM(iva_amount), 0) as total_iva,
-                COALESCE(SUM(iva_retenido), 0) as total_iva_ret,
+                COALESCE(SUM(CASE WHEN COALESCE(reteiva_amount,0) <> 0 THEN reteiva_amount ELSE COALESCE(iva_retenido,0) END), 0) as total_iva_ret,
                 COALESCE(SUM(ieps_amount), 0) as total_ieps,
                 COALESCE(SUM(ieps_retenido), 0) as total_ieps_ret,
-                COALESCE(SUM(tax_withholding), 0) as total_isr_ret
+                COALESCE(SUM(isr_amount), 0) as total_isr_ret
              FROM `{$c}`
-             WHERE created_at BETWEEN %s AND %s",
+             WHERE status IN ('paid','approved') AND created_at BETWEEN %s AND %s",
             $date_from . ' 00:00:00',
             $date_to . ' 23:59:59'
         ), ARRAY_A );

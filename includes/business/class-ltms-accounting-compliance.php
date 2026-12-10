@@ -548,7 +548,7 @@ class LTMS_Accounting_Compliance {
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
         $platform_revenue = (float) $wpdb->get_var( $wpdb->prepare(
             "SELECT COALESCE(SUM(commission_amount), 0) FROM `{$c_table}`
-             WHERE created_at BETWEEN %s AND %s",
+             WHERE status IN ('paid','approved') AND created_at BETWEEN %s AND %s",
             $dt_from, $dt_to
         ) );
 
@@ -593,7 +593,7 @@ class LTMS_Accounting_Compliance {
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
         $retefuente = (float) $wpdb->get_var( $wpdb->prepare(
             "SELECT COALESCE(SUM(tax_withholding), 0) FROM `{$c_table}`
-             WHERE created_at BETWEEN %s AND %s",
+             WHERE status IN ('paid','approved') AND created_at BETWEEN %s AND %s",
             $dt_from, $dt_to
         ) );
 
@@ -619,7 +619,7 @@ class LTMS_Accounting_Compliance {
         // 6. Total operaciones.
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
         $total_ops = (int) $wpdb->get_var( $wpdb->prepare(
-            "SELECT COUNT(*) FROM `{$c_table}` WHERE created_at BETWEEN %s AND %s",
+            "SELECT COUNT(*) FROM `{$c_table}` WHERE status IN ('paid','approved') AND created_at BETWEEN %s AND %s",
             $dt_from, $dt_to
         ) );
 

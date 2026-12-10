@@ -254,6 +254,23 @@ class AuditorExportCsvInjectionTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case
         $this->assertStringContainsString( "'=cmd", $content, 'pm_a concatenado con = debe ir precedido de comilla simple.' );
     }
 
+    public function test_csv_fraccion_i_uses_pre_tax_gross_and_adds_iva_to_final_price(): void {
+        $GLOBALS['wpdb'] = $this->make_wpdb_with_rows( [
+            $this->make_commission_row( [ 'gross_amount' => 1000.0, 'iva_amount' => 160.0 ] ),
+        ] );
+
+        $result = \LTMS_Auditor_Export::generate_csv( [
+            'date_from' => '2026-01-01', 'date_to' => '2026-01-31', 'country' => 'MX',
+        ] );
+
+        $lines = array_map( 'str_getcsv', file( $result['file'], FILE_IGNORE_NEW_LINES ) );
+        $frac1 = array_values( array_filter( $lines, static fn( array $line ): bool => ( $line[0] ?? '' ) === 'I' ) );
+        $this->assertCount( 1, $frac1 );
+        $this->assertSame( '1000.00', $frac1[0][7], 'gross_amount ya es la base antes de IVA.' );
+        $this->assertSame( '160.00', $frac1[0][8] );
+        $this->assertSame( '1160.00', $frac1[0][9], 'El precio final debe ser base + IVA.' );
+    }
+
     // -----------------------------------------------------------------------
     // SECCIÓN 4 — Reflexión
     // -----------------------------------------------------------------------

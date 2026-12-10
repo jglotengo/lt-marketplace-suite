@@ -393,7 +393,7 @@ class LTMS_Tourism_Compliance_Ext {
             // phpcs:ignore WordPress.DB.DirectDatabaseQuery
             $ingresos = (float) $wpdb->get_var( $wpdb->prepare(
                 "SELECT COALESCE(SUM(gross_amount), 0) FROM `{$c_table}`
-                 WHERE vendor_id = %d AND created_at BETWEEN %s AND %s",
+                 WHERE vendor_id = %d AND status IN ('paid','approved') AND created_at BETWEEN %s AND %s",
                 $vid, $date_from . ' 00:00:00', $date_to . ' 23:59:59'
             ) );
 
