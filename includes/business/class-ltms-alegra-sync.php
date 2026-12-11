@@ -212,105 +212,111 @@ final class LTMS_Alegra_Sync {
      * Reembolso WooCommerce → nota de crédito en Alegra.
      */
     public function on_order_refunded( int $order_id, int $refund_id ): void {
-        // AUDIT-FIX A1: usar HPOS-compatible get_meta, no get_post_meta
-        $order = wc_get_order( $order_id );
-        if ( ! $order ) {
-            return;
-        }
-
-        $alegra_invoice_id = (int) $order->get_meta( '_ltms_alegra_invoice_id' );
-        if ( ! $alegra_invoice_id ) {
-            $this->log_info( 'alegra_sync', "Reembolso #{$refund_id}: sin factura Alegra para orden #{$order_id}" );
-            return;
-        }
-
-        // Idempotencia: si ya existe nota de crédito para este reembolso, omitir
-        if ( $order->get_meta( '_ltms_alegra_credit_note_' . $refund_id ) ) {
-            return;
-        }
-
+        $order  = wc_get_order( $order_id );
         $refund = wc_get_order( $refund_id );
-        if ( ! $refund ) {
+        if ( ! $order || ! $refund || abs( (float) $refund->get_amount() ) <= 0.0 || $order->get_meta( '_ltms_alegra_credit_note_' . $refund_id ) ) {
             return;
         }
-
-        $refund_amount = abs( (float) $refund->get_amount() );
-        if ( $refund_amount <= 0 ) {
+        $split_breakdown = $order->get_meta( '_ltms_vendor_split_breakdown' );
+        if ( is_array( $split_breakdown ) && count( $split_breakdown ) > 1 ) {
+            $this->log_warning( 'ALEGRA_MULTIVENDOR_CREDIT_NOTE_UNSUPPORTED',
+                sprintf( 'Pedido #%d reembolso #%d: nota de comisión multi-vendor no soportada; revisión manual requerida.', $order_id, $refund_id ) );
             return;
         }
+        $job_id = \LTMS_Core_Cron_Manager::enqueue_credit_note( 'alegra', $order_id, $refund_id );
+        if ( $job_id <= 0 ) {
+            $this->record_credit_note_error( $order, $refund_id, 'No se pudo encolar la nota de crédito.' );
+        }
+    }
 
-        // AUDIT-FIX A2: usar LTMS_Api_Factory en vez de new LTMS_Api_Alegra() directamente
+    /**
+     * TRIB-CREDIT-NOTE-QUEUE-2026-12-11: worker con idempotencia por refund,
+     * snapshot de factura, fecha histórica y conciliación GET sin otro POST.
+     */
+    public function process_credit_note_job( array $args ): void {
+        $order_id  = (int) ( $args['order_id'] ?? 0 );
+        $refund_id = (int) ( $args['refund_id'] ?? 0 );
+        $order     = wc_get_order( $order_id );
+        $refund    = wc_get_order( $refund_id );
+        if ( ! $order instanceof \WC_Order || ! $refund instanceof \WC_Order_Refund ) {
+            throw new \RuntimeException( 'Pedido o reembolso Alegra no encontrado.', 404 );
+        }
         try {
-            $client = LTMS_Api_Factory::get( 'alegra' );
-        } catch ( \RuntimeException $e ) {
-            $this->log_warning( 'alegra_sync', 'Alegra no configurado — nota crédito omitida: ' . $e->getMessage() );
-            return;
-        }
-
-        try {
-            // AUDIT-FIX A3: incluir items reales del reembolso en la nota de crédito
-            $credit_items = $this->prepare_refund_items( $refund, $order );
-
-            $payload = [
-                'invoice_id'   => $alegra_invoice_id,
-                'amount'       => $refund_amount,
-                'observations' => sprintf(
-                    __( 'Reembolso WC #%d — Orden #%d — %s', 'ltms' ),
-                    $refund_id,
-                    $order_id,
-                    $refund->get_reason() ?: __( 'Sin motivo especificado', 'ltms' )
-                ),
-                'items'        => $credit_items,
-            ];
-
-            // AL-4 FIX (AUDIT-AL): pasar Idempotency-Key PER-REFUND. El
-            // código anterior no pasaba el parámetro $idempotency_key, así
-            // que create_credit_note() derivaba el key como
-            // `'ltms_credit_note_invoice_' . invoice_id` — IDENTICO para
-            // todos los reembolsos de la misma factura. En reembolsos
-            // parciales múltiples (común en WC: refund #1 por $50, refund #2
-            // por $30), Alegra dedupeaba el segundo contra el primero y
-            // DEVOLVÍA la misma credit-note #A en vez de crear #B → el
-            // segundo reembolso ($30) NO se reflejaba en Alegra. El cliente
-            // quedaba short-changed $30 en su contabilidad. El meta check
-            // local (_ltms_alegra_credit_note_{refund_id}) NO detectaba el
-            // problema porque el segundo result['id'] = #A (no vacío) →
-            // guardaba _ltms_alegra_credit_note_{refund_id_2} = #A (un
-            // ID duplicado engañoso).
-            // El nuevo key es determinístico por (invoice_id, refund_id) →
-            // Alegra dedupe solo retries del MISMO reembolso, no reembolsos
-            // distintos de la misma factura.
-            $idem_key = 'ltms_credit_note_refund_' . $refund_id . '_inv_' . $alegra_invoice_id;
-
-            $result = $client->create_credit_note( $payload, $idem_key );
-
-            if ( ! empty( $result['id'] ) ) {
-                // Guardar por refund_id para idempotencia
-                $order->update_meta_data( '_ltms_alegra_credit_note_' . $refund_id, $result['id'] );
-                // También mantener el último (backward compat)
-                $order->update_meta_data( '_ltms_alegra_credit_note_id', $result['id'] );
-                $order->add_order_note(
-                    sprintf( __( '📝 Nota de crédito Alegra #%d creada para reembolso #%d', 'ltms' ), $result['id'], $refund_id )
-                );
-                $order->save();
-                $this->log_info( 'alegra_sync', "Nota crédito #{$result['id']} para reembolso #{$refund_id}" );
+            $client  = \LTMS_Api_Factory::get( 'alegra' );
+            $note_id = (string) $order->get_meta( '_ltms_alegra_credit_note_' . $refund_id );
+            if ( '' !== $note_id ) {
+                $result = $client->get_credit_note( (int) $note_id );
             } else {
-                // AL-5 FIX (AUDIT-AL): 200 sin id → flag para reintento manual.
-                $order->update_meta_data( '_ltms_alegra_credit_note_failed', 1 );
-                $order->update_meta_data( '_ltms_alegra_credit_note_error',
-                    sprintf( 'Reembolso #%d: respuesta Alegra sin id (200 OK con body inesperado)', $refund_id ) );
+                $split_breakdown = $order->get_meta( '_ltms_vendor_split_breakdown' );
+                if ( is_array( $split_breakdown ) && count( $split_breakdown ) > 1 ) {
+                    throw new \RuntimeException( 'Nota de comisión multi-vendor requiere conciliación manual.', 422 );
+                }
+                $snapshot_key = '_ltms_alegra_credit_note_invoice_id_' . $refund_id;
+                $invoice_id   = (int) $order->get_meta( $snapshot_key );
+                $current_invoice = (int) $order->get_meta( '_ltms_alegra_invoice_id' );
+                if ( $invoice_id <= 0 ) {
+                    $invoice_id = $current_invoice;
+                } elseif ( $current_invoice > 0 && $invoice_id !== $current_invoice ) {
+                    throw new \RuntimeException( 'La factura Alegra cambió entre reintentos; conciliación manual.', 422 );
+                }
+                if ( $invoice_id <= 0 ) {
+                    throw new \RuntimeException( 'Factura Alegra aún no disponible para el reembolso.', 409 );
+                }
+                $credit_items = $this->prepare_refund_items( $refund, $order );
+                if ( empty( $credit_items ) ) {
+                    $this->log_info( 'alegra_sync', "Reembolso #{$refund_id}: sin comisión que ajustar." );
+                    return;
+                }
+                $idem_key = 'ltms_credit_note_refund_' . $refund_id . '_inv_' . $invoice_id;
+                $order->update_meta_data( $snapshot_key, $invoice_id );
+                $order->update_meta_data( '_ltms_alegra_credit_note_idempotency_' . $refund_id, $idem_key );
                 $order->save();
-                $this->log_warning( 'ALEGRA_CREDIT_NOTE_NO_ID',
-                    sprintf( 'Reembolso #%d (order #%d): Alegra devolvió 200 sin id — body: %s', $refund_id, $order_id, wp_json_encode( $result ) )
-                );
+                $payload = [
+                    'invoice_id'   => $invoice_id,
+                    'date'         => (string) ( $args['refund_date'] ?? current_time( 'Y-m-d' ) ),
+                    'amount'       => (float) $credit_items[0]['price'],
+                    'observations' => sprintf( __( 'Reembolso WC #%d — Orden #%d — %s', 'ltms' ), $refund_id, $order_id, $refund->get_reason() ?: __( 'Sin motivo especificado', 'ltms' ) ),
+                    'items'        => $credit_items,
+                ];
+                $result  = $client->create_credit_note( $payload, $idem_key );
+                $note_id = (string) ( $result['id'] ?? '' );
+                if ( '' === $note_id ) {
+                    throw new \RuntimeException( 'Alegra respondió sin ID de nota de crédito.', 502 );
+                }
+                $order->update_meta_data( '_ltms_alegra_credit_note_' . $refund_id, $note_id );
+                $order->update_meta_data( '_ltms_alegra_credit_note_id', $note_id );
+                $order->save();
             }
-        } catch ( \Throwable $e ) {
-            $this->log_error( 'alegra_sync', 'Error nota de crédito: ' . $e->getMessage() );
-            // AL-5 FIX (AUDIT-AL): flag para reintento manual.
-            $order->update_meta_data( '_ltms_alegra_credit_note_failed', 1 );
-            $order->update_meta_data( '_ltms_alegra_credit_note_error', $e->getMessage() );
+
+            $number = (string) ( $result['numberTemplate']['fullNumber'] ?? $result['numberTemplate']['number'] ?? $result['number'] ?? '' );
+            if ( '' === $number && is_callable( [ $client, 'get_credit_note' ] ) ) {
+                $result = $client->get_credit_note( (int) $note_id );
+                $number = (string) ( $result['numberTemplate']['fullNumber'] ?? $result['numberTemplate']['number'] ?? $result['number'] ?? '' );
+            }
+            if ( '' === $number ) {
+                throw new \RuntimeException( 'Nota Alegra creada pero su folio sigue pendiente de conciliación.', 409 );
+            }
+            $order->update_meta_data( '_ltms_alegra_credit_note_number_' . $refund_id, $number );
+            $order->update_meta_data( '_ltms_alegra_credit_note_date_' . $refund_id, (string) ( $args['refund_date'] ?? '' ) );
+            $order->delete_meta_data( '_ltms_alegra_credit_note_failed_' . $refund_id );
+            $order->delete_meta_data( '_ltms_alegra_credit_note_error_' . $refund_id );
+            if ( class_exists( 'LTMS_Business_Refund_Reversal' ) && ! \LTMS_Business_Refund_Reversal::attach_credit_note_reference( $order_id, $refund_id, 'alegra', $note_id, $number ) ) {
+                throw new \RuntimeException( 'No se pudo vincular la nota Alegra con el ajuste fiscal local.', 409 );
+            }
+            $order->add_order_note( sprintf( __( 'Nota de crédito Alegra #%s creada para reembolso #%d', 'ltms' ), $number, $refund_id ) );
             $order->save();
+            $this->log_info( 'alegra_sync', "Nota crédito #{$note_id} ({$number}) para reembolso #{$refund_id}" );
+        } catch ( \Throwable $e ) {
+            $this->record_credit_note_error( $order, $refund_id, $e->getMessage() );
+            throw $e;
         }
+    }
+
+    private function record_credit_note_error( $order, int $refund_id, string $message ): void {
+        $order->update_meta_data( '_ltms_alegra_credit_note_failed_' . $refund_id, 1 );
+        $order->update_meta_data( '_ltms_alegra_credit_note_error_' . $refund_id, $message );
+        $order->save();
+        $this->log_error( 'alegra_sync', sprintf( 'Error nota de crédito para reembolso #%d: %s', $refund_id, $message ) );
     }
 
     /**
@@ -1764,35 +1770,60 @@ final class LTMS_Alegra_Sync {
     }
 
     /**
-     * Prepara items de la nota de crédito desde el reembolso.
-     * AUDIT-FIX A3 (implementación): items reales del reembolso.
+     * ALEGRA-REFUND-2026-12-10: una sola línea de ajuste de comisión.
      */
     private function prepare_refund_items( \WC_Order_Refund $refund, \WC_Order $order ): array {
-        $items = [];
-
-        foreach ( $refund->get_items() as $item ) {
-            $qty    = abs( $item->get_quantity() );
-            $amount = abs( (float) $item->get_subtotal() );
-            if ( $amount <= 0 || $qty <= 0 ) {
-                continue;
-            }
-            $items[] = [
-                'name'     => $item->get_name() ?: __( 'Producto devuelto', 'ltms' ),
-                'price'    => round( $amount / $qty, 4 ),
-                'quantity' => $qty,
-            ];
+        $amount = $this->resolve_commission_refund_amount( $refund, $order );
+        if ( $amount <= 0.0 ) {
+            return [];
         }
-
-        // Si el reembolso no tiene items detallados, usar monto global
-        if ( empty( $items ) ) {
-            $items[] = [
-                'name'     => sprintf( __( 'Reembolso Orden #%d', 'ltms' ), $order->get_id() ),
-                'price'    => abs( (float) $refund->get_amount() ),
-                'quantity' => 1,
-            ];
-        }
-
+        $items = $this->prepare_commission_items( $order, $amount );
+        $items[0]['name'] = sprintf( __( 'Ajuste comisión marketplace pedido #%d', 'ltms' ), $order->get_id() );
         return $items;
+    }
+
+    /**
+     * ALEGRA-REFUND-2026-12-10: comisión ajustada por ratio del reembolso.
+     */
+    private function resolve_commission_refund_amount( \WC_Order_Refund $refund, \WC_Order $order ): float {
+        $order_total = (float) $order->get_total();
+        $refund_total = abs( (float) $refund->get_amount() );
+        if ( $order_total <= 0.0 || $refund_total <= 0.0 ) {
+            return 0.0;
+        }
+
+        $commission = (float) $order->get_meta( '_ltms_platform_fee' );
+        if ( $commission <= 0.0 ) {
+            global $wpdb;
+            $commission = (float) $wpdb->get_var( $wpdb->prepare(
+                "SELECT commission_amount FROM `{$wpdb->prefix}lt_commissions` WHERE order_id = %d AND type != 'refund_adjustment' ORDER BY id ASC LIMIT 1",
+                $order->get_id()
+            ) );
+        }
+        if ( $commission <= 0.0 ) {
+            return 0.0;
+        }
+
+        $refunded_net = 0.0;
+        $has_refund_items = false;
+        foreach ( $refund->get_items() as $item ) {
+            $has_refund_items = true;
+            $refunded_net += abs( (float) $item->get_total() );
+        }
+        if ( $has_refund_items && $refunded_net <= 0.0 ) {
+            return 0.0;
+        }
+        if ( $refunded_net > 0.0 ) {
+            $order_net = 0.0;
+            foreach ( $order->get_items() as $item ) {
+                $order_net += abs( (float) $item->get_total() );
+            }
+            if ( $order_net > 0.0 ) {
+                return round( $commission * min( 1.0, $refunded_net / $order_net ), 2 );
+            }
+        }
+
+        return round( $commission * min( 1.0, $refund_total / $order_total ), 2 );
     }
 
     /**

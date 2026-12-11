@@ -194,13 +194,38 @@ final class LTMS_Api_Siigo extends LTMS_Abstract_API_Client {
      * @param array $credit_note_data Datos de la nota crédito.
      * @return array
      */
-    public function create_credit_note( array $credit_note_data ): array {
+    public function create_credit_note( array $credit_note_data, string $idempotency_key = '' ): array {
         $this->ensure_authenticated();
-        // API-BUG-9 FIX: idempotent credit-note creation by invoice_id.
-        $idempotency_key = 'ltms_credit_note_' . ( $credit_note_data['invoice']['id'] ?? md5( wp_json_encode( $credit_note_data ) ) );
+        // SIIGO-REFUND-2026-12-10: permitir múltiples parciales de una factura;
+        // por defecto la key distingue refund+invoice, preservando el legacy sin refund_id.
+        $idempotency_key = $idempotency_key !== ''
+            ? $idempotency_key
+            : self::resolve_credit_note_idempotency_key( $credit_note_data );
+        // refund_id es metadata interna para idempotencia, no parte del contrato Siigo.
+        unset( $credit_note_data['refund_id'] );
         return $this->perform_request( 'POST', '/v1/credit-notes', $credit_note_data, [
             'Idempotency-Key' => $idempotency_key,
-        ] );
+        ]);
+    }
+
+    /**
+     * SIIGO-REFUND-2026-12-10: clave estable por factura + reembolso.
+     */
+    private static function resolve_credit_note_idempotency_key( array $credit_note_data ): string {
+        $invoice_id = trim( (string) ( $credit_note_data['invoice']['id'] ?? '' ) );
+        $refund_id  = (int) ( $credit_note_data['refund_id'] ?? 0 );
+        if ( $invoice_id !== '' && $refund_id > 0 ) {
+            return sprintf( 'ltms_credit_note_refund_%d_inv_%s', $refund_id, preg_replace( '/[^A-Za-z0-9_-]/', '', $invoice_id ) );
+        }
+        return 'ltms_credit_note_' . ( $credit_note_data['invoice']['id'] ?? md5( wp_json_encode( $credit_note_data ) ) );
+    }
+
+    public function get_credit_note( string $id ): array {
+        $this->ensure_authenticated();
+        if ( '' === trim( $id ) ) {
+            throw new \InvalidArgumentException( 'Siigo credit note ID vacío.' );
+        }
+        return $this->perform_request( 'GET', '/v1/credit-notes/' . rawurlencode( $id ) );
     }
 
     /**

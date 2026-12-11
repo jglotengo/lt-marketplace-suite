@@ -39,12 +39,16 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 	public array $orders   = [];
 	public ?array $wallet_row;
 	public ?object $hold_row;
+	public ?object $commission_row;
 	public ?int $existing_tx_id;
 	public array $referral_rows = [];
+	public ?array $commission_adjustment_rows = [];
 	public int $dedup_after = 0;
 	public int $dedup_probe = 0;
+	public int $lock_result = 1;
 	public int $existing_on_rollback = 0;
 	public bool $fail_hold_update_once = false;
+	public bool $fail_commission_insert_once = false;
 	private object $original_wpdb;
 
 	protected function setUp(): void {
@@ -57,11 +61,25 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 		$this->orders         = [];
 		$this->wallet_row     = [ 'id' => 5, 'vendor_id' => 7, 'balance' => 0.0, 'balance_pending' => 80.0, 'balance_reserved' => 0.0, 'currency' => 'COP', 'is_frozen' => 0, 'total_earned' => 80.0, 'total_withdrawn' => 0.0 ];
 		$this->hold_row       = null;
+		$this->commission_row = (object) [
+			'id' => 101, 'order_id' => 100, 'order_item_id' => 501, 'vendor_id' => 7, 'product_id' => 20,
+			'type' => 'commission', 'gross_amount' => 100.0, 'commission_rate' => 0.20,
+			'commission_amount' => 20.0, 'vendor_amount' => 80.0, 'tax_withholding' => 0.0,
+			'iva_amount' => 19.0, 'iva_retenido' => 0.0, 'ieps_retenido' => 0.0,
+			'retefuente_amount' => 0.0, 'retefuente_rate' => 0.0,
+			'reteiva_amount' => 0.0, 'reteiva_rate' => 0.0,
+			'reteica_amount' => 0.0, 'reteica_rate' => 0.0,
+			'isr_amount' => 0.0, 'isr_rate' => 0.0, 'ieps_amount' => 0.0, 'ieps_rate' => 0.0,
+			'impoconsumo_amount' => 0.0, 'aranceles_amount' => 0.0,
+			'currency' => 'COP', 'country_code' => 'CO', 'status' => 'paid', 'metadata' => '{}',
+		];
 		$this->existing_tx_id = null;
 		$this->dedup_after     = 0;
 		$this->dedup_probe     = 0;
+		$this->lock_result     = 1;
 		$this->existing_on_rollback = 0;
 		$this->fail_hold_update_once = false;
+		$this->fail_commission_insert_once = false;
 
 		$this->original_wpdb = $GLOBALS['wpdb'];
 
@@ -98,7 +116,17 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 			public function get_var( $sql ) {
 				$this->test->queries[] = $sql;
 				if ( is_string( $sql ) && str_contains( $sql, 'GET_LOCK' ) ) {
-					return 1;
+					return $this->test->lock_result;
+				}
+				if ( is_string( $sql ) && str_contains( $sql, 'refund_adjustment' ) && str_contains( $sql, 'JSON_UNQUOTE' ) ) {
+					$vendor_id = preg_match( '/vendor_id = (\d+)/', $sql, $vendor_matches ) ? (int) $vendor_matches[1] : 0;
+					foreach ( $this->test->inserts as $index => $insert ) {
+						$metadata = json_decode( (string) ( $insert['data']['metadata'] ?? '{}' ), true );
+						$refund_id = (int) ( $metadata['refund_id'] ?? 0 );
+						if ( ( $insert['data']['type'] ?? '' ) === 'refund_adjustment' && (int) ( $insert['data']['vendor_id'] ?? 0 ) === $vendor_id && $refund_id > 0 && preg_match( '/= ' . $refund_id . '\b/', $sql ) ) {
+							return $index + 1;
+						}
+					}
 				}
 				if ( is_string( $sql ) && str_contains( $sql, 'reference' ) && str_contains( $sql, 'lt_wallet_transactions' ) ) {
 					if ( $this->test->dedup_after > 0 ) {
@@ -124,6 +152,33 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 				if ( is_string( $sql ) && str_contains( $sql, 'lt_vendor_wallets' ) ) {
 					return $this->test->wallet_row;
 				}
+				if ( is_string( $sql ) && str_contains( $sql, 'lt_commissions' ) && str_contains( $sql, 'SUM(' ) ) {
+					$sums = new \stdClass();
+					$excluded_refund_id = preg_match( '/!= (\d+)/', $sql, $matches ) ? (int) $matches[1] : 0;
+					$vendor_id = preg_match( '/vendor_id = (\d+)/', $sql, $vendor_matches ) ? (int) $vendor_matches[1] : 0;
+					foreach ( get_object_vars( $this->test->commission_row ) as $field => $value ) {
+						if ( ! is_numeric( $value ) ) {
+							continue;
+						}
+						$sum = 0.0;
+						foreach ( $this->test->inserts as $insert ) {
+							$data = $insert['data'];
+							if ( ( $data['type'] ?? '' ) !== 'refund_adjustment' || (int) ( $data['vendor_id'] ?? 0 ) !== $vendor_id ) {
+								continue;
+							}
+							$metadata = json_decode( (string) ( $data['metadata'] ?? '{}' ), true );
+							if ( (int) ( $metadata['refund_id'] ?? 0 ) === $excluded_refund_id ) {
+								continue;
+							}
+							$sum += (float) ( $data[ $field ] ?? 0.0 );
+						}
+						$sums->$field = $sum;
+					}
+					return $sums;
+				}
+				if ( is_string( $sql ) && str_contains( $sql, 'lt_commissions' ) ) {
+					return $this->test->commission_row;
+				}
 				if ( is_string( $sql ) && str_contains( $sql, 'lt_wallet_holds' ) ) {
 					if ( $this->test->hold_row && in_array( $this->test->hold_row->status ?? 'held', [ 'held', 'frozen' ], true ) ) {
 						return $this->test->hold_row;
@@ -137,12 +192,19 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 				if ( is_string( $sql ) && str_contains( $sql, 'lt_wallet_transactions' ) && str_contains( $sql, 'referral' ) ) {
 					return $this->test->referral_rows;
 				}
+				if ( is_string( $sql ) && str_contains( $sql, 'lt_commissions' ) && str_contains( $sql, 'refund_adjustment' ) ) {
+					return $this->test->commission_adjustment_rows;
+				}
 				return [];
 			}
 			public function get_col( $sql ) {
 				return [];
 			}
 			public function insert( $t, $d, $f = null ) {
+				if ( $this->test->fail_commission_insert_once && str_contains( $t, 'lt_commissions' ) && ( $d['type'] ?? '' ) === 'refund_adjustment' ) {
+					$this->test->fail_commission_insert_once = false;
+					return false;
+				}
 				$this->test->inserts[] = [ 'table' => $t, 'data' => $d ];
 				$this->insert_id++;
 				return 1;
@@ -167,6 +229,13 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 						$this->test->hold_row->$k = $v;
 					}
 				}
+				if ( is_string( $t ) && str_contains( $t, 'lt_commissions' ) && is_array( $this->test->commission_adjustment_rows ) ) {
+					foreach ( $this->test->commission_adjustment_rows as $row ) {
+						if ( (int) $row->id === (int) ( $w['id'] ?? 0 ) && isset( $d['metadata'] ) ) {
+							$row->metadata = $d['metadata'];
+						}
+					}
+				}
 				return 1;
 			}
 			public function get_charset_collate() {
@@ -187,6 +256,12 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 				'get_post_field' => static fn() => 0,
 				'wc_create_refund' => static fn( $args = [] ) => false,
 				'update_option' => static fn( ...$args ) => true,
+				'get_transient' => static fn() => false,
+				'set_transient' => static fn() => true,
+				'wp_list_pluck' => static fn( array $list, string $field ): array => array_map(
+					static fn( $item ) => is_array( $item ) ? ( $item[ $field ] ?? null ) : ( $item->$field ?? null ),
+					$list
+				),
 			]
 		);
 	}
@@ -202,6 +277,7 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 		return new class( $id, $meta, $total, $items ) {
 			public array $updated_meta = [];
 			public float $refunded     = 0.0;
+			public array $refund_rows  = [];
 			public function __construct( private int $id, private array $meta, private float $total, private array $items ) {}
 			public function get_id(): int {
 				return $this->id;
@@ -215,6 +291,9 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 			public function get_total_refunded(): float {
 				return $this->refunded;
 			}
+			public function get_refunds(): array {
+				return $this->refund_rows;
+			}
 			public function get_meta( string $key ) {
 				return $this->meta[ $key ] ?? '';
 			}
@@ -225,9 +304,9 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 		};
 	}
 
-	private function make_refund( int $id, float $amount, array $items = [] ): object {
-		return new class( $id, $amount, $items ) {
-			public function __construct( private int $id, private float $amount, private array $items ) {}
+	private function make_refund( int $id, float $amount, array $items = [], string $date = '' ): object {
+		return new class( $id, $amount, $items, $date ) {
+			public function __construct( private int $id, private float $amount, private array $items, private string $date ) {}
 			public function get_id(): int {
 				return $this->id;
 			}
@@ -236,6 +315,22 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 			}
 			public function get_items(): array {
 				return $this->items;
+			}
+			public function get_date_created(): ?\DateTimeImmutable {
+				return $this->date !== '' ? new \DateTimeImmutable( $this->date ) : null;
+			}
+		};
+	}
+
+	private function make_line( int $product_id, float $total, float $tax = 0.0, int $id = 0, int $refunded_item_id = 0 ): object {
+		return new class( $product_id, $total, $tax, $id, $refunded_item_id ) {
+			public function __construct( private int $product_id, private float $total, private float $tax, private int $id, private int $refunded_item_id ) {}
+			public function get_id(): int { return $this->id; }
+			public function get_product_id(): int { return $this->product_id; }
+			public function get_total(): float { return $this->total; }
+			public function get_total_tax(): float { return $this->tax; }
+			public function get_meta( string $key ): int {
+				return '_refunded_item_id' === $key ? $this->refunded_item_id : 0;
 			}
 		};
 	}
@@ -278,6 +373,13 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 		);
 	}
 
+	private function adjustment_inserts(): array {
+		return array_values( array_filter(
+			$this->inserts,
+			static fn( array $insert ): bool => ( $insert['data']['type'] ?? '' ) === 'refund_adjustment'
+		) );
+	}
+
 	// ── 1. Reembolso total con hold activo ───────────────────────────────
 
 	public function test_full_refund_cancels_active_hold_and_reverses_commission(): void {
@@ -308,12 +410,20 @@ $order->refunded = 100.0; // el hook dispara post-persistencia del refund comple
 		$this->assertNotEmpty( $hold_updates, 'El hold debe actualizarse a cancelled.' );
 		$this->assertSame( 'cancelled', $hold_updates[0]['data']['status'] );
 
-		// Comisión → 'reversed' (reembolso total).
+		// Comisión: contrapartida negativa propia; la venta original no desaparece.
+		$adjustments = array_values( array_filter(
+			$this->inserts,
+			static fn( array $insert ): bool => ( $insert['data']['type'] ?? '' ) === 'refund_adjustment'
+		) );
+		$this->assertCount( 1, $adjustments );
+		$this->assertSame( -100.0, $adjustments[0]['data']['gross_amount'] );
+		$this->assertSame( -80.0, $adjustments[0]['data']['vendor_amount'] );
+		$this->assertSame( 'paid', $adjustments[0]['data']['status'] );
 		$reversal_queries = array_filter(
 			$this->queries,
 			static fn( $q ) => is_string( $q ) && str_contains( $q, "status = 'reversed'" )
 		);
-		$this->assertNotEmpty( $reversal_queries, 'lt_commissions debe marcarse reversed en reembolso total.' );
+		$this->assertEmpty( $reversal_queries, 'El nuevo modelo no borra la historia con status=reversed.' );
 
 		// Idempotencia keys por (refund, vendor).
 		$refs = [];
@@ -496,12 +606,223 @@ $order->refunded = 100.0; // el hook dispara post-persistencia del refund comple
 		$order->refunded = 200.0;
 		\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 92 );
 
+		$adjustments = array_values( array_filter(
+			$this->inserts,
+			static fn( array $insert ): bool => ( $insert['data']['type'] ?? '' ) === 'refund_adjustment'
+		) );
+		$this->assertCount( 2, $adjustments, 'Cada vendor recibe su propia contrapartida al completar sus líneas: ' . var_export( array_column( $adjustments, 'data' ), true ) );
+		$this->assertSame( -100.0, $adjustments[0]['data']['gross_amount'] );
+		$this->assertSame( -100.0, $adjustments[1]['data']['gross_amount'] );
+		$this->assertSame( 'paid', $adjustments[0]['data']['status'] );
+		$this->assertSame( 'paid', $adjustments[1]['data']['status'] );
 		$reversal_sql = implode( '\n', array_filter(
 			$this->queries,
 			static fn( string $query ): bool => str_contains( $query, "status = 'reversed'" )
 		) );
-		$this->assertStringContainsString( 'vendor_id = 7', $reversal_sql, 'El vendor A también debe reversarse al completar 100%, aunque su ratio en el segundo refund sea 0.' );
-		$this->assertStringContainsString( 'vendor_id = 8', $reversal_sql );
+		$this->assertSame( '', $reversal_sql, 'Ninguna fila desaparece al completar 100% entre vendors distintos.' );
+	}
+
+	public function test_partial_refund_adjustment_preserves_all_tax_dimensions_and_is_idempotent(): void {
+		$order  = $this->make_order( 100, [ '_ltms_vendor_id' => 7, '_ltms_vendor_net' => 80.0 ], 100.0 );
+		$refund = $this->make_refund( 63, 50.0 );
+		$this->register( $order, $refund );
+		$this->hold_row = null;
+		$this->commission_row->tax_withholding   = 22.0;
+		$this->commission_row->retefuente_amount = 5.0;
+		$this->commission_row->reteiva_amount    = 2.0;
+		$this->commission_row->reteica_amount    = 1.0;
+		$this->commission_row->isr_amount        = 3.0;
+		$this->commission_row->ieps_amount       = 4.0;
+		$this->commission_row->impoconsumo_amount = 6.0;
+		$this->commission_row->cfdi_folio        = 'UUID-ORIGINAL';
+		$this->commission_row->sat_cfdi_folio    = 'UUID-ORIGINAL';
+
+		\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 63 );
+		\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 63 );
+
+		$adjustments = array_values( array_filter(
+			$this->inserts,
+			static fn( array $insert ): bool => ( $insert['data']['type'] ?? '' ) === 'refund_adjustment'
+		) );
+		$this->assertCount( 1, $adjustments );
+		$data = $adjustments[0]['data'];
+		$this->assertSame( -50.0, $data['gross_amount'] );
+		$this->assertSame( -10.0, $data['commission_amount'] );
+		$this->assertSame( -40.0, $data['vendor_amount'] );
+		$this->assertSame( -9.5, $data['iva_amount'] );
+		$this->assertSame( -11.0, $data['tax_withholding'] );
+		$this->assertSame( -2.5, $data['retefuente_amount'] );
+		$this->assertSame( -1.0, $data['reteiva_amount'] );
+		$this->assertSame( -0.5, $data['reteica_amount'] );
+		$this->assertSame( -1.5, $data['isr_amount'] );
+		$this->assertSame( -2.0, $data['ieps_amount'] );
+		$this->assertSame( -3.0, $data['impoconsumo_amount'] );
+		$this->assertSame( 0.0, $data['commission_rate'] );
+		$this->assertSame( 0.0, $data['reteiva_rate'] );
+		$this->assertSame( '', $data['cfdi_folio'] );
+		$this->assertSame( '', $data['sat_cfdi_folio'] );
+		$this->assertSame( 'paid', $data['status'] );
+		$this->assertSame( 63, json_decode( $data['metadata'], true )['refund_id'] );
+	}
+
+	public function test_adjustment_lock_failure_does_not_report_commission_persisted(): void {
+		$order  = $this->make_order( 100, [ '_ltms_vendor_id' => 7, '_ltms_vendor_net' => 80.0 ], 100.0 );
+		$refund = $this->make_refund( 64, 50.0 );
+		$this->register( $order, $refund );
+		$this->hold_row = null;
+		$this->lock_result = 0;
+
+		\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 64 );
+
+		$adjustments = array_values( array_filter(
+			$this->inserts,
+			static fn( array $insert ): bool => ( $insert['data']['type'] ?? '' ) === 'refund_adjustment'
+		) );
+		$this->assertSame( [], $adjustments );
+		$events = array_values( array_filter( $this->actions, static fn( array $action ): bool => $action[0] === 'ltms_refund_reversed' ) );
+		$this->assertNotEmpty( $events );
+		$this->assertFalse( $events[0][1][2][0]['commission'] );
+	}
+
+	public function test_itemized_adjustment_uses_actual_line_tax_and_refund_date(): void {
+		$original_item = $this->make_line( 20, 100.0, 19.0, 501 );
+		$refund_item   = $this->make_line( 20, -50.0, -4.75, 901, 501 );
+		$order = $this->make_order(
+			100,
+			[ '_ltms_vendor_id' => 7, '_ltms_vendor_net' => 80.0 ],
+			119.0,
+			[ $original_item ]
+		);
+		$refund = $this->make_refund( 80, 54.75, [ $refund_item ], '2026-03-01 10:15:00' );
+		$order->refund_rows = [ $refund ];
+		$this->register( $order, $refund );
+		$this->hold_row = null;
+		\Brain\Monkey\Functions\when( 'get_post_meta' )->alias(
+			static fn( int $product_id, string $key ): mixed => '_ltms_vendor_id' === $key ? 7 : ''
+		);
+
+		\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 80 );
+
+		$adjustments = $this->adjustment_inserts();
+		$this->assertCount( 1, $adjustments );
+		$data = $adjustments[0]['data'];
+		$this->assertSame( -50.0, $data['gross_amount'] );
+		$this->assertSame( -4.75, $data['iva_amount'], 'El IVA devuelto no se deriva del ratio neto: se usa el impuesto real.' );
+		$this->assertSame( '2026-03-01 10:15:00', $data['created_at'] );
+		$metadata = json_decode( $data['metadata'], true );
+		$this->assertSame( 'line_tax', $metadata['basis'] );
+		$this->assertSame( [ 901 ], $metadata['refund_item_ids'] );
+	}
+
+	public function test_itemized_adjustment_uses_original_tax_composition_per_line(): void {
+		$this->commission_row->gross_amount = 200.0;
+		$this->commission_row->vendor_amount = 160.0;
+		$this->commission_row->commission_amount = 40.0;
+		$this->commission_row->iva_amount = 24.0;
+		$this->commission_row->ieps_amount = 8.0;
+		$this->commission_row->metadata = wp_json_encode( [
+			'per_item' => [
+				[ 'product_id' => 10, 'breakdown' => [ 'iva' => 19.0, 'ieps' => 0.0, 'impoconsumo' => 0.0 ] ],
+				[ 'product_id' => 20, 'breakdown' => [ 'iva' => 5.0, 'ieps' => 8.0, 'impoconsumo' => 0.0 ] ],
+			],
+		] );
+		$order = $this->make_order(
+			100,
+			[ '_ltms_vendor_id' => 7, '_ltms_vendor_net' => 160.0 ],
+			200.0,
+			[ $this->make_line( 10, 100.0, 19.0, 501 ), $this->make_line( 20, 100.0, 13.0, 502 ) ]
+		);
+		$refund = $this->make_refund( 81, 56.5, [ $this->make_line( 20, -50.0, -6.5, 902, 502 ) ] );
+		$order->refund_rows = [ $refund ];
+		$this->register( $order, $refund );
+		\Brain\Monkey\Functions\when( 'get_post_meta' )->alias(
+			static fn( int $product_id, string $key ): mixed => '_ltms_vendor_id' === $key ? 7 : ''
+		);
+
+		$this->assertTrue( \LTMS_Business_Refund_Reversal::reverse_commission_rows( 7, 100, false, 81, 0.2825 ) );
+		$data = $this->adjustment_inserts()[0]['data'];
+		$this->assertSame( -50.0, $data['gross_amount'] );
+		$this->assertSame( -2.5, $data['iva_amount'] );
+		$this->assertSame( -4.0, $data['ieps_amount'] );
+	}
+
+	public function test_later_refund_recovers_missing_previous_adjustment_before_closing(): void {
+		$order  = $this->make_order( 100, [ '_ltms_vendor_id' => 7, '_ltms_vendor_net' => 80.0 ], 100.0 );
+		$first  = $this->make_refund( 82, 60.0 );
+		$second = $this->make_refund( 83, 40.0 );
+		$order->refund_rows = [ $first, $second ];
+		$this->register( $order, $first );
+		$this->register( $order, $second );
+		$this->fail_commission_insert_once = true;
+
+		$this->assertFalse( \LTMS_Business_Refund_Reversal::reverse_commission_rows( 7, 100, false, 82, 0.60 ) );
+		$this->assertSame( [], $this->adjustment_inserts() );
+		$this->assertTrue( \LTMS_Business_Refund_Reversal::reverse_commission_rows( 7, 100, true, 83, 0.40 ) );
+
+		$adjustments = $this->adjustment_inserts();
+		$this->assertCount( 2, $adjustments );
+		$this->assertSame( -60.0, $adjustments[0]['data']['gross_amount'] );
+		$this->assertSame( -40.0, $adjustments[1]['data']['gross_amount'] );
+		$this->assertSame( -100.0, array_sum( array_column( array_column( $adjustments, 'data' ), 'gross_amount' ) ) );
+	}
+
+	public function test_non_settled_original_does_not_create_unmatched_negative_adjustment(): void {
+		$order  = $this->make_order( 100, [ '_ltms_vendor_id' => 7, '_ltms_vendor_net' => 80.0 ], 100.0 );
+		$refund = $this->make_refund( 84, 50.0 );
+		$order->refund_rows = [ $refund ];
+		$this->register( $order, $refund );
+		foreach ( [ 'reversed', 'pending', 'disputed' ] as $status ) {
+			$this->commission_row->status = $status;
+			$this->assertFalse( \LTMS_Business_Refund_Reversal::reverse_commission_rows( 7, 100, false, 84, 0.50 ) );
+		}
+		$this->assertSame( [], $this->adjustment_inserts() );
+	}
+
+	public function test_full_refund_uses_remainder_to_avoid_cumulative_rounding_drift(): void {
+		$this->commission_row->iva_amount = 0.05;
+		$order = $this->make_order( 100, [ '_ltms_vendor_id' => 7, '_ltms_vendor_net' => 80.0 ], 100.0 );
+		$refunds = [ $this->make_refund( 85, 33.33 ), $this->make_refund( 86, 33.33 ), $this->make_refund( 87, 33.34 ) ];
+		$order->refund_rows = $refunds;
+		foreach ( $refunds as $refund ) {
+			$this->register( $order, $refund );
+		}
+
+		$this->assertTrue( \LTMS_Business_Refund_Reversal::reverse_commission_rows( 7, 100, true, 87, 0.3334 ) );
+		$adjustments = $this->adjustment_inserts();
+		$this->assertCount( 3, $adjustments );
+		$this->assertEqualsWithDelta( -0.05, array_sum( array_column( array_column( $adjustments, 'data' ), 'iva_amount' ) ), 0.0001 );
+		$this->assertSame( -100.0, array_sum( array_column( array_column( $adjustments, 'data' ), 'gross_amount' ) ) );
+	}
+
+	public function test_tax_only_itemized_refund_records_tax_without_inventing_net(): void {
+		$order = $this->make_order(
+			100,
+			[ '_ltms_vendor_id' => 7, '_ltms_vendor_net' => 80.0 ],
+			119.0,
+			[ $this->make_line( 20, 100.0, 19.0, 501 ) ]
+		);
+		$refund = $this->make_refund( 88, 5.0, [ $this->make_line( 20, 0.0, -5.0, 903, 501 ) ] );
+		$order->refund_rows = [ $refund ];
+		$this->register( $order, $refund );
+		\Brain\Monkey\Functions\when( 'get_post_meta' )->alias(
+			static fn( int $product_id, string $key ): mixed => '_ltms_vendor_id' === $key ? 7 : ''
+		);
+
+		$this->assertTrue( \LTMS_Business_Refund_Reversal::reverse_commission_rows( 7, 100, false, 88, 0.0 ) );
+		$data = $this->adjustment_inserts()[0]['data'];
+		$this->assertSame( -0.0, $data['gross_amount'] );
+		$this->assertSame( -5.0, $data['iva_amount'] );
+	}
+
+	public function test_credit_note_reference_is_linked_to_internal_adjustments(): void {
+		$this->commission_adjustment_rows = [
+			(object) [ 'id' => 901, 'metadata' => wp_json_encode( [ 'refund_id' => 55 ] ) ],
+		];
+		$this->assertTrue( \LTMS_Business_Refund_Reversal::attach_credit_note_reference( 100, 55, 'siigo', 'cn-uuid', 'NC-55' ) );
+		$metadata = json_decode( $this->commission_adjustment_rows[0]->metadata, true );
+		$this->assertSame( [ 'id' => 'cn-uuid', 'number' => 'NC-55' ], $metadata['credit_notes']['siigo'] );
+		$this->commission_adjustment_rows = null;
+		$this->assertFalse( \LTMS_Business_Refund_Reversal::attach_credit_note_reference( 100, 55, 'siigo', 'cn-uuid', 'NC-55' ) );
 	}
 
 	// ── 5. Marcador de disputa (anti doble débito) ───────────────────────
@@ -527,12 +848,17 @@ $order->refunded = 100.0; // el hook dispara post-persistencia del refund comple
 		$this->assertEmpty( $this->wallet_updates(), 'El marcador de disputa debe evitar el DOBLE débito wallet.' );
 		$this->assertEmpty( $this->tx_inserts(), 'Sin transacciones wallet para vendors ya debitados por la disputa.' );
 
-		// Comisión SÍ revertida (antes nadie lo hacía).
+		// Comisión: contrapartida propia aunque la disputa ya haya debitado wallet.
+		$adjustments = array_values( array_filter(
+			$this->inserts,
+			static fn( array $insert ): bool => ( $insert['data']['type'] ?? '' ) === 'refund_adjustment'
+		) );
+		$this->assertCount( 1, $adjustments );
 		$reversal_queries = array_filter(
 			$this->queries,
 			static fn( $q ) => is_string( $q ) && str_contains( $q, "status = 'reversed'" )
 		);
-		$this->assertNotEmpty( $reversal_queries, 'La comisión debe revertirse aunque la wallet la maneje la disputa.' );
+		$this->assertEmpty( $reversal_queries );
 	}
 
 	// ── 5b. Re-disparo parcial y parciales concurrentes ──────────────────
@@ -646,12 +972,17 @@ $order->refunded = 100.0; // el hook dispara post-persistencia del refund comple
 		$this->assertEmpty( $this->tx_inserts(), 'El re-disparo del mismo refund no debe crear transacciones.' );
 		$this->assertEmpty( $this->wallet_updates(), 'El re-disparo no debe tocar saldos.' );
 
-		// La reversión de comisión es idempotente por naturaleza (guard de status).
-		$reversal_queries = array_filter(
+		// La contrapartida se deduplica por metadata.refund_id dentro del lock.
+		$dedup_queries = array_filter(
 			$this->queries,
-			static fn( $q ) => is_string( $q ) && str_contains( $q, "status NOT IN ( 'reversed' )" )
+			static fn( $q ) => is_string( $q ) && str_contains( $q, "type = 'refund_adjustment'" ) && str_contains( $q, 'JSON_UNQUOTE' )
 		);
-		$this->assertNotEmpty( $reversal_queries, 'El UPDATE de comisión lleva guard de status (idempotente).' );
+		$this->assertNotEmpty( $dedup_queries, 'La dedup fiscal usa metadata.refund_id.' );
+		$adjustments = array_values( array_filter(
+			$this->inserts,
+			static fn( array $insert ): bool => ( $insert['data']['type'] ?? '' ) === 'refund_adjustment'
+		) );
+		$this->assertCount( 1, $adjustments );
 	}
 
 	// ── 7. Fallo de cancelación de hold ──────────────────────────────────
@@ -693,6 +1024,15 @@ $order->refunded = 100.0; // el hook dispara post-persistencia del refund comple
 		$this->assertStringContainsString( "c.status IN ('paid','approved')", $sat );
 	}
 
+	public function test_vendor_metrics_do_not_count_adjustments_as_extra_orders(): void {
+		$source = (string) file_get_contents( dirname( __DIR__, 2 ) . '/includes/frontend/class-ltms-dashboard-logic.php' );
+		$this->assertStringContainsString(
+			"COUNT(DISTINCT CASE WHEN type = 'refund_adjustment' THEN NULL ELSE order_id END)",
+			$source,
+			'Las contrapartidas ajustan importes, pero no incrementan el número de pedidos del vendor.'
+		);
+	}
+
 	// ── 9. Listener registrado en el kernel ──────────────────────────────
 
 	// ── FASE 3: parciales acumulativos + referidos ───────────────────────
@@ -724,7 +1064,17 @@ $order->refunded = 100.0; // el hook dispara post-persistencia del refund comple
 			$this->queries,
 			static fn( $q ) => is_string( $q ) && str_contains( $q, "status = 'reversed'" )
 		);
-		$this->assertNotEmpty( $reversal_queries, 'Fase 3: el parcial que cruza el 100% acumulado revierte la comisión.' );
+		$this->assertEmpty( $reversal_queries, 'El 100% también deja contrapartida, sin ocultar la historia.' );
+		$adjustments = array_values( array_filter(
+			$this->inserts,
+			static fn( array $insert ): bool => ( $insert['data']['type'] ?? '' ) === 'refund_adjustment'
+		) );
+		$this->assertCount( 2, $adjustments, 'Una contrapartida por cada parcial acumulado.' );
+		$this->assertSame( 'paid', $adjustments[0]['data']['status'] );
+		$this->assertSame( 'paid', $adjustments[1]['data']['status'] );
+		$this->assertSame( -60.0, $adjustments[0]['data']['gross_amount'] );
+		$this->assertSame( -40.0, $adjustments[1]['data']['gross_amount'] );
+		$this->assertSame( 'paid', $this->commission_row->status );
 	}
 
 	public function test_referral_credits_are_reversed_with_clawback(): void {

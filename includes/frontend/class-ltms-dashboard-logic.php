@@ -1079,7 +1079,8 @@ final class LTMS_Dashboard_Logic {
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
         $monthly_orders = (int) $wpdb->get_var(
             $wpdb->prepare(
-                "SELECT COUNT(*) FROM `{$commissions_table}` WHERE vendor_id = %d AND created_at >= %s",
+                "SELECT COUNT(DISTINCT CASE WHEN type = 'refund_adjustment' THEN NULL ELSE order_id END)
+                 FROM `{$commissions_table}` WHERE vendor_id = %d AND created_at >= %s",
                 $vendor_id, $month_start
             )
         );

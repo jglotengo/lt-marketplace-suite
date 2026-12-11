@@ -120,7 +120,7 @@ class LTMS_Fiscal_Online_Access {
 
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery
         $rows = $wpdb->get_results( $wpdb->prepare(
-            "SELECT id, order_id, vendor_id, service_type, gross_amount, iva_amount,
+            "SELECT id, order_id, vendor_id, type, service_type, gross_amount, iva_amount,
                     iva_retenido, reteiva_amount, ieps_amount, ieps_retenido, isr_amount, tax_withholding,
                     vendor_amount, currency, country_code, created_at,
                     cfdi_folio, sat_cfdi_folio, customer_rfc,
@@ -142,6 +142,7 @@ class LTMS_Fiscal_Online_Access {
             $transactions[] = [
                 'id_transaccion'      => (int) $r['id'],
                 'id_orden'            => (int) $r['order_id'],
+                'type'                => (string) ( $r['type'] ?? 'commission' ),
                 'fecha_operacion'     => $r['created_at'],
                 'pais'                => $r['country_code'],
                 // Fracción I
@@ -172,7 +173,7 @@ class LTMS_Fiscal_Online_Access {
         return new \WP_REST_Response( [
             'norma'        => 'Art. 30-B CFF / E.T. 437-2',
             'periodo'      => [ 'from' => $date_from, 'to' => $date_to ],
-            'total'        => count( $transactions ),
+            'total'        => count( array_filter( $transactions, static fn( array $tx ): bool => ( $tx['type'] ?? 'commission' ) !== 'refund_adjustment' ) ),
             'transactions' => $transactions,
         ], 200 );
     }
@@ -198,7 +199,7 @@ class LTMS_Fiscal_Online_Access {
                     SUM(CASE WHEN COALESCE(c.reteiva_amount,0) <> 0 THEN c.reteiva_amount ELSE COALESCE(c.iva_retenido,0) END) as iva_ret,
                     SUM(c.ieps_retenido) as ieps_ret,
                     SUM(c.isr_amount) as isr_ret,
-                    COUNT(*) as ops,
+                    SUM(CASE WHEN c.type != 'refund_adjustment' THEN 1 ELSE 0 END) as ops,
                     MIN(c.created_at) as primera, MAX(c.created_at) as ultima
              FROM `{$c}` c
              LEFT JOIN {$wpdb->users} u ON u.ID = c.vendor_id
@@ -255,7 +256,7 @@ class LTMS_Fiscal_Online_Access {
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery
         $summary = $wpdb->get_row( $wpdb->prepare(
             "SELECT
-                COUNT(*) as total_transactions,
+                SUM(CASE WHEN type != 'refund_adjustment' THEN 1 ELSE 0 END) as total_transactions,
                 COUNT(DISTINCT vendor_id) as total_vendors,
                 COALESCE(SUM(gross_amount), 0) as total_gross,
                 COALESCE(SUM(iva_amount), 0) as total_iva,

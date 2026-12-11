@@ -1,11 +1,40 @@
 # LT Marketplace Suite — QA Report
 
 **Version:** 2.9.454
-**Report Date:** 2026-12-09
+**Report Date:** 2026-12-11
 **Environment:** Ubuntu 22.04 · PHP 8.2 · MySQL 8.0 · WordPress 6.3+ · WooCommerce 8.0+
-**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06, PROD-CRON-HOTFIX-2026-12-06, PUBLIC-UX-POLISH-2026-12-09, DROPI-CRON-META-2026-12-09, PRIVACY-SCHEMA-2026-12-09, RETENTION-LOG-SWEPT-AT-2026-12-09, TRIB-E2E-2026-12-09, PRIVACY-REFERENCE-UNIQUE-2026-12-10)
-**Commits:** `970c6001`, `403fabad`, `04473885` (PUBLIC-UX-POLISH), `c21eab7f` (DROPI-CRON-META + PRIVACY-SCHEMA), `e6a38619` (RETENTION-LOG-SWEPT-AT) y `91a54e74` (TRIB-E2E) en `origin/main` y desplegados; PRIVACY-REFERENCE-UNIQUE y documentación en working tree, sin commit.
+**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06, PROD-CRON-HOTFIX-2026-12-06, PUBLIC-UX-POLISH-2026-12-09, DROPI-CRON-META-2026-12-09, PRIVACY-SCHEMA-2026-12-09, RETENTION-LOG-SWEPT-AT-2026-12-09, TRIB-E2E-2026-12-09, PRIVACY-REFERENCE-UNIQUE-2026-12-10, TRIB-REFUND-LINE-TAX-2026-12-11)
+**Commits:** baseline `main`/`origin/main` en `3bd29828`; incluye `91a54e74` (TRIB-E2E) y `50fda634` (PRIVACY-REFERENCE-UNIQUE). TRIB-REFUND-LINE-TAX-2026-12-11 y esta documentación están en working tree, sin commit, push, deploy ni validación SSH.
 **Audits completed:** 40+ ciclos históricos; lote financiero y backlog DR2 revisados en dos pasadas independientes.
+
+---
+
+## 0.47. TRIB-REFUND-LINE-TAX-2026-12-11 — Parciales y notas de crédito reintentables (working tree)
+
+**Scope:** continúa §0.45 con tres decisiones explícitas del owner: ajustar por línea e impuesto real (fallback global solo para refunds sin líneas/no resolubles), reconocer el ajuste en la fecha del reembolso y encolar Alegra/Siigo con reintentos idempotentes. No hay cambio de tarifas ni esquema.
+
+### Correcciones
+
+- `LTMS_Business_Refund_Reversal` reconcilia todos los refunds del pedido por vendor. Un evento posterior recupera primero un ajuste anterior faltante; la dedup sigue siendo `(order_id, vendor_id, refund_id)`. Los refunds itemizados usan neto e impuestos reales, incluido tax-only; la composición por línea sale de `metadata.per_item` y el fallback homogéneo/global queda marcado en `basis`.
+- Las contrapartidas conservan la fecha del refund y el estado `paid/approved` de la original. Una original `pending/reversed/disputed` no produce un negativo desparejado. Al cerrar 100%, el último ajuste usa el remanente persistido para evitar deriva de redondeo.
+- Los documentos Alegra/Siigo se enlazan en `metadata.credit_notes` del ajuste, sin copiar el UUID de la factura original. El conteo de pedidos del dashboard excluye las contrapartidas pero sus importes sí ajustan ventas/neto.
+- `woocommerce_order_refunded` solo encola en `lt_job_queue`. Los hooks `ltms_sync_alegra_credit_note` y `ltms_sync_siigo_credit_note` tienen dedup durable por refund, cinco intentos, backoff 5/15/60/180 min y escalado `CREDIT_NOTE_JOB_MANUAL_REVIEW`. Errores 400/401/403/422 son terminales; factura ausente/timeout quedan reintentables.
+- Cada worker conserva snapshot de factura e idempotency key. Si ya existe ID externo, reconcilia por GET y no repite POST. Guarda folio/fecha por `refund_id`, limpia solo sus errores y enlaza la referencia interna. Siigo conserva IDs UUID, SKU e impuestos originales; Alegra ajusta comisión sobre el neto itemizado y respeta `data.date`.
+
+### Verificación
+
+- Foco refunds/notas/API/cron: **192 tests / 561 assertions — OK**.
+- Suite local completa: **5,907 tests / 14,026 assertions / 3 skipped — OK** en 5:26. Lint de los 20 archivos PHP del lote: limpio; `git diff --check`: sin errores de whitespace.
+- Casos nuevos: impuesto no proporcional al neto, composiciones distintas por línea, recuperación 60%+40%, original no liquidada, redondeo 0.05 en tres parciales, tax-only, fecha histórica, UUID Siigo, falta de factura, éxito posterior, GET sin segundo POST, dedup de cola, backoff y limpieza de error.
+- Segunda pasada manual del diff financiero completada; se corrigió además el fallo de enlace SQL y el conteo duplicado de pedidos. El subagente independiente no estuvo disponible (429/cola), no se afirma una revisión externa.
+
+### Límites y pendientes
+
+- **Sin sandbox Alegra/Siigo:** falta validar contrato real de `/credit-notes`, idempotencia del proveedor, folios, impuestos y comportamiento de refunds globales. No se hicieron llamadas externas.
+- **Sin MySQL/WP real:** concurrencia `GET_LOCK`, recuperación ante crash de un worker `processing`, constraints y reportes reales siguen requiriendo validación integrada. La cola genérica conserva su comportamiento previo para otros hooks.
+- **Sin E2E de navegador/SiteGround:** falta la matriz CO/MX con pedidos mixtos, ReDi, refunds y conciliación externa, suite SG y validación SSH. Cross-border US/EU/BR y sus reglas normativas permanecen fuera de este fix.
+- **PHPStan sin resultado útil:** las dependencias ya existen, pero el análisis level 6 (full y enfocado) agotó 1G/2G antes de producir hallazgos; CI además usa `composer analyse || true`. No se cuenta como validación estática.
+- Estado: **working tree solamente; no apto para deploy hasta cerrar sandbox y validación integrada**. No se hicieron commits, pushes, migraciones ni operaciones productivas.
 
 ---
 

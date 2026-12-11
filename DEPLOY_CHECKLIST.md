@@ -2,7 +2,12 @@
 
 Checklist paso a paso para desplegar de forma segura en producción.
 
-> **Notas actuales v2.9.454 (2026-12-09):** `e6a38619` desplegado en origin/main
+> **Bloqueo actual (2026-12-11):** TRIB-REFUND-LINE-TAX-2026-12-11 está solo en
+> working tree. Suite local **5,907 / 14,026 / 3 skipped — OK**; SG pendiente.
+> No desplegar refunds/notas de crédito hasta validar sandbox Alegra/Siigo,
+> MySQL/WP integrado, E2E CO/MX y las sondas SSH. Detalle: `QA_REPORT.md` §0.47.
+>
+> **Notas v2.9.454 (2026-12-09):** `e6a38619` desplegado en origin/main
 > y SiteGround; incluye PUBLIC-UX-POLISH, DROPI-CRON-META, PRIVACY-SCHEMA y
 > RETENTION-LOG-SWEPT-AT. Suite local **5,854 / 13,796 / 3 skipped** y SG
 > **5,854 / 13,788 / 3 skipped**. Refresh Dropi real con 102 productos y cero
@@ -41,7 +46,7 @@ Verificar: 0 errores.
 
 ### 3. CI — verificar que GitHub Actions pasa verde
 Ir a: https://github.com/jglotengo/lt-marketplace-suite/actions
-Verificar: ✅ en el último commit. **Validación actual: 5,854 tests passing en local y SiteGround (3 skipped).**
+Verificar: ✅ en el último commit. **Validación actual: 5,907 tests passing en local (3 skipped); SiteGround pendiente para el ciclo de refunds/notas de crédito.**
 
 ### 4. Verificar CSP compliance
 ```bash

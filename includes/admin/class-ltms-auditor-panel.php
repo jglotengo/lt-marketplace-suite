@@ -25,7 +25,7 @@ class LTMS_Auditor_Panel {
 
         $stats = $wpdb->get_row( $wpdb->prepare(
             "SELECT
-                COUNT(*)                          AS transacciones,
+                SUM(CASE WHEN type != 'refund_adjustment' THEN 1 ELSE 0 END) AS transacciones,
                 COUNT(DISTINCT vendor_id)         AS vendedores,
                 SUM(gross_amount)                 AS bruto,
                 SUM(commission_amount)            AS fee,

@@ -210,7 +210,7 @@ class LTMS_Fiscal_Annual_Close {
                     SUM(iva_amount) as total_iva,
                     SUM(ieps_amount) as total_ieps,
                     SUM(ieps_retenido) as total_ieps_retenido,
-                    COUNT(*) as total_ops,
+                    SUM(CASE WHEN type != 'refund_adjustment' THEN 1 ELSE 0 END) as total_ops,
                     SUM(gross_amount) as total_bruto,
                     SUM(vendor_amount) as total_neto
              FROM `{$c_table}`

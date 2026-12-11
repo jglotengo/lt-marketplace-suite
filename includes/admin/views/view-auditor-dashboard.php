@@ -89,7 +89,7 @@ $export_csv = isset( $_GET['export'] ) && $_GET['export'] === 'csv'
 $country_sql = $country ? $wpdb->prepare( 'AND country_code = %s', $country ) : '';
 $fiscal = $wpdb->get_row( $wpdb->prepare(
     "SELECT
-        COUNT(*)                                             AS total_tx,
+        SUM(CASE WHEN type != 'refund_adjustment' THEN 1 ELSE 0 END) AS total_tx,
         SUM(gross_amount)                                    AS gross,
         SUM(commission_amount)                               AS platform_fee,
         SUM(vendor_amount)                                   AS vendor_net,
@@ -111,7 +111,7 @@ $f = $fiscal ?? [];
 
 // ── FRACCIÓN I — Transacciones ─────────────────────────────────────────────
 $tx_total = (int) $wpdb->get_var( $wpdb->prepare(
-    "SELECT COUNT(*) FROM {$wpdb->prefix}lt_commissions WHERE status != 'reversed' AND created_at BETWEEN %s AND %s $country_sql",
+    "SELECT SUM(CASE WHEN type != 'refund_adjustment' THEN 1 ELSE 0 END) FROM {$wpdb->prefix}lt_commissions WHERE status != 'reversed' AND created_at BETWEEN %s AND %s $country_sql",
     $dt_from, $dt_to
 ) );
 
@@ -218,7 +218,7 @@ if ( $export_csv ) {
             " . ( $exp_has_imp
                 ? "SUM(CASE WHEN c.is_import=1 THEN 1 ELSE 0 END) AS ops_importacion, SUM(COALESCE(c.aranceles_amount,0)) AS aranceles,"
                 : "0 AS ops_importacion, 0 AS aranceles," ) . "
-            COUNT(c.id)                                                 AS total_ops,
+            SUM(CASE WHEN c.type != 'refund_adjustment' THEN 1 ELSE 0 END) AS total_ops,
             MIN(c.created_at)                                           AS primera_op,
             MAX(c.created_at)                                           AS ultima_op
          FROM {$wpdb->prefix}lt_commissions c

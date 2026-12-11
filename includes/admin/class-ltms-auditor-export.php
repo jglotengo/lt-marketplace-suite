@@ -180,7 +180,9 @@ class LTMS_Auditor_Export {
                 $v['hosp_ops']++;
                 $v['hosp_dir'] = $r['metadata'] ?? '';
             }
-            $v['total']++;
+            if ( ( $r['type'] ?? 'commission' ) !== 'refund_adjustment' ) {
+                $v['total']++;
+            }
             if ( $r['created_at'] < $v['primera'] ) $v['primera'] = $r['created_at'];
             if ( $r['created_at'] > $v['ultima']  ) $v['ultima']  = $r['created_at'];
             unset( $v );
@@ -221,6 +223,6 @@ class LTMS_Auditor_Export {
         }
 
         fclose( $fp );
-        return [ 'file' => $file, 'rows' => count( $rows ) ];
+        return [ 'file' => $file, 'rows' => count( array_filter( $rows, static fn( array $r ): bool => ( $r['type'] ?? 'commission' ) !== 'refund_adjustment' ) ) ];
     }
 }

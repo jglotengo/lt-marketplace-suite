@@ -619,7 +619,7 @@ class LTMS_Accounting_Compliance {
         // 6. Total operaciones.
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
         $total_ops = (int) $wpdb->get_var( $wpdb->prepare(
-            "SELECT COUNT(*) FROM `{$c_table}` WHERE status IN ('paid','approved') AND created_at BETWEEN %s AND %s",
+            "SELECT SUM(CASE WHEN type != 'refund_adjustment' THEN 1 ELSE 0 END) FROM `{$c_table}` WHERE status IN ('paid','approved') AND created_at BETWEEN %s AND %s",
             $dt_from, $dt_to
         ) );
 

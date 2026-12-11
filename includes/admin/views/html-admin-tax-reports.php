@@ -34,7 +34,7 @@ $tax_summary = $wpdb->get_row(
         SUM(COALESCE(c.retefuente_amount, c.tax_withholding, 0)) as total_retefuente,
         SUM(COALESCE(c.reteiva_amount, 0))                     as total_reteiva,
         SUM(COALESCE(c.reteica_amount, 0))                     as total_reteica,
-        COUNT(*)                                               as total_transactions,
+        SUM(CASE WHEN c.type != 'refund_adjustment' THEN 1 ELSE 0 END) as total_transactions,
         COUNT(DISTINCT c.vendor_id)                            as total_vendors
     FROM `{$commissions_table}` c
     WHERE c.status IN ('paid','approved')

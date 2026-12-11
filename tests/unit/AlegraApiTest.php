@@ -144,4 +144,35 @@ class AlegraApiTest extends TestCase
         );
         $this->assertEmpty($missing, 'Métodos faltantes: ' . implode(', ', $missing));
     }
+
+    /** @test */
+    public function test_credit_note_uses_supplied_refund_date_in_real_payload(): void
+    {
+        $client = $this->make_client();
+        $captured = [];
+        Functions\stubs([
+            'is_wp_error' => false,
+            'wp_json_encode' => static fn( mixed $data ): string => json_encode( $data ),
+            'wp_remote_retrieve_response_code' => 200,
+            'wp_remote_retrieve_body' => static fn( array $response ): string => $response['body'],
+        ]);
+        Functions\when('wp_remote_request')->alias(
+            static function ( string $url, array $args ) use ( &$captured ): array {
+                $captured = [ $url, $args ];
+                return [ 'body' => json_encode( [ 'id' => 501 ] ) ];
+            }
+        );
+
+        $client->create_credit_note([
+            'invoice_id' => 99,
+            'date' => '2026-02-03',
+            'amount' => 10.0,
+            'observations' => 'Reembolso histórico',
+        ], 'ltms_credit_note_refund_55_inv_99');
+
+        $payload = json_decode($captured[1]['body'], true);
+        $this->assertSame('2026-02-03', $payload['date']);
+        $this->assertSame(99, $payload['invoice']['id']);
+        $this->assertSame('ltms_credit_note_refund_55_inv_99', $captured[1]['headers']['Idempotency-Key']);
+    }
 }

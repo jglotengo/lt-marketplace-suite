@@ -44,6 +44,10 @@ class LTMS_Core_Cron_Manager {
         // M-44: listeners para hooks disparados sin receptor registrado
         add_action( 'ltms_dispatch_notification',             [ self::class, 'handle_dispatch_notification' ], 10, 1 );
         add_action( 'ltms_sync_siigo_invoice',                [ self::class, 'handle_sync_siigo_invoice'    ], 10, 1 );
+        add_action( 'ltms_sync_alegra_credit_note',             [ self::class, 'handle_alegra_credit_note'     ], 10, 1 );
+        add_action( 'ltms_sync_siigo_credit_note',              [ self::class, 'handle_siigo_credit_note'      ], 10, 1 );
+        // SIIGO-REFUND-2026-12-10: nota de crédito por reembolso, no solo factura.
+        add_action( 'woocommerce_order_refunded',               [ self::class, 'handle_siigo_refund'          ], 20, 2 );
         add_action( 'ltms_booking_created',                   [ self::class, 'handle_booking_created'       ], 10, 2 );
         add_action( 'ltms_booking_confirmed',                 [ self::class, 'handle_booking_confirmed'     ], 10, 1 );
         add_action( 'ltms_booking_cancelled',                 [ self::class, 'handle_booking_cancelled'     ], 10, 3 );
@@ -684,26 +688,48 @@ class LTMS_Core_Cron_Manager {
                     }
                     $args = $job['args'] ? json_decode( $job['args'], true ) : [];
                     do_action( $job['hook'], $args );
+                    $is_credit_note = in_array( $job['hook'], [ 'ltms_sync_alegra_credit_note', 'ltms_sync_siigo_credit_note' ], true );
+                    $completion = [ 'status' => 'completed', 'completed_at' => current_time( 'mysql' ) ];
+                    $formats    = [ '%s', '%s' ];
+                    if ( $is_credit_note ) {
+                        $completion['error_message'] = null;
+                        $formats[] = '%s';
+                    }
                     $wpdb->update(
                         $wpdb->prefix . 'lt_job_queue',
-                        [ 'status' => 'completed', 'completed_at' => current_time( 'mysql' ) ],
+                        $completion,
                         [ 'id' => (int) $job['id'] ],
-                        [ '%s', '%s' ],
+                        $formats,
                         [ '%d' ]
                     );
                 } catch ( \Throwable $inner ) {
                     $max = (int) $job['max_attempts'];
                     $att = (int) $job['attempts'] + 1;
+                    $is_credit_note = in_array( $job['hook'], [ 'ltms_sync_alegra_credit_note', 'ltms_sync_siigo_credit_note' ], true );
+                    $terminal = $is_credit_note && in_array( (int) $inner->getCode(), [ 400, 401, 403, 422 ], true );
+                    $retry = [
+                        'status'        => $terminal || $att >= $max ? 'failed' : 'pending',
+                        'error_message' => $inner->getMessage(),
+                    ];
+                    $formats = [ '%s', '%s' ];
+                    if ( $is_credit_note && 'pending' === $retry['status'] ) {
+                        $delays = [ 1 => 300, 2 => 900, 3 => 3600, 4 => 10800 ];
+                        $retry['scheduled_at'] = gmdate( 'Y-m-d H:i:s', current_time( 'timestamp' ) + ( $delays[ $att ] ?? 10800 ) );
+                        $formats[] = '%s';
+                    }
                     $wpdb->update(
                         $wpdb->prefix . 'lt_job_queue',
-                        [
-                            'status'        => $att >= $max ? 'failed' : 'pending',
-                            'error_message' => $inner->getMessage(),
-                        ],
+                        $retry,
                         [ 'id' => (int) $job['id'] ],
-                        [ '%s', '%s' ],
+                        $formats,
                         [ '%d' ]
                     );
+                    if ( $is_credit_note && 'failed' === $retry['status'] ) {
+                        LTMS_Core_Logger::critical(
+                            'CREDIT_NOTE_JOB_MANUAL_REVIEW',
+                            sprintf( 'Job #%d hook %s agotó reintentos o requiere decisión manual: %s', (int) $job['id'], $job['hook'], $inner->getMessage() )
+                        );
+                    }
                     error_log( 'LTMS Cron: job_queue hook=' . $job['hook'] . ' — ' . $inner->getMessage() );
                 }
             }
@@ -1368,6 +1394,89 @@ class LTMS_Core_Cron_Manager {
     }
 
     /**
+     * TRIB-CREDIT-NOTE-QUEUE-2026-12-11: productor único para notas Alegra/Siigo.
+     * La deduplicación es durable por proveedor+refund_id y nunca ejecuta HTTP
+     * síncrono desde woocommerce_order_refunded.
+     */
+    public static function enqueue_credit_note( string $provider, int $order_id, int $refund_id ): int {
+        global $wpdb;
+        if ( ! in_array( $provider, [ 'alegra', 'siigo' ], true ) || $order_id <= 0 || $refund_id <= 0 || ! function_exists( 'wc_get_order' ) ) {
+            return 0;
+        }
+        $refund = wc_get_order( $refund_id );
+        if ( ! $refund || ! is_callable( [ $refund, 'get_amount' ] ) || abs( (float) $refund->get_amount() ) <= 0.0 ) {
+            return 0;
+        }
+        $refund_date = current_time( 'Y-m-d' );
+        if ( is_callable( [ $refund, 'get_date_created' ] ) ) {
+            $date = $refund->get_date_created();
+            if ( $date && is_callable( [ $date, 'format' ] ) ) {
+                $refund_date = $date->format( 'Y-m-d' );
+            }
+        }
+
+        $hook      = 'ltms_sync_' . $provider . '_credit_note';
+        $lock_name = 'ltms_cn_enqueue_' . $provider . '_' . $refund_id;
+        $locked    = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 10)', $lock_name ) );
+        if ( (int) $locked !== 1 ) {
+            if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                LTMS_Core_Logger::critical( 'CREDIT_NOTE_ENQUEUE_LOCK_FAILED', sprintf( 'No se pudo encolar nota %s para refund #%d.', $provider, $refund_id ) );
+            }
+            return 0;
+        }
+        try {
+            $table = $wpdb->prefix . 'lt_job_queue';
+            $existing = (int) $wpdb->get_var( $wpdb->prepare(
+                "SELECT id FROM `{$table}`
+                 WHERE hook = %s AND JSON_UNQUOTE(JSON_EXTRACT(args, '$.refund_id')) = %d
+                 ORDER BY id ASC LIMIT 1",
+                $hook,
+                $refund_id
+            ) );
+            if ( $existing > 0 ) {
+                return $existing;
+            }
+            $args = [
+                'order_id'    => $order_id,
+                'refund_id'   => $refund_id,
+                'refund_date' => $refund_date,
+            ];
+            $inserted = $wpdb->insert(
+                $table,
+                [
+                    'hook'         => $hook,
+                    'args'         => wp_json_encode( $args ),
+                    'priority'     => 5,
+                    'status'       => 'pending',
+                    'attempts'     => 0,
+                    'max_attempts' => 5,
+                    'scheduled_at' => current_time( 'mysql' ),
+                ],
+                [ '%s', '%s', '%d', '%s', '%d', '%d', '%s' ]
+            );
+            if ( false === $inserted || 0 === $inserted ) {
+                if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                    LTMS_Core_Logger::critical(
+                        'CREDIT_NOTE_ENQUEUE_FAILED',
+                        sprintf( 'Falló INSERT de nota %s para pedido #%d refund #%d: %s', $provider, $order_id, $refund_id, $wpdb->last_error )
+                    );
+                }
+                return 0;
+            }
+            return (int) $wpdb->insert_id;
+        } finally {
+            $wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock_name ) );
+        }
+    }
+
+    public static function handle_alegra_credit_note( array $args ): void {
+        if ( ! class_exists( 'LTMS_Alegra_Sync' ) ) {
+            throw new \RuntimeException( 'LTMS_Alegra_Sync no está cargado.', 503 );
+        }
+        ( new \LTMS_Alegra_Sync() )->process_credit_note_job( $args );
+    }
+
+    /**
      * Procesa un job individual de sincronización de factura con Siigo.
      *
      * @param array $args Argumentos del job: order_id, retry_count.
@@ -1432,10 +1541,174 @@ class LTMS_Core_Cron_Manager {
     }
 
     /**
-     * Acciones al crear una nueva reserva (log + notificación inapp al vendedor).
+     * SIIGO-REFUND-2026-12-10: emite una nota de crédito por reembolso.
+     * Idempotencia por invoice+refund, sin duplicar parciales ni reintentos.
+     */
+    public static function handle_siigo_refund( int $order_id, int $refund_id ): void {
+        if ( LTMS_Core_Config::get( 'ltms_siigo_enabled', 'no' ) !== 'yes' ) {
+            return;
+        }
+        $order = wc_get_order( $order_id );
+        $refund = wc_get_order( $refund_id );
+        if ( ! $order instanceof \WC_Order || ! $refund instanceof \WC_Order_Refund || $order->get_meta( '_ltms_siigo_credit_note_' . $refund_id ) ) {
+            return;
+        }
+        $job_id = self::enqueue_credit_note( 'siigo', $order_id, $refund_id );
+        if ( $job_id <= 0 ) {
+            self::record_siigo_credit_note_error( $order, $refund_id, 'No se pudo encolar la nota de crédito.' );
+        }
+    }
+
+    /**
+     * Worker idempotente: factura ausente reintenta; un ID ya creado solo se
+     * reconcilia con GET y nunca vuelve a hacer POST.
+     */
+    public static function handle_siigo_credit_note( array $args ): void {
+        $order_id  = (int) ( $args['order_id'] ?? 0 );
+        $refund_id = (int) ( $args['refund_id'] ?? 0 );
+        $order     = wc_get_order( $order_id );
+        $refund    = wc_get_order( $refund_id );
+        if ( ! $order instanceof \WC_Order || ! $refund instanceof \WC_Order_Refund ) {
+            throw new \RuntimeException( 'Pedido o reembolso Siigo no encontrado.', 404 );
+        }
+        try {
+            $client = LTMS_Api_Factory::get( 'siigo' );
+            $note_id = (string) $order->get_meta( '_ltms_siigo_credit_note_' . $refund_id );
+            if ( '' !== $note_id ) {
+                $result = $client->get_credit_note( $note_id );
+            } else {
+                $snapshot_key = '_ltms_siigo_credit_note_invoice_id_' . $refund_id;
+                $invoice_id   = (string) $order->get_meta( $snapshot_key );
+                $current_invoice = (string) $order->get_meta( '_ltms_siigo_invoice_id' );
+                if ( '' === $invoice_id ) {
+                    $invoice_id = $current_invoice;
+                } elseif ( '' !== $current_invoice && ! hash_equals( $invoice_id, $current_invoice ) ) {
+                    throw new \RuntimeException( 'La factura Siigo cambió entre reintentos; conciliación manual.', 422 );
+                }
+                if ( '' === $invoice_id ) {
+                    throw new \RuntimeException( 'Factura Siigo aún no disponible para el reembolso.', 409 );
+                }
+                $order->update_meta_data( $snapshot_key, $invoice_id );
+                $order->save();
+                $payload = self::build_siigo_credit_note_payload( $refund, $order, $invoice_id, (string) ( $args['refund_date'] ?? '' ) );
+                $result  = $client->create_credit_note( $payload );
+                $note_id = (string) ( $result['id'] ?? '' );
+                if ( '' === $note_id ) {
+                    throw new \RuntimeException( 'Siigo respondió sin ID de nota de crédito.', 502 );
+                }
+                $order->update_meta_data( '_ltms_siigo_credit_note_' . $refund_id, $note_id );
+                $order->update_meta_data( '_ltms_siigo_credit_note_id', $note_id );
+                $order->save();
+            }
+
+            $number = trim( (string) ( $result['prefix'] ?? '' ) . (string) ( $result['number'] ?? '' ) );
+            if ( '' === $number && is_callable( [ $client, 'get_credit_note' ] ) ) {
+                $result = $client->get_credit_note( $note_id );
+                $number = trim( (string) ( $result['prefix'] ?? '' ) . (string) ( $result['number'] ?? '' ) );
+            }
+            if ( '' === $number ) {
+                throw new \RuntimeException( 'Nota Siigo creada pero su folio sigue pendiente de conciliación.', 409 );
+            }
+            $order->update_meta_data( '_ltms_siigo_credit_note_number_' . $refund_id, $number );
+            $order->update_meta_data( '_ltms_siigo_credit_note_date_' . $refund_id, (string) ( $args['refund_date'] ?? '' ) );
+            $order->delete_meta_data( '_ltms_siigo_credit_note_failed_' . $refund_id );
+            $order->delete_meta_data( '_ltms_siigo_credit_note_error_' . $refund_id );
+            if ( class_exists( 'LTMS_Business_Refund_Reversal' ) && ! \LTMS_Business_Refund_Reversal::attach_credit_note_reference( $order_id, $refund_id, 'siigo', $note_id, $number ) ) {
+                throw new \RuntimeException( 'No se pudo vincular la nota Siigo con el ajuste fiscal local.', 409 );
+            }
+            $order->add_order_note( sprintf( __( 'Nota de crédito Siigo #%s creada para reembolso #%d', 'ltms' ), $number, $refund_id ) );
+            $order->save();
+            LTMS_Core_Logger::info( 'SIIGO_CREDIT_NOTE_CREATED', sprintf( 'Pedido #%d: nota crédito %s (%s) para reembolso #%d', $order_id, $note_id, $number, $refund_id ) );
+        } catch ( \Throwable $e ) {
+            self::record_siigo_credit_note_error( $order, $refund_id, $e->getMessage() );
+            throw $e;
+        }
+    }
+
+    private static function record_siigo_credit_note_error( $order, int $refund_id, string $message ): void {
+        $order->update_meta_data( '_ltms_siigo_credit_note_failed_' . $refund_id, 1 );
+        $order->update_meta_data( '_ltms_siigo_credit_note_error_' . $refund_id, $message );
+        $order->save();
+        if ( class_exists( 'LTMS_Core_Logger' ) ) {
+            LTMS_Core_Logger::error( 'SIIGO_CREDIT_NOTE_FAILED', sprintf( 'Reembolso #%d: %s', $refund_id, $message ) );
+        }
+    }
+
+    /**
+     * SIIGO-REFUND-2026-12-10: payload real del reembolso, no de la comisión.
+     * Conserva SKU e impuestos de la línea original y la fecha histórica.
+     */
+    public static function build_siigo_credit_note_payload( \WC_Order_Refund $refund, \WC_Order $order, $invoice_id, string $refund_date = '' ): array {
+        $items = [];
+        $original_by_id = [];
+        $original_by_product = [];
+        foreach ( $order->get_items() as $original_item ) {
+            $original_by_id[ (int) $original_item->get_id() ] = $original_item;
+            $original_by_product[ (int) $original_item->get_product_id() ][] = $original_item;
+        }
+        foreach ( $refund->get_items() as $item ) {
+            $qty    = abs( (int) $item->get_quantity() );
+            $amount = abs( (float) ( is_callable( [ $item, 'get_total' ] ) ? $item->get_total() : $item->get_subtotal() ) );
+            $tax    = is_callable( [ $item, 'get_total_tax' ] ) ? abs( (float) $item->get_total_tax() ) : 0.0;
+            if ( $amount <= 0.0 && $tax > 0.0 ) {
+                throw new \RuntimeException( 'Reembolso solo de impuestos no representable sin base; revisión manual.', 422 );
+            }
+            if ( $qty <= 0 || $amount <= 0.0 ) {
+                continue;
+            }
+            $original = null;
+            $original_id = is_callable( [ $item, 'get_meta' ] ) ? (int) $item->get_meta( '_refunded_item_id' ) : 0;
+            if ( $original_id > 0 && isset( $original_by_id[ $original_id ] ) ) {
+                $original = $original_by_id[ $original_id ];
+            } elseif ( count( $original_by_product[ (int) $item->get_product_id() ] ?? [] ) === 1 ) {
+                $original = $original_by_product[ (int) $item->get_product_id() ][0];
+            }
+            if ( $original && is_callable( [ $original, 'get_total_tax' ] ) && (float) $original->get_total() > 0.0 ) {
+                $expected_tax = abs( (float) $original->get_total_tax() ) * ( $amount / abs( (float) $original->get_total() ) );
+                if ( abs( $expected_tax - $tax ) > 0.02 ) {
+                    throw new \RuntimeException( 'El impuesto reembolsado no coincide con la línea original; revisión manual.', 422 );
+                }
+            }
+            $product = $original && is_callable( [ $original, 'get_product' ] ) ? $original->get_product() : null;
+            $sku = $product && is_callable( [ $product, 'get_sku' ] ) ? (string) $product->get_sku() : '';
+            $product_id = $original ? (int) $original->get_product_id() : (int) $item->get_product_id();
+            $items[] = [
+                'code'        => $sku !== '' ? $sku : 'LTMS-PROD-' . $product_id,
+                'description' => substr( $item->get_name() ?: __( 'Producto devuelto', 'ltms' ), 0, 80 ),
+                'quantity'    => $qty,
+                'price'       => round( $amount / $qty, 2 ),
+                'discount'    => 0,
+                'taxes'       => \LTMS_Api_Siigo::resolve_item_tax_ids( (string) get_post_meta( $product_id, '_ltms_product_type', true ) ),
+            ];
+        }
+        if ( $items === [] ) {
+            $items[] = [
+                'code'        => 'REFUND-ORDER',
+                'description' => sprintf( __( 'Reembolso pedido #%d', 'ltms' ), $order->get_id() ),
+                'quantity'    => 1,
+                'price'       => abs( (float) $refund->get_amount() ),
+                'discount'    => 0,
+                'taxes'       => [],
+            ];
+        }
+        if ( '' === $refund_date && is_callable( [ $refund, 'get_date_created' ] ) ) {
+            $date = $refund->get_date_created();
+            $refund_date = $date && is_callable( [ $date, 'format' ] ) ? $date->format( 'Y-m-d' ) : '';
+        }
+        return [
+            'invoice'      => [ 'id' => (string) $invoice_id ],
+            'refund_id'    => $refund->get_id(),
+            'date'         => $refund_date !== '' ? $refund_date : current_time( 'Y-m-d' ),
+            'items'        => $items,
+            'observations' => sprintf( __( 'Reembolso WC #%d — %s', 'ltms' ), $refund->get_id(), $refund->get_reason() ?: __( 'Sin motivo especificado', 'ltms' ) ),
+        ];
+    }
+
+    /**
+     * Acciones al crear una nueva reserva (log + notificación inapp del vendedor).
      *
      * @param int   $booking_id ID de la reserva.
-     * @param array $data       Datos de la reserva (product_id, vendor_id, customer_id, etc.).
+     * @param array $data Datos de la reserva (product_id, vendor_id, customer_id, etc.).
      */
     public static function handle_booking_created( int $booking_id, array $data ): void {
         LTMS_Core_Logger::info(

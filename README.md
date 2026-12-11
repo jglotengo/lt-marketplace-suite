@@ -37,14 +37,14 @@ LT Marketplace Suite (LTMS) transforms WooCommerce into a full-featured enterpri
 
 ---
 
-## v2.9.454 Current Status (2026-12-09)
+## v2.9.454 Current Status (2026-12-11)
 
-- **Deployed:** `e6a38619` on `origin/main` and SiteGround; includes `970c6001`, `403fabad`, `04473885`, `c21eab7f` and the retention-log migration (DB 2.9.21). Code working tree was clean at deployment; documentation v40 is synchronized separately in the working tree.
-- **Tests:** local **5,854 / 13,796 assertions / 3 skipped**; SiteGround **5,854 / 13,788 assertions / 3 skipped**.
-- **Public UX:** centered responsive shop, 44px controls, clean public categories across home/catbar/shop/header, resilient vendor banner and brand-consistent registration; build 50/50 JS + 28/28 CSS and wizard 8/8.
-- **Dropi/privacy:** real WooCommerce `update_meta_data()` and schema-aligned retention/erasure/export using `reference`, `notes` and `message`; six regressions. Real refresh: 102 products, 11 updates, 1 draft and `errores: []`.
-- **Retention log:** additive/resumable `swept_at` migration with backfill and index; column/default/index and a real cron insert verified with rollback. Four additional regressions.
-- **Evidence:** `QA_REPORT.md` §0.42-0.44, `CHANGELOG.md` 2026-12-09, lessons #261-266 and checkpoint v40.
+- **Baseline:** `main`/`origin/main` at `3bd29828`. TRIB-REFUND-LINE-TAX-2026-12-11 is only in the working tree: no commit, push, deploy or SSH validation.
+- **Tests:** local **5,907 / 14,026 assertions / 3 skipped**. SiteGround validation remains pending for TRIB-E2E and the refund/credit-note cycle.
+- **Partial refunds:** per-line net/tax adjustments, recovery of missed partials, exact final remainders, original-status guards and refund-date recognition. Explicit global fallback only for unresolved/global refunds.
+- **Alegra/Siigo:** durable queued credit notes with per-refund idempotency, backoff, invoice snapshots and GET-only reconciliation after creation. UUIDs, folios and internal adjustment links are preserved; no sandbox calls have been made.
+- **Before deploy:** provider sandbox, MySQL/WP integration, E2E CO/MX and SiteGround checks are still required. US/EU/BR cross-border remains a separate normative backlog.
+- **Evidence:** `QA_REPORT.md` §0.47 (current) and §0.45 (original tax audit), `CHANGELOG.md` 2026-12-11.
 
 ---
 

@@ -67,7 +67,7 @@ class LTMS_Admin_SAT_Report {
             'total_aranceles'      => $data['totals']['aranceles'],
             'total_net_to_vendors' => $data['totals']['net_to_vendors'],
             'vendor_count'         => count( $data['by_vendor'] ),
-            'transaction_count'    => count( $data['transactions'] ),
+            'transaction_count'    => $this->count_original_transactions( $data['transactions'] ),
             'by_vendor'            => $data['by_vendor'],
             'download_token'       => $this->store_report_data( $data, 'sat_art30b_' . $period ),
         ] );
@@ -102,6 +102,7 @@ class LTMS_Admin_SAT_Report {
             $wpdb->prepare(
                 "SELECT
                     c.id,
+                    c.type,
                     c.order_id,
                     c.vendor_id,
                     c.gross_amount,
@@ -204,7 +205,9 @@ class LTMS_Admin_SAT_Report {
                 ];
             }
 
-            $by_vendor[ $vid ]['transactions']++;
+            if ( ( $row['type'] ?? 'commission' ) !== 'refund_adjustment' ) {
+                $by_vendor[ $vid ]['transactions']++;
+            }
             $by_vendor[ $vid ]['gross']        += $row['gross_amount'];
             $by_vendor[ $vid ]['iva']          += $row['iva_amount'];
             $by_vendor[ $vid ]['isr_retenido'] += $row['isr_amount'];
@@ -320,7 +323,7 @@ class LTMS_Admin_SAT_Report {
             'total_iva'             => $data['totals']['iva'],
             'total_net_to_vendors'  => $data['totals']['net_to_vendors'],
             'vendor_count'          => count( $data['by_vendor'] ),
-            'transaction_count'     => count( $data['transactions'] ),
+            'transaction_count'     => $this->count_original_transactions( $data['transactions'] ),
             'by_vendor'             => $data['by_vendor'],
             'download_token'        => $this->store_report_data( $data, 'dian_exogena_' . $year . ( $month ? "_m{$month}" : '' ) ),
         ] );
@@ -362,6 +365,7 @@ class LTMS_Admin_SAT_Report {
             $wpdb->prepare(
                 "SELECT
                     c.id,
+                    c.type,
                     c.order_id,
                     c.vendor_id,
                     c.gross_amount,
@@ -453,7 +457,9 @@ class LTMS_Admin_SAT_Report {
                 ];
             }
 
-            $by_vendor[ $vid ]['transactions']++;
+            if ( ( $row['type'] ?? 'commission' ) !== 'refund_adjustment' ) {
+                $by_vendor[ $vid ]['transactions']++;
+            }
             $by_vendor[ $vid ]['gross']        += $row['gross_amount'];
             $by_vendor[ $vid ]['platform_fee'] += $row['platform_fee'];
             $by_vendor[ $vid ]['iva']          += $row['iva_amount'];
@@ -587,6 +593,13 @@ class LTMS_Admin_SAT_Report {
             'total_vendors' => count( array_unique( $vendors ) ),
             'records'       => $rows,
         ];
+    }
+
+    /**
+     * TRIB-REFUND-ADJUSTMENT-2026-12-10: las contrapartidas concilian, no son ventas nuevas.
+     */
+    private function count_original_transactions( array $rows ): int {
+        return count( array_filter( $rows, static fn( array $row ): bool => ( $row['type'] ?? 'commission' ) !== 'refund_adjustment' ) );
     }
 
     /**

@@ -155,7 +155,7 @@ final class LTMS_Business_Refund_Reversal {
 				$wallet_handled = self::reverse_wallet_for_vendor( $vendor_id, $order_id, $refund_id, $rev_amount );
 			}
 
-			self::reverse_commission_rows( $vendor_id, $order_id, $is_full, $refund_id, $vendor_ratio );
+			$commission_handled = self::reverse_commission_rows( $vendor_id, $order_id, $is_full, $refund_id, $vendor_ratio );
 
 			if ( $rev_amount > 0.0 ) {
 				$reversed[] = [
@@ -163,6 +163,7 @@ final class LTMS_Business_Refund_Reversal {
 					'amount'    => $rev_amount,
 					'ratio'     => $vendor_ratio,
 					'wallet'    => $wallet_handled,
+					'commission'=> $commission_handled,
 				];
 			}
 		}
@@ -262,20 +263,76 @@ final class LTMS_Business_Refund_Reversal {
 	 * @return array<int,float>
 	 */
 	private static function resolve_vendor_refund_ratios( $order, $refund, array $vendors, float $fallback_ratio ): array {
-		$ratios = [];
+		$allocations = self::resolve_vendor_refund_allocations( $order, $refund, $vendors, $fallback_ratio );
+		$ratios      = [];
+		foreach ( $allocations as $vendor_id => $allocation ) {
+			$ratios[ $vendor_id ] = (float) $allocation['ratio'];
+		}
+		return $ratios;
+	}
+
+	/**
+	 * TRIB-REFUND-LINE-TAX-2026-12-11: neto e impuesto reales por línea.
+	 * El fallback global solo aplica a refunds sin líneas o cuya línea original
+	 * no pueda resolverse de forma inequívoca.
+	 *
+	 * @return array<int,array{ratio:float,gross:float,tax:?float,basis:string,lines:array<int,array<string,mixed>>}>
+	 */
+	private static function resolve_vendor_refund_allocations( $order, $refund, array $vendors, float $fallback_ratio ): array {
+		$allocations = [];
 		foreach ( $vendors as $vendor ) {
-			$ratios[ (int) $vendor['vendor_id'] ] = $fallback_ratio;
+			$vendor_id = (int) $vendor['vendor_id'];
+			$gross     = max( 0.0, (float) ( $vendor['gross_amount'] ?? 0.0 ) );
+			$allocations[ $vendor_id ] = [
+				'ratio' => $fallback_ratio,
+				'gross' => $gross * $fallback_ratio,
+				'tax'   => null,
+				'basis' => 'global_fallback',
+				'lines' => [],
+			];
 		}
 
-		$known_vendors = array_fill_keys( array_keys( $ratios ), true );
+		$order_items_by_id      = [];
+		$order_items_by_product = [];
+		foreach ( $order->get_items() as $order_item ) {
+			$item_id    = is_callable( [ $order_item, 'get_id' ] ) ? (int) $order_item->get_id() : 0;
+			$product_id = (int) $order_item->get_product_id();
+			if ( $item_id > 0 ) {
+				$order_items_by_id[ $item_id ] = $order_item;
+			}
+			$order_items_by_product[ $product_id ][] = $order_item;
+		}
+
+		$known_vendors = array_fill_keys( array_keys( $allocations ), true );
 		$refunded      = [];
 		$unresolved    = false;
+		$tax_known     = true;
 		foreach ( $refund->get_items() as $item ) {
 			$amount = abs( (float) $item->get_total() );
-			if ( $amount <= 0.0 ) {
+			$tax    = self::get_refund_item_tax_total( $item );
+			if ( $amount <= 0.0 && ( $tax ?? 0.0 ) <= 0.0 ) {
 				continue;
 			}
-			$product_id = (int) $item->get_product_id();
+			if ( null === $tax ) {
+				$tax_known = false;
+			}
+
+			$original_item = null;
+			$original_id   = is_callable( [ $item, 'get_meta' ] ) ? (int) $item->get_meta( '_refunded_item_id' ) : 0;
+			if ( $original_id > 0 && isset( $order_items_by_id[ $original_id ] ) ) {
+				$original_item = $order_items_by_id[ $original_id ];
+			} else {
+				$product_id = (int) $item->get_product_id();
+				if ( count( $order_items_by_product[ $product_id ] ?? [] ) === 1 ) {
+					$original_item = $order_items_by_product[ $product_id ][0];
+				}
+			}
+			if ( ! $original_item ) {
+				$unresolved = true;
+				break;
+			}
+
+			$product_id = (int) $original_item->get_product_id();
 			$vendor_id  = (int) get_post_meta( $product_id, '_ltms_vendor_id', true );
 			if ( $vendor_id <= 0 ) {
 				$vendor_id = (int) get_post_field( 'post_author', $product_id );
@@ -284,46 +341,81 @@ final class LTMS_Business_Refund_Reversal {
 				$unresolved = true;
 				break;
 			}
-			$refunded[ $vendor_id ] = ( $refunded[ $vendor_id ] ?? 0.0 ) + $amount;
+			if ( ! isset( $refunded[ $vendor_id ] ) ) {
+				$refunded[ $vendor_id ] = [ 'gross' => 0.0, 'tax' => 0.0, 'lines' => [] ];
+			}
+			$refunded[ $vendor_id ]['gross'] += $amount;
+			$refunded[ $vendor_id ]['tax']   += (float) ( $tax ?? 0.0 );
+			$refunded[ $vendor_id ]['lines'][] = [
+				'refund_item_id'  => is_callable( [ $item, 'get_id' ] ) ? (int) $item->get_id() : 0,
+				'order_item_id'   => $original_id,
+				'product_id'      => $product_id,
+				'gross'           => $amount,
+				'tax'             => $tax,
+				'original_gross'  => abs( (float) $original_item->get_total() ),
+				'original_item'   => $original_item,
+			];
 		}
 
 		if ( $unresolved ) {
 			if ( class_exists( 'LTMS_Core_Logger' ) ) {
 				LTMS_Core_Logger::critical(
 					'REFUND_ITEM_VENDOR_UNRESOLVED',
-					'No se pudo asignar una línea del reembolso a un vendor del split; se usa prorrateo global conservador.'
+					'No se pudo asignar una línea del reembolso a su línea original/vendor; se usa fallback global explícito.'
 				);
 			}
-			return $ratios;
+			return $allocations;
 		}
-
 		if ( empty( $refunded ) ) {
-			return $ratios;
+			return $allocations;
 		}
 
-		foreach ( $ratios as $vendor_id => $_ ) {
-			$ratios[ $vendor_id ] = 0.0;
+		foreach ( $allocations as &$allocation ) {
+			$allocation['ratio'] = 0.0;
+			$allocation['gross'] = 0.0;
+			$allocation['basis'] = 'line_tax';
 		}
+		unset( $allocation );
 		foreach ( $vendors as $vendor ) {
 			$vendor_id = (int) $vendor['vendor_id'];
-			$gross     = (float) ( $vendor['gross_amount'] ?? 0.0 );
 			if ( ! isset( $refunded[ $vendor_id ] ) ) {
 				continue;
 			}
+			$gross = max( 0.0, (float) ( $vendor['gross_amount'] ?? 0.0 ) );
 			if ( $gross <= 0.0 ) {
 				if ( class_exists( 'LTMS_Core_Logger' ) ) {
 					LTMS_Core_Logger::critical(
 						'REFUND_VENDOR_GROSS_MISSING',
-						sprintf( 'Vendor #%d tiene líneas reembolsadas pero gross_amount=0; se usa ratio global para ese vendor.', $vendor_id )
+						sprintf( 'Vendor #%d tiene líneas reembolsadas pero gross_amount=0; se usa fallback global para ese vendor.', $vendor_id )
 					);
 				}
-				$ratios[ $vendor_id ] = $fallback_ratio;
 				continue;
 			}
-			$ratios[ $vendor_id ] = min( 1.0, $refunded[ $vendor_id ] / $gross );
+			$allocations[ $vendor_id ] = [
+				'ratio' => min( 1.0, $refunded[ $vendor_id ]['gross'] / $gross ),
+				'gross' => $refunded[ $vendor_id ]['gross'],
+				'tax'   => $tax_known ? $refunded[ $vendor_id ]['tax'] : null,
+				'basis' => 'line_tax',
+				'lines' => $refunded[ $vendor_id ]['lines'],
+			];
 		}
 
-		return $ratios;
+		return $allocations;
+	}
+
+	private static function get_refund_item_tax_total( $item ): ?float {
+		if ( is_callable( [ $item, 'get_total_tax' ] ) ) {
+			return abs( (float) $item->get_total_tax() );
+		}
+		if ( ! is_callable( [ $item, 'get_taxes' ] ) ) {
+			return null;
+		}
+		$taxes = $item->get_taxes();
+		$total = 0.0;
+		foreach ( (array) ( $taxes['total'] ?? [] ) as $amount ) {
+			$total += abs( (float) $amount );
+		}
+		return $total;
 	}
 
 	/**
@@ -672,53 +764,412 @@ final class LTMS_Business_Refund_Reversal {
 	 * @param float $ratio      Fracción reembolsada.
 	 * @return void
 	 */
-	public static function reverse_commission_rows( int $vendor_id, int $order_id, bool $is_full, int $refund_id, float $ratio ): void {
+	public static function reverse_commission_rows( int $vendor_id, int $order_id, bool $is_full, int $refund_id, float $ratio ): bool {
+		$order  = wc_get_order( $order_id );
+		$refund = wc_get_order( $refund_id );
+		if ( ! $order || ! $refund ) {
+			return false;
+		}
+		$vendors = self::resolve_vendors( $order );
+		$known_vendor = array_filter(
+			$vendors,
+			static fn( array $vendor ): bool => (int) $vendor['vendor_id'] === $vendor_id
+		);
+		if ( empty( $vendors ) || empty( $known_vendor ) ) {
+			return false;
+		}
+
+		$refunds = is_callable( [ $order, 'get_refunds' ] ) ? $order->get_refunds() : [];
+		if ( empty( $refunds ) ) {
+			$refunds = [ $refund ];
+		}
+		$order_total     = max( 0.0, (float) $order->get_total() );
+		$cumulative_ratio = 0.0;
+		foreach ( $refunds as $historical_refund ) {
+			if ( is_numeric( $historical_refund ) ) {
+				$historical_refund = wc_get_order( (int) $historical_refund );
+			}
+			if ( ! $historical_refund || ! is_callable( [ $historical_refund, 'get_amount' ] ) ) {
+				continue;
+			}
+			$historical_id = (int) $historical_refund->get_id();
+			$amount        = abs( (float) $historical_refund->get_amount() );
+			$fallback      = $order_total > 0.0 ? min( 1.0, $amount / $order_total ) : 0.0;
+			$allocations   = self::resolve_vendor_refund_allocations( $order, $historical_refund, $vendors, $fallback );
+			$allocation    = $allocations[ $vendor_id ] ?? null;
+			if ( ! $allocation ) {
+				continue;
+			}
+			$cumulative_ratio += (float) $allocation['ratio'];
+			if ( (float) $allocation['ratio'] <= 0.0 && (float) $allocation['gross'] <= 0.0 && (float) ( $allocation['tax'] ?? 0.0 ) <= 0.0 ) {
+				continue;
+			}
+			$vendor_full = $cumulative_ratio >= 0.999 || ( $is_full && $historical_id === $refund_id );
+			if ( ! self::insert_refund_adjustment( $vendor_id, $order_id, $historical_id, $allocation, $vendor_full, $historical_refund, $order ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * TRIB-REFUND-ADJUSTMENT-2026-12-10: contrapartida negativa inmutable e
+	 * idempotente por (order_id, vendor_id, refund_id). Nunca reescribe la venta.
+	 * TRIB-REFUND-LINE-TAX-2026-12-11: usa línea/impuesto y fecha del refund.
+	 */
+	private static function insert_refund_adjustment( int $vendor_id, int $order_id, int $refund_id, array $allocation, bool $is_final, $refund, $order ): bool {
 		global $wpdb;
 
-		if ( ! $is_full ) {
-			// Reembolso parcial que NO completa el 100% acumulado (docblock de
-			// la clase): las filas de comisión siguen vigentes por ahora.
-			if ( class_exists( 'LTMS_Core_Logger' ) ) {
-				LTMS_Core_Logger::info(
-					'REFUND_PARTIAL_NO_COMMISSION_REVERSAL',
-					sprintf(
-						'Reembolso #%d pedido #%d vendor #%d: parcial (%.2f%%) — filas de comisión sin revertir (fase 2).',
-						$refund_id,
-						$order_id,
-						$vendor_id,
-						$ratio * 100
-					)
-				);
-			}
-			return;
+		if ( (float) $allocation['ratio'] <= 0.0 && (float) $allocation['gross'] <= 0.0 && (float) ( $allocation['tax'] ?? 0.0 ) <= 0.0 ) {
+			return true;
 		}
 
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$updated = $wpdb->query(
-			$wpdb->prepare(
-				"UPDATE `{$wpdb->prefix}lt_commissions`
-				 SET status = 'reversed', notes = CONCAT( COALESCE( notes, '' ), %s )
-				 WHERE order_id = %d AND vendor_id = %d AND status NOT IN ( 'reversed' )",
-				sprintf( ' | reversed by refund #%d (POST-01)', $refund_id ),
-				$order_id,
-				$vendor_id
-			)
-		);
-
-		if ( false === $updated ) {
+		$lock_name = sprintf( 'ltms_refund_comm_%d_%d', $order_id, $vendor_id );
+		$locked    = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 10)', $lock_name ) );
+		if ( (int) $locked !== 1 ) {
 			if ( class_exists( 'LTMS_Core_Logger' ) ) {
 				LTMS_Core_Logger::critical(
-					'REFUND_COMMISSION_REVERSAL_FAILED',
+					'REFUND_ADJUSTMENT_LOCK_FAILED',
+					sprintf( 'No se pudo bloquear ajuste fiscal refund #%d pedido #%d vendor #%d.', $refund_id, $order_id, $vendor_id )
+				);
+			}
+			return false;
+		}
+
+		try {
+			$table = $wpdb->prefix . 'lt_commissions';
+			$existing = (int) $wpdb->get_var( $wpdb->prepare(
+				"SELECT id FROM `{$table}`
+				 WHERE order_id = %d AND vendor_id = %d AND type = 'refund_adjustment'
+				   AND JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.refund_id')) = %d LIMIT 1",
+				$order_id,
+				$vendor_id,
+				$refund_id
+			) );
+			if ( $existing > 0 ) {
+				return true;
+			}
+
+			$original = $wpdb->get_row( $wpdb->prepare(
+				"SELECT * FROM `{$table}`
+				 WHERE order_id = %d AND vendor_id = %d AND type != 'refund_adjustment'
+				 ORDER BY id ASC LIMIT 1",
+				$order_id,
+				$vendor_id
+			) );
+			if ( ! $original ) {
+				if ( class_exists( 'LTMS_Core_Logger' ) ) {
+					LTMS_Core_Logger::critical(
+						'REFUND_ADJUSTMENT_ORIGINAL_MISSING',
+						sprintf( 'No hay comisión original para ajustar refund #%d pedido #%d vendor #%d.', $refund_id, $order_id, $vendor_id )
+					);
+				}
+				return false;
+			}
+
+			$original_status = (string) ( $original->status ?? '' );
+			if ( ! in_array( $original_status, [ 'paid', 'approved' ], true ) ) {
+				if ( class_exists( 'LTMS_Core_Logger' ) ) {
+					LTMS_Core_Logger::critical(
+						'REFUND_ADJUSTMENT_ORIGINAL_NOT_SETTLED',
+						sprintf( 'Comisión original #%d en estado %s; no se crea un negativo desparejado para refund #%d.', (int) $original->id, $original_status, $refund_id )
+					);
+				}
+				return false;
+			}
+
+			$amounts = self::calculate_refund_adjustment_amounts( $original, $allocation );
+			if ( $is_final ) {
+				$amounts = self::apply_refund_adjustment_remainders( $original, $order_id, $vendor_id, $refund_id, $amounts );
+			}
+			$refund_date = self::get_refund_datetime( $refund );
+			$fields = [
+				'order_id'         => [ $order_id, '%d' ],
+				'vendor_id'        => [ $vendor_id, '%d' ],
+				'type'             => [ 'refund_adjustment', '%s' ],
+				'gross_amount'     => [ -$amounts['gross_amount'], '%f' ],
+				'commission_rate'  => [ 0.0, '%f' ],
+				'commission_amount'=> [ -$amounts['commission_amount'], '%f' ],
+				'vendor_amount'    => [ -$amounts['vendor_amount'], '%f' ],
+				'tax_withholding'  => [ -$amounts['tax_withholding'], '%f' ],
+				'iva_amount'       => [ -$amounts['iva_amount'], '%f' ],
+				'currency'         => [ (string) $original->currency, '%s' ],
+				'country_code'     => [ (string) $original->country_code, '%s' ],
+				'status'           => [ $original_status, '%s' ],
+				'strategy_applied' => [ 'refund_adjustment', '%s' ],
+				'notes'            => [ sprintf( 'refund_adjustment:%d:vendor:%d:original:%d', $refund_id, $vendor_id, (int) $original->id ), '%s' ],
+				'metadata'         => [ wp_json_encode( [
+					'refund_id'              => $refund_id,
+					'original_commission_id' => (int) $original->id,
+					'ratio'                  => (float) $allocation['ratio'],
+					'refunded_tax'           => $allocation['tax'],
+					'basis'                  => (string) $allocation['basis'],
+					'refund_item_ids'        => array_values( array_filter( array_column( $allocation['lines'], 'refund_item_id' ) ) ),
+					'refund_date'            => $refund_date,
+					'adjustment_for'         => 'refund',
+				] ), '%s' ],
+				'created_at'       => [ $refund_date, '%s' ],
+				'updated_at'       => [ $refund_date, '%s' ],
+			];
+
+			$copy_fields = [
+				'order_item_id' => '%d', 'product_id' => '%d',
+				'service_type' => '%s', 'payment_method' => '%s',
+				'payment_method_buyer' => '%s', 'payment_method_vendor' => '%s', 'payment_method_platform' => '%s',
+				'rfc_cliente' => '%s', 'customer_rfc' => '%s',
+				'vendor_rfc' => '%s', 'vendor_curp' => '%s', 'vendor_clabe' => '%s',
+				'vendor_nit' => '%s', 'vendor_regime' => '%s', 'vendor_ciiu' => '%s', 'vendor_municipality' => '%s',
+				'is_import' => '%d', 'is_hospedaje' => '%d', 'property_address_mx' => '%s',
+			];
+			foreach ( $copy_fields as $field => $format ) {
+				if ( property_exists( $original, $field ) ) {
+					$fields[ $field ] = [ $original->$field, $format ];
+				}
+			}
+
+			foreach ( [ 'iva_retenido', 'ieps_retenido', 'aranceles_amount' ] as $field ) {
+				if ( property_exists( $original, $field ) ) {
+					$fields[ $field ] = [ -$amounts[ $field ], '%f' ];
+				}
+			}
+
+			// El UUID de una nota nueva nunca copia el UUID de la factura original.
+			$fields['cfdi_folio']     = [ '', '%s' ];
+			$fields['sat_cfdi_folio'] = [ '', '%s' ];
+
+			$per_tax = [
+				'retefuente_amount'  => -$amounts['retefuente_amount'],
+				'retefuente_rate'    => 0.0,
+				'reteiva_amount'     => -$amounts['reteiva_amount'],
+				'reteiva_rate'       => 0.0,
+				'reteica_amount'     => -$amounts['reteica_amount'],
+				'reteica_rate'       => 0.0,
+				'isr_amount'         => -$amounts['isr_amount'],
+				'isr_rate'           => 0.0,
+				'ieps_amount'        => -$amounts['ieps_amount'],
+				'ieps_rate'          => 0.0,
+				'impoconsumo_amount' => -$amounts['impoconsumo_amount'],
+			];
+			$available = class_exists( 'LTMS_Business_Order_Split' )
+				? LTMS_Business_Order_Split::available_per_tax_columns()
+				: array_fill_keys( array_keys( $per_tax ), true );
+			foreach ( array_intersect_key( $per_tax, $available ) as $field => $value ) {
+				$fields[ $field ] = [ $value, '%f' ];
+			}
+
+			$data = [];
+			$formats = [];
+			foreach ( $fields as $field => [ $value, $format ] ) {
+				$data[ $field ] = $value;
+				$formats[] = $format;
+			}
+
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$inserted = $wpdb->insert( $table, $data, $formats );
+			if ( $inserted === false ) {
+				if ( class_exists( 'LTMS_Core_Logger' ) ) {
+					LTMS_Core_Logger::critical(
+						'REFUND_ADJUSTMENT_INSERT_FAILED',
+						sprintf( 'No se pudo insertar ajuste refund #%d pedido #%d vendor #%d: %s', $refund_id, $order_id, $vendor_id, $wpdb->last_error )
+					);
+				}
+				return false;
+			}
+
+			if ( class_exists( 'LTMS_Core_Logger' ) ) {
+				LTMS_Core_Logger::info(
+					'REFUND_ADJUSTMENT_RECORDED',
 					sprintf(
-						'Reembolso #%d pedido #%d vendor #%d: UPDATE de lt_commissions falló (last_error=%s). Los reportes SAT/DIAN seguirán contando esta comisión.',
+						'Reembolso #%d pedido #%d vendor #%d: contrapartida %+.2f (ratio %.6f), original #%d.',
 						$refund_id,
 						$order_id,
 						$vendor_id,
-						$wpdb->last_error
-					)
+						$data['gross_amount'],
+						(float) $allocation['ratio'],
+						(int) $original->id
+					),
+					[ 'order_id' => $order_id, 'refund_id' => $refund_id, 'vendor_id' => $vendor_id, 'original_id' => (int) $original->id, 'ratio' => (float) $allocation['ratio'], 'basis' => (string) $allocation['basis'] ]
 				);
 			}
+			return true;
+		} finally {
+			$wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock_name ) );
 		}
+	}
+
+	/**
+	 * Calcula montos positivos; el INSERT los convierte en contrapartidas.
+	 * Retenciones/vendor_net siguen el neto real de cada línea. Los impuestos
+	 * indirectos usan el total efectivamente devuelto y su composición original.
+	 */
+	private static function calculate_refund_adjustment_amounts( $original, array $allocation ): array {
+		$fields = [
+			'gross_amount', 'commission_amount', 'vendor_amount', 'tax_withholding',
+			'iva_amount', 'ieps_amount', 'impoconsumo_amount', 'iva_retenido',
+			'ieps_retenido', 'aranceles_amount', 'retefuente_amount',
+			'reteiva_amount', 'reteica_amount', 'isr_amount',
+		];
+		$original_gross = max( 0.0, (float) ( $original->gross_amount ?? 0.0 ) );
+		$gross          = 'global_fallback' === $allocation['basis'] && (float) $allocation['gross'] <= 0.0
+			? $original_gross * (float) $allocation['ratio']
+			: min( $original_gross, max( 0.0, (float) $allocation['gross'] ) );
+		$ratio          = $original_gross > 0.0
+			? min( 1.0, $gross / $original_gross )
+			: min( 1.0, max( 0.0, (float) $allocation['ratio'] ) );
+		$amounts        = [];
+		foreach ( $fields as $field ) {
+			$amounts[ $field ] = round( max( 0.0, (float) ( $original->$field ?? 0.0 ) ) * $ratio, 2 );
+		}
+		$amounts['gross_amount'] = round( $gross, 2 );
+
+		if ( 'line_tax' === $allocation['basis'] && null !== $allocation['tax'] ) {
+			$customer_taxes = self::calculate_refund_customer_tax_amounts( $original, $allocation );
+			foreach ( [ 'iva_amount', 'ieps_amount', 'impoconsumo_amount' ] as $field ) {
+				$amounts[ $field ] = $customer_taxes[ $field ];
+			}
+		}
+		return $amounts;
+	}
+
+	private static function calculate_refund_customer_tax_amounts( $original, array $allocation ): array {
+		$amounts = [ 'iva_amount' => 0.0, 'ieps_amount' => 0.0, 'impoconsumo_amount' => 0.0 ];
+		$metadata = json_decode( (string) ( $original->metadata ?? '{}' ), true );
+		$per_item = [];
+		foreach ( (array) ( $metadata['per_item'] ?? [] ) as $entry ) {
+			$product_id = (int) ( $entry['product_id'] ?? 0 );
+			if ( $product_id > 0 && isset( $entry['breakdown'] ) && is_array( $entry['breakdown'] ) ) {
+				$per_item[ $product_id ] = $entry['breakdown'];
+			}
+		}
+		$original_gross = max( 0.0, (float) ( $original->gross_amount ?? 0.0 ) );
+		foreach ( $allocation['lines'] as $line ) {
+			$breakdown = $per_item[ (int) $line['product_id'] ] ?? null;
+			$components = [];
+			foreach ( [ 'iva_amount' => 'iva', 'ieps_amount' => 'ieps', 'impoconsumo_amount' => 'impoconsumo' ] as $field => $key ) {
+				if ( null !== $breakdown ) {
+					$components[ $field ] = max( 0.0, (float) ( $breakdown[ $key ] ?? 0.0 ) );
+				} else {
+					$line_share = $original_gross > 0.0 ? (float) $line['original_gross'] / $original_gross : 0.0;
+					$components[ $field ] = max( 0.0, (float) ( $original->$field ?? 0.0 ) ) * $line_share;
+				}
+			}
+			$component_total = array_sum( $components );
+			$line_ratio      = (float) $line['original_gross'] > 0.0
+				? min( 1.0, (float) $line['gross'] / (float) $line['original_gross'] )
+				: 0.0;
+			if ( null === $line['tax'] ) {
+				foreach ( $components as $field => $value ) {
+					$amounts[ $field ] += $value * $line_ratio;
+				}
+				continue;
+			}
+			$actual_tax = max( 0.0, (float) $line['tax'] );
+			if ( $component_total <= 0.0 ) {
+				// Pedidos legacy sin desglose: WC conoce el impuesto devuelto, pero
+				// no su tipo. Se conserva como IVA y queda log para conciliación.
+				$amounts['iva_amount'] += $actual_tax;
+				if ( $actual_tax > 0.0 && class_exists( 'LTMS_Core_Logger' ) ) {
+					LTMS_Core_Logger::critical(
+						'REFUND_TAX_COMPONENT_FALLBACK',
+						sprintf( 'Reembolso con impuesto %.2f sin composición original; se conserva como IVA para no perder el ajuste.', $actual_tax )
+					);
+				}
+				continue;
+			}
+			foreach ( $components as $field => $value ) {
+				$amounts[ $field ] += $actual_tax * ( $value / $component_total );
+			}
+		}
+		foreach ( $amounts as $field => $value ) {
+			$amounts[ $field ] = round( $value, 2 );
+		}
+		return $amounts;
+	}
+
+	/**
+	 * Al cerrar el 100%, ajusta la última contrapartida al remanente persistido.
+	 */
+	private static function apply_refund_adjustment_remainders( $original, int $order_id, int $vendor_id, int $refund_id, array $amounts ): array {
+		global $wpdb;
+		$fields = array_values( array_filter(
+			array_keys( $amounts ),
+			static fn( string $field ): bool => property_exists( $original, $field )
+		) );
+		if ( empty( $fields ) ) {
+			return $amounts;
+		}
+		$select = implode( ', ', array_map(
+			static fn( string $field ): string => "COALESCE(SUM(`{$field}`),0) AS `{$field}`",
+			$fields
+		) );
+		$table = $wpdb->prefix . 'lt_commissions';
+		$sums  = $wpdb->get_row( $wpdb->prepare(
+			"SELECT {$select} FROM `{$table}`
+			 WHERE order_id = %d AND vendor_id = %d AND type = 'refund_adjustment'
+			   AND JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.refund_id')) != %d",
+			$order_id,
+			$vendor_id,
+			$refund_id
+		) );
+		if ( ! $sums ) {
+			return $amounts;
+		}
+		foreach ( $fields as $field ) {
+			$previous = abs( (float) ( $sums->$field ?? 0.0 ) );
+			$remaining = max( 0.0, (float) ( $original->$field ?? 0.0 ) - $previous );
+			$amounts[ $field ] = round( $remaining, 2 );
+		}
+		return $amounts;
+	}
+
+	private static function get_refund_datetime( $refund ): string {
+		if ( is_callable( [ $refund, 'get_date_created' ] ) ) {
+			$date = $refund->get_date_created();
+			if ( $date && is_callable( [ $date, 'format' ] ) ) {
+				return $date->format( 'Y-m-d H:i:s' );
+			}
+		}
+		return LTMS_Utils::now_utc();
+	}
+
+	/**
+	 * Vincula el documento externo con las contrapartidas internas sin copiar
+	 * el UUID/folio de la factura original.
+	 */
+	public static function attach_credit_note_reference( int $order_id, int $refund_id, string $provider, string $note_id, string $number ): bool {
+		global $wpdb;
+		if ( ! in_array( $provider, [ 'alegra', 'siigo' ], true ) || '' === $note_id ) {
+			return false;
+		}
+		$table = $wpdb->prefix . 'lt_commissions';
+		$rows  = $wpdb->get_results( $wpdb->prepare(
+			"SELECT id, metadata FROM `{$table}`
+			 WHERE order_id = %d AND type = 'refund_adjustment'
+			   AND JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.refund_id')) = %d",
+			$order_id,
+			$refund_id
+		) );
+		if ( null === $rows ) {
+			return false;
+		}
+		foreach ( $rows as $row ) {
+			$metadata = json_decode( (string) ( $row->metadata ?? '{}' ), true ) ?: [];
+			$metadata['credit_notes'][ $provider ] = [
+				'id'     => $note_id,
+				'number' => $number,
+			];
+			$updated = $wpdb->update(
+				$table,
+				[ 'metadata' => wp_json_encode( $metadata ) ],
+				[ 'id' => (int) $row->id ],
+				[ '%s' ],
+				[ '%d' ]
+			);
+			if ( false === $updated ) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**

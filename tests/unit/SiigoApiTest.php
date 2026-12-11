@@ -684,4 +684,41 @@ class SiigoApiTest extends TestCase
         $this->assertSame('Juan Pérez', $expected_name);
         $this->assertNotEmpty($expected_name);
     }
+
+    /** @test */
+    public function test_credit_note_preserves_uuid_and_removes_internal_refund_id_from_body(): void
+    {
+        $client = $this->make_client();
+        $reflection = new ReflectionClass($client);
+        foreach ([ 'access_token' => 'test-token', 'token_expires' => time() + 3600 ] as $property => $value) {
+            $prop = $reflection->getProperty($property);
+            $prop->setAccessible(true);
+            $prop->setValue($client, $value);
+        }
+        $captured = [];
+        Functions\stubs([
+            'is_wp_error' => false,
+            'wp_json_encode' => static fn( mixed $data ): string => json_encode( $data ),
+            'wp_remote_retrieve_response_code' => 200,
+            'wp_remote_retrieve_body' => static fn( array $response ): string => $response['body'],
+        ]);
+        Functions\when('wp_remote_request')->alias(
+            static function ( string $url, array $args ) use ( &$captured ): array {
+                $captured = [ $url, $args ];
+                return [ 'body' => json_encode( [ 'id' => 'cn-uuid-1' ] ) ];
+            }
+        );
+
+        $client->create_credit_note([
+            'invoice' => [ 'id' => 'inv-9af0-uuid' ],
+            'refund_id' => 55,
+            'date' => '2026-01-15',
+            'items' => [],
+        ]);
+
+        $payload = json_decode($captured[1]['body'], true);
+        $this->assertSame('inv-9af0-uuid', $payload['invoice']['id']);
+        $this->assertArrayNotHasKey('refund_id', $payload);
+        $this->assertSame('ltms_credit_note_refund_55_inv_inv-9af0-uuid', $captured[1]['headers']['Idempotency-Key']);
+    }
 }

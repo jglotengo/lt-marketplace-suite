@@ -646,7 +646,7 @@ final class LTMS_Api_Alegra extends LTMS_Abstract_API_Client {
         }
 
         $payload = [
-            'date'    => current_time( 'Y-m-d' ),
+            'date'    => ! empty( $data['date'] ) ? (string) $data['date'] : current_time( 'Y-m-d' ),
             'invoice' => [ 'id' => (int) $data['invoice_id'] ],
             'items'   => $items,
         ];

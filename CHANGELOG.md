@@ -4,6 +4,37 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-11
+
+### Fixed — `TRIB-REFUND-LINE-TAX-2026-12-11` (working tree)
+
+> Continuación de TRIB-E2E con decisiones del owner: ajuste por línea/impuesto
+> real, reconocimiento en la fecha del reembolso y notas Alegra/Siigo en cola.
+>
+> - Las contrapartidas reconcilian todos los refunds por vendor, recuperan un
+>   parcial perdido antes del siguiente y usan el remanente al llegar a 100%.
+>   Neto e impuestos itemizados reemplazan el ratio único; tax-only queda cubierto
+>   y el fallback global se marca explícitamente. La fecha y el estado de la
+>   original se conservan; estados no liquidados no generan negativos desparejados.
+> - Alegra/Siigo dejan de emitir síncronamente desde el hook. `lt_job_queue`
+>   deduplica por refund, aplica backoff y escala fallos terminales/agotados.
+>   Los workers guardan factura/key, reintentan factura ausente, reconcilian por
+>   GET cuando ya existe ID y nunca repiten POST para obtener el folio.
+> - Siigo preserva UUID, SKU e impuestos originales; Alegra ajusta la comisión
+>   sobre el neto itemizado y envía la fecha histórica. ID/folio se vinculan a
+>   `metadata.credit_notes` sin sobrescribir la factura original. El dashboard
+>   ya no cuenta las contrapartidas como pedidos adicionales.
+>
+> Verificación: foco **192 tests / 561 assertions** y suite local completa
+> **5,907 tests / 14,026 assertions / 3 skipped — OK**. Lint de 20 archivos y
+> `git diff --check` limpios. Segunda pasada manual completada; el subagente
+> externo no estuvo disponible. Sin commit, push, deploy ni validación SSH.
+>
+> **Pendiente antes de deploy:** sandbox Alegra/Siigo, MySQL/WP integrado y
+> crash recovery de jobs `processing`, matriz E2E CO/MX y suite/sondas SG.
+> PHPStan level 6 sigue sin resultado útil por memoria (1G/2G) y no es gate CI.
+> US/EU/BR cross-border continúa como backlog normativo separado.
+
 ## [Unreleased] — 2026-12-10
 
 ### Fixed — `PRIVACY-REFERENCE-UNIQUE-2026-12-10`
