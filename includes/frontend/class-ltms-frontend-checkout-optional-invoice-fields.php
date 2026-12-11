@@ -415,21 +415,8 @@ class LTMS_Frontend_Checkout_Optional_Invoice_Fields {
     function initInvoiceToggle() {
         var toggle = document.querySelector('#ltms_needs_invoice');
         if (!toggle) return;
-        if (toggle.getAttribute('data-ltms-invoice-init') === '1') return;
-        toggle.setAttribute('data-ltms-invoice-init', '1');
 
         var invoiceFields = document.querySelectorAll('.ltms-invoice-field');
-        var toggleLabel = document.querySelector('label[for="ltms_needs_invoice"]');
-
-        // Añadir descripción al label.
-        if (toggleLabel && !toggleLabel.getAttribute('data-ltms-desc-added')) {
-            toggleLabel.setAttribute('data-ltms-desc-added', '1');
-            var desc = document.createElement('span');
-            desc.style.cssText = 'display:block;font-size:12px;font-weight:400;color:#565C66;margin-top:4px;line-height:1.45';
-            desc.textContent = 'La factura electrónica la emite cada vendedor. Marca si compras para empresa o necesitas soporte contable.';
-            toggleLabel.appendChild(desc);
-        }
-
         function updateVisibility() {
             var show = toggle.checked;
             invoiceFields.forEach(function(field) {
@@ -441,6 +428,22 @@ class LTMS_Frontend_Checkout_Optional_Invoice_Fields {
                     input.removeAttribute('required');
                 }
             });
+        }
+        if (toggle.getAttribute('data-ltms-invoice-init') === '1') {
+            updateVisibility();
+            return;
+        }
+        toggle.setAttribute('data-ltms-invoice-init', '1');
+
+        var toggleLabel = document.querySelector('label[for="ltms_needs_invoice"]');
+
+        // Añadir descripción al label.
+        if (toggleLabel && !toggleLabel.getAttribute('data-ltms-desc-added')) {
+            toggleLabel.setAttribute('data-ltms-desc-added', '1');
+            var desc = document.createElement('span');
+            desc.style.cssText = 'display:block;font-size:12px;font-weight:400;color:#565C66;margin-top:4px;line-height:1.45';
+            desc.textContent = 'La factura electrónica la emite cada vendedor. Marca si compras para empresa o necesitas soporte contable.';
+            toggleLabel.appendChild(desc);
         }
 
         toggle.addEventListener('change', updateVisibility);

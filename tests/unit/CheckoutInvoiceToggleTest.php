@@ -16,6 +16,7 @@ final class CheckoutInvoiceToggleTest extends TestCase {
         $this->assertStringContainsString( "field.classList.toggle('is-visible', show);", $source );
         $this->assertStringContainsString( "field.style.display = show ? 'block' : 'none';", $source );
         $this->assertStringNotContainsString( "field.style.display = show ? '' : 'none';", $source );
+        $this->assertMatchesRegularExpression( "/data-ltms-invoice-init'\\) === '1'\\) \\{\\s*updateVisibility\\(\\);\\s*return;/s", $source, 'El guard debe resincronizar campos tras re-render, no solo retornar.' );
     }
 
     public function test_php_fallback_toggle_uses_the_same_visible_behavior(): void {
@@ -23,5 +24,6 @@ final class CheckoutInvoiceToggleTest extends TestCase {
         $this->assertStringContainsString( "field.classList.toggle('is-visible', show);", $source );
         $this->assertStringContainsString( "field.style.display = show ? 'block' : 'none';", $source );
         $this->assertStringNotContainsString( "field.style.display = show ? '' : 'none';", $source );
+        $this->assertMatchesRegularExpression( "/data-ltms-invoice-init'\\) === '1'\\) \\{\\s*updateVisibility\\(\\);\\s*return;/s", $source );
     }
 }
