@@ -2,11 +2,10 @@
 
 Checklist paso a paso para desplegar de forma segura en producción.
 
-> **Estado actual (2026-12-11):** TRIB-REFUND-LINE-TAX-2026-12-11 desplegado en
-> `64b1ad1b`. Suite local **5,907 / 14,026 / 3 skipped** y SG **5,907 / 14,018 /
-> 3 skipped — OK**. Plugin recargado, clases/hooks y home HTTP 200 verificados.
-> Sandbox Alegra/Siigo, MySQL/WP integrado, crash recovery, E2E y PHPStan quedan
-> como deuda posterior. Detalle: `QA_REPORT.md` §0.47.
+> **Estado actual (2026-12-11):** AVE-AUTH-DUAL-2026-12-11 desplegado en `75e80560`.
+> Suite local **5,911 / 14,039 / 3 skipped** y SG **5,911 / 14,031 / 3 skipped —
+> OK**. Contraseña persistente tras reactivar, cotización V1 y oficinas V2
+> verificadas, tokens distintos y home HTTP 200. Detalle: `QA_REPORT.md` §0.48.
 >
 > **Notas v2.9.454 (2026-12-09):** `e6a38619` desplegado en origin/main
 > y SiteGround; incluye PUBLIC-UX-POLISH, DROPI-CRON-META, PRIVACY-SCHEMA y
@@ -47,7 +46,7 @@ Verificar: 0 errores.
 
 ### 3. CI — verificar que GitHub Actions pasa verde
 Ir a: https://github.com/jglotengo/lt-marketplace-suite/actions
-Verificar: ✅ en el último commit. **Validación actual: 5,907 tests passing en local (14,026 assertions) y SiteGround (14,018 assertions), 3 skipped.**
+Verificar: ✅ en el último commit. **Validación actual: 5,911 tests passing en local (14,039 assertions) y SiteGround (14,031 assertions), 3 skipped.**
 
 ### 4. Verificar CSP compliance
 ```bash

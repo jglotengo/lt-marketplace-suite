@@ -6,7 +6,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased] — 2026-12-11
 
-### Fixed — `AVE-AUTH-DUAL-2026-12-11` (working tree)
+### Fixed — `AVE-AUTH-DUAL-2026-12-11` (`75e80560`)
 
 > Aveonline exige usuario+clave y tokens diferentes por canal. La sonda oficial
 > confirmó que V2 emite token pero `cotizar2` lo rechaza, mientras V1 cotiza y
@@ -21,12 +21,13 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 >   `ltms_settings` y en la opción individual; inputs vacíos conservan el valor
 >   existente y activar/desactivar no elimina opciones.
 > - Regresiones para canales, cachés, TTL, contaminación legacy y persistencia.
->   Foco **139 / 252** y suite completa **5,911 tests / 14,039 assertions / 3
->   skipped — OK**.
+>   Foco **139 / 252**, suite local **5,911 / 14,039 / 3 skipped** y SiteGround
+>   **5,911 / 14,031 / 3 skipped — OK**. Plugin reactivado, credencial persistente
+>   en ambos almacenamientos, `health_check()` V1 OK y oficinas V2 `success`.
+>   Home HTTP 200 y tokens de canales confirmados distintos.
 >
-> **Pendiente:** commit/push/deploy, reactivación real y suite SG. `codigo` y
-> `clave_guia` siguen pendientes solo para generación de guías. El token CUSTOM
-> del XLSX/webhook debe rotarse por exposición.
+> **Pendiente:** `codigo` y `clave_guia` solo para generación de guías. El token
+> CUSTOM del XLSX/webhook debe rotarse por exposición.
 
 ## [Unreleased] — 2026-12-11
 

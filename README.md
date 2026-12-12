@@ -40,7 +40,8 @@ LT Marketplace Suite (LTMS) transforms WooCommerce into a full-featured enterpri
 ## v2.9.454 Current Status (2026-12-11)
 
 - **Deployed:** `64b1ad1b` on `main`/`origin/main` and SiteGround; plugin reloaded, migrations/caches purged, hooks verified and home HTTP 200.
-- **Tests:** local **5,907 / 14,026 assertions / 3 skipped**; SiteGround **5,907 / 14,018 assertions / 3 skipped**.
+- **Tests:** local **5,911 / 14,039 assertions / 3 skipped**; SiteGround **5,911 / 14,031 assertions / 3 skipped**.
+- **Aveonline:** `75e80560` deployed; encrypted credentials persist after plugin reload, V1 quote is operational and V2 offices return `success`.
 - **Partial refunds:** per-line net/tax adjustments, recovery of missed partials, exact final remainders, original-status guards and refund-date recognition. Explicit global fallback only for unresolved/global refunds.
 - **Alegra/Siigo:** durable queued credit notes with per-refund idempotency, backoff, invoice snapshots and GET-only reconciliation after creation. UUIDs, folios and internal adjustment links are preserved; no sandbox calls have been made.
 - **Remaining debt:** provider sandbox, MySQL/WP integration, crash recovery, E2E CO/MX and PHPStan. US/EU/BR cross-border remains a separate normative backlog.

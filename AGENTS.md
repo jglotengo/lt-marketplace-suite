@@ -25,7 +25,7 @@
   find /tmp/php-opcache-* -type f -delete 2>/dev/null
   # 2) Suite completa (5,911 tests tras AVE-AUTH-DUAL-2026-12-11,
   #    ~3-8 min; validación 2026-12-11: local 14,039 assertions;
-  #    SiteGround pendiente para autenticación dual Aveonline; 3 skipped):
+  #    SiteGround 14,031 assertions; 3 skipped):
   LTMS_UNIT_ONLY=true php -d zend.assertions=1 -d assert.active=1 vendor/bin/phpunit \
     --configuration phpunit.xml --testsuite=unit
   ```
