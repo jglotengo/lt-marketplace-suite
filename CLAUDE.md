@@ -33,7 +33,7 @@ Eres un Desarrollador WordPress Senior Full-Stack especializado en el plugin `lt
 
 **Design system "Plaza Viva" (v2.9.178+):** Foundation de CSS/JS para los 9 templates nativos WC. Activado en producción vía `LTMS_Native_Templates` (template_include override). Assets: `assets/css/ltms-plaza-viva.css` (724 líneas) + `assets/js/ltms-plaza-viva.js` (647 líneas). Templates nativos: single-product, home, archive, cart, checkout, order-tracking, vendor-store, help-center, content-product. Plan completo en `PLAN_IMPLEMENTACION_PLAZA_VIVA.md`.
 
-**Test suite:** 5,907 tests / 14,026 assertions / 3 skipped en local y 5,907 / 14,018 / 3 skipped en SiteGround tras TRIB-REFUND-LINE-TAX-2026-12-11. Commit desplegado `64b1ad1b`; clases/hooks verificados y home HTTP 200. Cobertura histórica: tax engine 100%, wallet ledger 98%, WAF 96%, API clients 94%.
+**Test suite:** 5,911 tests / 14,039 assertions / 3 skipped en local tras AVE-AUTH-DUAL-2026-12-11. SiteGround queda pendiente de validar autenticación dual y reactivación (baseline previo: 5,907 / 14,018). Cobertura histórica: tax engine 100%, wallet ledger 98%, WAF 96%, API clients 94%.
 
 **Producción:** SiteGround WAF confirmado por Contra Cultura (ya activo). Deploy vía SSH desde GitHub Actions (`deploy.yml`: ff-merge con verificación de SHA obligatoria, reset OPcache y reload síncrono con migraciones/rewrite/cache/purge). El webhook HTTP `deploy/ltms-deploy-webhook.php` quedó deprecado el 2026-10-28 (DEPLOY-WH-CAPTCHA: SG respondía 202+sgcaptcha al runner → deploy "verde" sin desplegar).
 

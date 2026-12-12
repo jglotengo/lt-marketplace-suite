@@ -6,6 +6,30 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased] — 2026-12-11
 
+### Fixed — `AVE-AUTH-DUAL-2026-12-11` (working tree)
+
+> Aveonline exige usuario+clave y tokens diferentes por canal. La sonda oficial
+> confirmó que V2 emite token pero `cotizar2` lo rechaza, mientras V1 cotiza y
+> oficinas solo acepta V2 Bearer. Con la cuenta real LTMS: V1 auth/cotización OK
+> (12 resultados), V2 auth OK pero cotización error. Sin guías reales ni secretos
+> en logs.
+>
+> - `LTMS_Api_Aveonline` separa token V1/body (55 min) de token V2/Bearer (11 h),
+>   con rutas, transients y renovación independientes. Oficinas y eliminación de
+>   relaciones conservan V2; cotización y demás body APIs migran a V1.
+> - `health_check()` valida también `cotizar2`. La contraseña queda cifrada en
+>   `ltms_settings` y en la opción individual; inputs vacíos conservan el valor
+>   existente y activar/desactivar no elimina opciones.
+> - Regresiones para canales, cachés, TTL, contaminación legacy y persistencia.
+>   Foco **139 / 252** y suite completa **5,911 tests / 14,039 assertions / 3
+>   skipped — OK**.
+>
+> **Pendiente:** commit/push/deploy, reactivación real y suite SG. `codigo` y
+> `clave_guia` siguen pendientes solo para generación de guías. El token CUSTOM
+> del XLSX/webhook debe rotarse por exposición.
+
+## [Unreleased] — 2026-12-11
+
 ### Fixed — `TRIB-REFUND-LINE-TAX-2026-12-11` (`64b1ad1b`)
 
 > Continuación de TRIB-E2E con decisiones del owner: ajuste por línea/impuesto

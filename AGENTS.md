@@ -23,9 +23,9 @@
   # 1) Reset OPcache si tocaste vendor/ o includes/ tras el último pull:
   find ~/.opcache -type f -delete 2>/dev/null
   find /tmp/php-opcache-* -type f -delete 2>/dev/null
-  # 2) Suite completa (5,907 tests tras TRIB-REFUND-LINE-TAX-2026-12-11,
-  #    ~3-6 min; validación 2026-12-11: local 14,026 assertions;
-  #    SiteGround 14,018 assertions; 3 skipped):
+  # 2) Suite completa (5,911 tests tras AVE-AUTH-DUAL-2026-12-11,
+  #    ~3-8 min; validación 2026-12-11: local 14,039 assertions;
+  #    SiteGround pendiente para autenticación dual Aveonline; 3 skipped):
   LTMS_UNIT_ONLY=true php -d zend.assertions=1 -d assert.active=1 vendor/bin/phpunit \
     --configuration phpunit.xml --testsuite=unit
   ```

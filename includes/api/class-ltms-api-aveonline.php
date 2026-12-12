@@ -2,12 +2,13 @@
 /**
  * LTMS API Client - Aveonline (Logística y Envíos)
  *
- * Integración con la API v2 de Aveonline:
+ * Integración con la API nacional de Aveonline:
  *   https://app.aveonline.co/api
  *
- * Flujo de autenticación:
- *   POST /comunes/v2.0/autenticarusuario.php  →  JWT (12 h)
- *   El token se almacena en transient y se renueva automáticamente.
+ * Autenticación dual (AVE-AUTH-DUAL-2026-12-11):
+ *   V1 /comunes/v1.0/autenticarusuario.php → token body/cotizar2 (1 h)
+ *   V2 /comunes/v2.0/autenticarusuario.php → Bearer/oficinas (12 h)
+ *   Cada canal tiene transient propio y se renueva automáticamente.
  *
  * Endpoints utilizados:
  *   Cotización  POST /nal/v1.0/generarGuiaTransporteNacional.php  tipo=cotizar2
@@ -35,7 +36,8 @@ class LTMS_Api_Aveonline extends LTMS_Abstract_API_Client {
     const API_BASE_SANDBOX = 'https://sandbox.aveonline.co/api'; // fallback para entornos no-prod
 
     // Endpoints
-    const ENDPOINT_AUTH          = '/comunes/v2.0/autenticarusuario.php';
+    const ENDPOINT_AUTH          = '/comunes/v1.0/autenticarusuario.php';
+    const ENDPOINT_AUTH_HEADER   = '/comunes/v2.0/autenticarusuario.php';
     const ENDPOINT_GUIA          = '/nal/v1.0/generarGuiaTransporteNacional.php';
     const ENDPOINT_ESTADO        = '/nal/v1.0/guia.php';
     const ENDPOINT_AGENTES       = '/comunes/v1.0/agentes.php';
@@ -43,8 +45,12 @@ class LTMS_Api_Aveonline extends LTMS_Abstract_API_Client {
     const ENDPOINT_TRANSPORTADORAS = '/box/v1.0/transportadora.php';
     const ENDPOINT_DESTINATARIOS = '/comunes/v1.0/destinatarios.php';
 
-    // Caché del token (segundos). La API otorga 12 h; renovamos a las 11 h.
-    const TOKEN_TTL = 39600; // 11 horas
+    // AVE-AUTH-DUAL-2026-12-11: V1/body dura 1 h y V2/Bearer 12 h.
+    // Se usan transients distintos para nunca mezclar sus tokens.
+    const TOKEN_TTL = 3300; // 55 minutos: cotización/body V1.
+    const HEADER_TOKEN_TTL = 39600; // 11 horas: endpoints Bearer V2.
+    const TRANSIENT_BODY_TOKEN = 'ltms_aveonline_jwt_v1';
+    const TRANSIENT_HEADER_TOKEN = 'ltms_aveonline_jwt'; // Clave V2 legacy.
 
     /**
      * Usuario de la plataforma Aveonline.
@@ -88,6 +94,9 @@ class LTMS_Api_Aveonline extends LTMS_Abstract_API_Client {
      * @var string
      */
     private string $token = '';
+
+    /** Token V2 independiente para Authorization: Bearer. */
+    private string $header_token = '';
 
     // ── Constructor ───────────────────────────────────────────────────────────
 
@@ -700,10 +709,31 @@ class LTMS_Api_Aveonline extends LTMS_Abstract_API_Client {
      */
     public function health_check(): array {
         try {
-            $token = $this->refresh_token(); // fuerza renovación
+            $token = $this->refresh_token();
+            $response = $this->aveonline_request( self::ENDPOINT_GUIA, [
+                'tipo'           => 'cotizar2',
+                'token'          => $token,
+                'idempresa'      => $this->idempresa,
+                'idagente'       => $this->idagente,
+                'origen'         => 'BOGOTA(CUNDINAMARCA)',
+                'destino'        => 'MEDELLIN(ANTIOQUIA)',
+                'valorrecaudo'   => 0,
+                'unidades'       => 1,
+                'productos'      => [[
+                    'alto' => '10', 'largo' => '10', 'ancho' => '10', 'peso' => '1',
+                    'unidades' => 1, 'nombre' => 'Verificacion de conectividad', 'valorDeclarado' => '10000',
+                ]],
+                'valorMinimo'    => 0,
+                'idasumecosto'   => 0,
+                'contraentrega'  => 0,
+                'plugin'         => 'apiave',
+            ] );
+            $connected = ( $response['status'] ?? '' ) === 'ok' && isset( $response['cotizaciones'] ) && is_array( $response['cotizaciones'] );
             return [
-                'status'  => $token ? 'ok' : 'error',
-                'message' => $token ? 'Aveonline API conectado' : 'Token vacío tras autenticación',
+                'status'  => $connected ? 'ok' : 'error',
+                'message' => $connected
+                    ? 'Aveonline autenticación y cotización V1 operativas'
+                    : 'Aveonline autenticó, pero cotizar2 falló: ' . ( $response['message'] ?? 'respuesta inesperada' ),
             ];
         } catch ( \Throwable $e ) {
             return [ 'status' => 'error', 'message' => esc_html( $e->getMessage() ) ]; // EXCMSG-FIX (AUDIT-EXCMSG-API-001, P1)
@@ -767,7 +797,7 @@ class LTMS_Api_Aveonline extends LTMS_Abstract_API_Client {
             return $this->token;
         }
 
-        $cached = get_transient( 'ltms_aveonline_jwt' );
+        $cached = get_transient( self::TRANSIENT_BODY_TOKEN );
         if ( $cached ) {
             $this->token = $cached;
             return $this->token;
@@ -777,15 +807,43 @@ class LTMS_Api_Aveonline extends LTMS_Abstract_API_Client {
     }
 
     /**
-     * Fuerza renovación del token JWT y lo almacena en transient.
-     *
-     * @return string Nuevo token.
-     * @throws \RuntimeException Si las credenciales son inválidas o la API falla.
+     * Token V2 exclusivo para oficinas y otros endpoints Authorization: Bearer.
+     */
+    private function get_header_token(): string {
+        if ( $this->header_token ) {
+            return $this->header_token;
+        }
+        $cached = get_transient( self::TRANSIENT_HEADER_TOKEN );
+        if ( $cached ) {
+            $this->header_token = $cached;
+            return $this->header_token;
+        }
+        return $this->refresh_header_token();
+    }
+
+    /**
+     * Fuerza renovación del token V1 usado por cotizar2 y los demás body APIs.
      */
     private function refresh_token(): string {
-        $auth_url = $this->api_url . self::ENDPOINT_AUTH;
+        $this->token = $this->request_token( self::ENDPOINT_AUTH, 'auth', self::TRANSIENT_BODY_TOKEN, self::TOKEN_TTL );
+        return $this->token;
+    }
+
+    /**
+     * Fuerza renovación del token V2 usado únicamente en headers.
+     */
+    private function refresh_header_token(): string {
+        $this->header_token = $this->request_token( self::ENDPOINT_AUTH_HEADER, 'authV2', self::TRANSIENT_HEADER_TOKEN, self::HEADER_TOKEN_TTL );
+        return $this->header_token;
+    }
+
+    /**
+     * Ejecuta la autenticación sin compartir credenciales de canal ni caché.
+     */
+    private function request_token( string $endpoint, string $type, string $transient_key, int $ttl ): string {
+        $auth_url = $this->api_url . $endpoint;
         $payload  = [
-            'tipo'    => 'authV2',
+            'tipo'    => $type,
             'usuario' => $this->usuario,
             'clave'   => $this->clave,
         ];
@@ -794,7 +852,6 @@ class LTMS_Api_Aveonline extends LTMS_Abstract_API_Client {
             'headers' => [ 'Content-Type' => 'application/json' ],
             'body'    => wp_json_encode( $payload ),
             'timeout' => 15,
-            // INTEGRATIONS-AUDIT P1 FIX: sslverify explicit (was missing).
             'sslverify' => ! ( defined( 'LTMS_DISABLE_SSL_VERIFY' ) && LTMS_DISABLE_SSL_VERIFY ),
         ]);
 
@@ -803,15 +860,13 @@ class LTMS_Api_Aveonline extends LTMS_Abstract_API_Client {
         }
 
         $body = json_decode( wp_remote_retrieve_body( $raw_response ), true );
-
         if ( ( $body['status'] ?? '' ) !== 'ok' || empty( $body['token'] ) ) {
             throw new \RuntimeException( 'Aveonline auth failed: ' . ( $body['message'] ?? 'respuesta inesperada' ) );
         }
 
-        $this->token = $body['token'];
-        set_transient( 'ltms_aveonline_jwt', $this->token, self::TOKEN_TTL );
-
-        return $this->token;
+        $token = (string) $body['token'];
+        set_transient( $transient_key, $token, $ttl );
+        return $token;
     }
 
     // ── HTTP helper ───────────────────────────────────────────────────────────
@@ -849,7 +904,7 @@ class LTMS_Api_Aveonline extends LTMS_Abstract_API_Client {
 
         // Si el token expiró, intentar renovar y reintentar una sola vez
         if ( ( $body['status'] ?? '' ) === 'error' && str_contains( $body['message'] ?? '', 'credenciales' ) ) {
-            delete_transient( 'ltms_aveonline_jwt' );
+            delete_transient( self::TRANSIENT_BODY_TOKEN );
             $this->token = '';
             $payload['token'] = $this->get_token();
 
@@ -984,7 +1039,7 @@ class LTMS_Api_Aveonline extends LTMS_Abstract_API_Client {
         }
 
         $url   = $base_url . '?' . http_build_query( $params );
-        $token = $this->get_token();
+        $token = $this->get_header_token();
 
         $response = wp_remote_get( $url, [
             'timeout' => 15,
@@ -1202,10 +1257,9 @@ class LTMS_Api_Aveonline extends LTMS_Abstract_API_Client {
             throw new \InvalidArgumentException( 'El número de relación no puede estar vacío.' );
         }
 
-        $token = $this->get_token();
-
         // Este endpoint usa v2.0 y el JWT va en el header Authorization, no en el body.
         $url     = $this->api_url . '/nal/v2.0/generarGuiaTransporteNacional.php';
+        $token   = $this->get_header_token();
         $payload = [
             'tipo'                  => 'eliminarRelacionEnvios',
             'usuario'               => $this->usuario,

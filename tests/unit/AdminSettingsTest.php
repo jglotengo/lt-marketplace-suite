@@ -433,6 +433,17 @@ class AdminSettingsTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case
         $this->assertStringStartsWith('v2:', $result['ltms_aveonline_clave']);
     }
 
+    public function test_blank_aveonline_password_preserves_existing_encrypted_credential(): void
+    {
+        $existing = \LTMS_Core_Security::encrypt('credential-that-must-persist');
+        Functions\when('get_option')->alias(
+            static fn(string $key, mixed $default = false): mixed => 'ltms_aveonline_clave' === $key ? $existing : $default
+        );
+        $result = $this->settings->sanitize_settings(['ltms_aveonline_clave' => '']);
+        $this->assertSame($existing, $result['ltms_aveonline_clave']);
+        $this->assertSame('credential-that-must-persist', \LTMS_Core_Security::maybe_decrypt($result['ltms_aveonline_clave']));
+    }
+
     public function test_sanitize_encrypts_zapsign_api_token(): void
     {
         $result = $this->settings->sanitize_settings(['ltms_zapsign_api_token' => 'zap-token-abc']);

@@ -4,8 +4,9 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 <div class="ltms-settings-section">
     <h2 style="margin-top:24px;">🚚 Aveonline — Logística y Envíos Colombia</h2>
     <p style="color:#666; margin-bottom:16px;">
-        Integración con la <strong>API v2</strong> de Aveonline (<code>https://app.aveonline.co/api</code>).
-        El token JWT se renueva automáticamente cada 11 horas.
+        Integración con la API nacional de Aveonline (<code>https://app.aveonline.co/api</code>).
+        Cotización usa token V1 (renovación cada 55 min) y oficinas/Bearer usa V2 (11 h).
+        Usuario y contraseña permanecen cifrados en la base de datos al recargar el plugin.
         <a href="https://integraciones.aveonline.co/docs/nacional/autenticacion" target="_blank">Ver documentación →</a>
     </p>
 
@@ -225,7 +226,7 @@ if ( ! defined( 'ABSPATH' ) ) exit;
     <hr style="margin:24px 0;">
     <h3><?php esc_html_e( 'Estado de conexión', 'ltms' ); ?></h3>
     <?php
-    $token_cached = get_transient( 'ltms_aveonline_jwt' );
+    $token_cached = get_transient( 'ltms_aveonline_jwt_v1' );
     if ( $token_cached ) {
         echo '<p style="color:#0a7c00;">✅ ' . esc_html__( 'Token JWT activo en caché.', 'ltms' ) . '</p>';
     } else {

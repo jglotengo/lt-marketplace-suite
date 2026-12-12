@@ -3,9 +3,39 @@
 **Version:** 2.9.454
 **Report Date:** 2026-12-11
 **Environment:** Ubuntu 22.04 · PHP 8.2 · MySQL 8.0 · WordPress 6.3+ · WooCommerce 8.0+
-**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06, PROD-CRON-HOTFIX-2026-12-06, PUBLIC-UX-POLISH-2026-12-09, DROPI-CRON-META-2026-12-09, PRIVACY-SCHEMA-2026-12-09, RETENTION-LOG-SWEPT-AT-2026-12-09, TRIB-E2E-2026-12-09, PRIVACY-REFERENCE-UNIQUE-2026-12-10, TRIB-REFUND-LINE-TAX-2026-12-11)
-**Commits:** `main`/`origin/main` y SiteGround en `64b1ad1b` para TRIB-REFUND-LINE-TAX-2026-12-11; incluye `91a54e74` (TRIB-E2E) y `50fda634` (PRIVACY-REFERENCE-UNIQUE). La evidencia posterior al deploy se sincroniza en un commit documental separado.
+**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06, PROD-CRON-HOTFIX-2026-12-06, PUBLIC-UX-POLISH-2026-12-09, DROPI-CRON-META-2026-12-09, PRIVACY-SCHEMA-2026-12-09, RETENTION-LOG-SWEPT-AT-2026-12-09, TRIB-E2E-2026-12-09, PRIVACY-REFERENCE-UNIQUE-2026-12-10, TRIB-REFUND-LINE-TAX-2026-12-11, AVE-AUTH-DUAL-2026-12-11)
+**Commits:** baseline desplegado `361a1f58` para TRIB-REFUND-LINE-TAX-2026-12-11. AVE-AUTH-DUAL-2026-12-11 está en working tree, pendiente de commit/push/deploy y de la verificación de reactivación en SiteGround.
 **Audits completed:** 40+ ciclos históricos; lote financiero y backlog DR2 revisados en dos pasadas independientes.
+
+---
+
+## 0.48. AVE-AUTH-DUAL-2026-12-11 — Credenciales persistentes y cotización V1 (working tree)
+
+**Scope:** Aveonline comunicó que la obtención del token exige usuario+clave y que la ruta anterior podía dejar `cotizar2` fuera de servicio. Se revisó la documentación oficial en línea, el XLSX del webhook y la integración real; no se usaron documentos locales como fuente de verdad de la API.
+
+### Evidencia oficial y sondas
+
+- Documentación: [Autenticación V1](https://integraciones.aveonline.co/docs/nacional/autenticacion/) para body/cotización (1 h), [Autorización V2 por headers](https://integraciones.aveonline.co/docs/nacional/autorizacionporHeaders) para Bearer (12 h) y [Cotización](https://integraciones.aveonline.co/docs/nacional/cotizacion).
+- Cuenta pública demo: V1 auth `200 ok` + `cotizar2 200 ok`; V2 auth `200 ok` + `cotizar2 200 error credenciales incorrectas`. Oficinas: V1 `401 Token invalido o expirado`, V2 `200 success`.
+- Cuenta real LTMS: usuario/idempresa/idagente ya existían, pero `ltms_aveonline_clave` estaba vacía en opción, grupo y constante. Tras guardarla cifrada en `ltms_settings` y en la opción individual: V1 auth `200 ok`, cotización `200 ok` con 12 resultados; V2 auth `200 ok`, cotización `200 error`.
+- No se imprimieron usuario, contraseña ni JWT. Los archivos temporales de credenciales fueron eliminados localmente y en SiteGround. El token CUSTOM del XLSX corresponde al webhook, no a cotizar2, y debe rotarse por estar expuesto.
+
+### Corrección
+
+- `LTMS_Api_Aveonline` separa `ltms_aveonline_jwt_v1` (V1/body, 55 min) del transient V2 legacy (Bearer, 11 h). V1 usa `/comunes/v1.0/autenticarusuario.php` + `auth`; Bearer usa `/comunes/v2.0/autenticarusuario.php` + `authV2`.
+- `get_rates()` y los demás body APIs consumen V1; oficinas y eliminación de relaciones consumen V2 con `Authorization: Bearer`. El retry por credenciales solo invalida el transient V1.
+- `health_check()` ahora valida autenticación y respuesta global de `cotizar2`, no solo emisión de token. No genera guías ni mutaciones comerciales.
+- La contraseña quedó cifrada en ambos almacenamientos compatibles. `sanitize_settings()` conserva el valor existente cuando el input llega vacío; activar/desactivar no elimina opciones, solo transients. La verificación real de reactivación queda registrada como pendiente hasta ejecutar el deploy.
+
+### Verificación local
+
+- Foco `AveonlineApiTest` + `AdminSettingsTest` + `EscMsgApiTest`: **139 tests / 252 assertions — OK**.
+- Suite completa: **5,911 tests / 14,039 assertions / 3 skipped — OK**. Lint de los cuatro archivos modificados y `git diff --check`: correctos.
+- Regresiones: rutas/payloads V1/V2, transients/TTL independientes, cotización V1 vs oficinas V2, transient legacy V2 no reutilizado en `get_rates()`, y contraseña existente preservada cuando el input queda vacío.
+
+### Pendiente
+
+- Commit/push/deploy, reactivación real del plugin, suite SG y nueva sonda V1/V2. `codigo` y `clave_guia` siguen sin configurar: no impiden cotizar, pero serán necesarios para `generarGuia2`. Sandbox de guías queda fuera de esta corrección.
 
 ---
 

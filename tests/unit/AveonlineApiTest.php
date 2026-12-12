@@ -670,6 +670,7 @@ class AveonlineApiTest extends TestCase
             'status'  => 'ok',
             'message' => 'usuario encontrado',
             'token'   => 'jwt_fresh_token_xyz',
+            'cotizaciones' => [],
         ]));
         Functions\when('get_transient')->justReturn(false);
 
@@ -707,6 +708,108 @@ class AveonlineApiTest extends TestCase
         $result = $client->health_check();
         $this->assertSame('error', $result['status']);
         $this->assertNotEmpty($result['message']);
+    }
+
+    /** @test AVE-AUTH-DUAL-2026-12-11: V1 y V2 usan rutas, payloads y cachés separados. */
+    public function test_token_channels_use_independent_routes_transients_and_ttls(): void
+    {
+        $this->set_credentials();
+        $posts = [];
+        $transients = [];
+        Functions\when('get_transient')->justReturn(false);
+        Functions\when('set_transient')->alias(
+            static function(string $key, string $value, int $ttl) use (&$transients): bool {
+                $transients[$key] = [$value, $ttl];
+                return true;
+            }
+        );
+        Functions\when('wp_remote_post')->alias(
+            static function(string $url, array $args) use (&$posts): array {
+                $posts[] = [$url, $args];
+                return [];
+            }
+        );
+        Functions\when('is_wp_error')->justReturn(false);
+        Functions\when('wp_remote_retrieve_body')->justReturn(json_encode([
+            'status' => 'ok', 'message' => 'usuario encontrado', 'token' => 'fresh-token', 'cotizaciones' => [],
+        ]));
+
+        $client = new \LTMS_Api_Aveonline();
+        $this->call($client, 'get_token');
+        $this->call($client, 'get_header_token');
+
+        $this->assertCount(2, $posts);
+        $this->assertStringContainsString('/comunes/v1.0/autenticarusuario.php', $posts[0][0]);
+        $this->assertSame('auth', json_decode($posts[0][1]['body'], true)['tipo']);
+        $this->assertStringContainsString('/comunes/v2.0/autenticarusuario.php', $posts[1][0]);
+        $this->assertSame('authV2', json_decode($posts[1][1]['body'], true)['tipo']);
+        $this->assertSame(3300, $transients['ltms_aveonline_jwt_v1'][1]);
+        $this->assertSame(39600, $transients['ltms_aveonline_jwt'][1]);
+    }
+
+    /** @test AVE-AUTH-DUAL-2026-12-11: cotización usa V1 y oficinas usa V2. */
+    public function test_rates_use_v1_body_token_while_offices_use_v2_bearer_token(): void
+    {
+        $this->set_credentials();
+        Functions\when('get_transient')->alias(
+            static fn(string $key): string => 'ltms_aveonline_jwt_v1' === $key ? 'body-v1-token' : 'header-v2-token'
+        );
+        $postPayloads = [];
+        Functions\when('wp_remote_post')->alias(
+            static function(string $url, array $args) use (&$postPayloads): array {
+                $postPayloads[] = $args;
+                return [];
+            }
+        );
+        Functions\when('is_wp_error')->justReturn(false);
+        Functions\when('wp_remote_retrieve_body')->justReturn(json_encode([
+            'status' => 'ok', 'cotizaciones' => [],
+        ]));
+        $officeArgs = [];
+        Functions\when('wp_remote_get')->alias(
+            static function(string $url, array $args) use (&$officeArgs): array {
+                $officeArgs = $args;
+                return [];
+            }
+        );
+        Functions\when('wp_remote_retrieve_response_code')->justReturn(200);
+        Functions\when('wp_remote_retrieve_body')->justReturn(json_encode([
+            'status' => 'ok', 'cotizaciones' => [],
+        ]));
+
+        $client = new \LTMS_Api_Aveonline();
+        $client->get_rates(['origin_city' => 'BOGOTA(CUNDINAMARCA)', 'destination_city' => 'MEDELLIN(ANTIOQUIA)']);
+        $officeBody = json_encode(['status' => 'success', 'operadores' => []]);
+        Functions\when('wp_remote_retrieve_body')->justReturn($officeBody);
+        $client->get_carrier_offices(1010);
+
+        $quote = json_decode($postPayloads[0]['body'], true);
+        $this->assertSame('body-v1-token', $quote['token']);
+        $this->assertSame('Bearer header-v2-token', $officeArgs['headers']['Authorization']);
+    }
+
+    /** @test AVE-AUTH-DUAL-2026-12-11: el transient V2 legacy nunca contamina cotización. */
+    public function test_legacy_v2_transient_is_not_reused_for_rates(): void
+    {
+        $this->set_credentials();
+        Functions\when('get_transient')->alias(
+            static fn(string $key) => 'ltms_aveonline_jwt_v1' === $key ? false : 'legacy-v2-token'
+        );
+        Functions\when('set_transient')->justReturn(true);
+        Functions\when('wp_remote_post')->justReturn([]);
+        Functions\when('is_wp_error')->justReturn(false);
+        $bodies = [
+            json_encode(['status' => 'ok', 'token' => 'fresh-v1-token']),
+            json_encode(['status' => 'ok', 'cotizaciones' => []]),
+        ];
+        Functions\when('wp_remote_retrieve_body')->alias(
+            static function() use (&$bodies) { return array_shift($bodies); }
+        );
+
+        $client = new \LTMS_Api_Aveonline();
+        $result = $client->get_rates(['origin_city' => 'BOGOTA(CUNDINAMARCA)', 'destination_city' => 'MEDELLIN(ANTIOQUIA)']);
+        $this->assertSame([], $result);
+        $this->assertSame('fresh-v1-token', $this->prop($client, 'token'));
     }
 
     // ── SECCIÓN 9 — create_return ────────────────────────────────────────────
