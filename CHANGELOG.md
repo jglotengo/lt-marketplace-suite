@@ -6,7 +6,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased] — 2026-12-11
 
-### Fixed — `TRIB-REFUND-LINE-TAX-2026-12-11` (working tree)
+### Fixed — `TRIB-REFUND-LINE-TAX-2026-12-11` (`64b1ad1b`)
 
 > Continuación de TRIB-E2E con decisiones del owner: ajuste por línea/impuesto
 > real, reconocimiento en la fecha del reembolso y notas Alegra/Siigo en cola.
@@ -25,14 +25,16 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 >   `metadata.credit_notes` sin sobrescribir la factura original. El dashboard
 >   ya no cuenta las contrapartidas como pedidos adicionales.
 >
-> Verificación: foco **192 tests / 561 assertions** y suite local completa
-> **5,907 tests / 14,026 assertions / 3 skipped — OK**. Lint de 20 archivos y
-> `git diff --check` limpios. Segunda pasada manual completada; el subagente
-> externo no estuvo disponible. Sin commit, push, deploy ni validación SSH.
+> Verificación: foco **192 tests / 561 assertions**, suite local completa
+> **5,907 / 14,026 / 3 skipped** y SiteGround **5,907 / 14,018 / 3 skipped —
+> OK**. Lint de 20 archivos y `git diff --check` limpios. Segunda pasada manual
+> completada; el subagente externo no estuvo disponible.
 >
-> **Pendiente antes de deploy:** sandbox Alegra/Siigo, MySQL/WP integrado y
-> crash recovery de jobs `processing`, matriz E2E CO/MX y suite/sondas SG.
-> PHPStan level 6 sigue sin resultado útil por memoria (1G/2G) y no es gate CI.
+> **Deploy:** `64b1ad1b` pusheado y desplegado. Plugin recargado, migraciones,
+> OPcache/rewrite/cache/SG purge, clases/hooks y home HTTP 200 verificados.
+>
+> **Deuda posterior:** sandbox Alegra/Siigo, MySQL/WP integrado y crash recovery
+> de jobs `processing`, matriz E2E CO/MX y PHPStan (memoria 1G/2G, sin gate CI).
 > US/EU/BR cross-border continúa como backlog normativo separado.
 
 ## [Unreleased] — 2026-12-10

@@ -4,12 +4,12 @@
 **Report Date:** 2026-12-11
 **Environment:** Ubuntu 22.04 · PHP 8.2 · MySQL 8.0 · WordPress 6.3+ · WooCommerce 8.0+
 **Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06, PROD-CRON-HOTFIX-2026-12-06, PUBLIC-UX-POLISH-2026-12-09, DROPI-CRON-META-2026-12-09, PRIVACY-SCHEMA-2026-12-09, RETENTION-LOG-SWEPT-AT-2026-12-09, TRIB-E2E-2026-12-09, PRIVACY-REFERENCE-UNIQUE-2026-12-10, TRIB-REFUND-LINE-TAX-2026-12-11)
-**Commits:** baseline `main`/`origin/main` en `3bd29828`; incluye `91a54e74` (TRIB-E2E) y `50fda634` (PRIVACY-REFERENCE-UNIQUE). TRIB-REFUND-LINE-TAX-2026-12-11 y esta documentación están en working tree, sin commit, push, deploy ni validación SSH.
+**Commits:** `main`/`origin/main` y SiteGround en `64b1ad1b` para TRIB-REFUND-LINE-TAX-2026-12-11; incluye `91a54e74` (TRIB-E2E) y `50fda634` (PRIVACY-REFERENCE-UNIQUE). La evidencia posterior al deploy se sincroniza en un commit documental separado.
 **Audits completed:** 40+ ciclos históricos; lote financiero y backlog DR2 revisados en dos pasadas independientes.
 
 ---
 
-## 0.47. TRIB-REFUND-LINE-TAX-2026-12-11 — Parciales y notas de crédito reintentables (working tree)
+## 0.47. TRIB-REFUND-LINE-TAX-2026-12-11 — Parciales y notas de crédito reintentables
 
 **Scope:** continúa §0.45 con tres decisiones explícitas del owner: ajustar por línea e impuesto real (fallback global solo para refunds sin líneas/no resolubles), reconocer el ajuste en la fecha del reembolso y encolar Alegra/Siigo con reintentos idempotentes. No hay cambio de tarifas ni esquema.
 
@@ -24,7 +24,7 @@
 ### Verificación
 
 - Foco refunds/notas/API/cron: **192 tests / 561 assertions — OK**.
-- Suite local completa: **5,907 tests / 14,026 assertions / 3 skipped — OK** en 5:26. Lint de los 20 archivos PHP del lote: limpio; `git diff --check`: sin errores de whitespace.
+- Suite local completa: **5,907 tests / 14,026 assertions / 3 skipped — OK** en 5:26. Suite SiteGround: **5,907 / 14,018 / 3 skipped — OK** en 3:23. Lint de los 20 archivos PHP del lote: limpio; `git diff --check`: sin errores de whitespace.
 - Casos nuevos: impuesto no proporcional al neto, composiciones distintas por línea, recuperación 60%+40%, original no liquidada, redondeo 0.05 en tres parciales, tax-only, fecha histórica, UUID Siigo, falta de factura, éxito posterior, GET sin segundo POST, dedup de cola, backoff y limpieza de error.
 - Segunda pasada manual del diff financiero completada; se corrigió además el fallo de enlace SQL y el conteo duplicado de pedidos. El subagente independiente no estuvo disponible (429/cola), no se afirma una revisión externa.
 
@@ -32,9 +32,10 @@
 
 - **Sin sandbox Alegra/Siigo:** falta validar contrato real de `/credit-notes`, idempotencia del proveedor, folios, impuestos y comportamiento de refunds globales. No se hicieron llamadas externas.
 - **Sin MySQL/WP real:** concurrencia `GET_LOCK`, recuperación ante crash de un worker `processing`, constraints y reportes reales siguen requiriendo validación integrada. La cola genérica conserva su comportamiento previo para otros hooks.
-- **Sin E2E de navegador/SiteGround:** falta la matriz CO/MX con pedidos mixtos, ReDi, refunds y conciliación externa, suite SG y validación SSH. Cross-border US/EU/BR y sus reglas normativas permanecen fuera de este fix.
+- **Sin E2E de navegador:** falta la matriz CO/MX con pedidos mixtos, ReDi, refunds y conciliación externa. La suite SG y validación SSH sí quedaron ejecutadas; cross-border US/EU/BR y sus reglas normativas permanecen fuera de este fix.
 - **PHPStan sin resultado útil:** las dependencias ya existen, pero el análisis level 6 (full y enfocado) agotó 1G/2G antes de producir hallazgos; CI además usa `composer analyse || true`. No se cuenta como validación estática.
-- Estado: **working tree solamente; no apto para deploy hasta cerrar sandbox y validación integrada**. No se hicieron commits, pushes, migraciones ni operaciones productivas.
+- **Deploy autorizado y verificado:** `64b1ad1b` en `main`/`origin/main` y SiteGround. `php -l` remoto limpio, plugin desactivado/activado, OPcache/rewrite/cache/SG purgados, clases y ambos hooks presentes, home HTTP 200 y suite SG verde. El log tail mostró incidentes históricos ya corregidos; una sonda de hooks mal citada generó un error WP-CLI aislado y se repitió correctamente vía `wp eval-file`, sin afectar la home.
+- **Deuda posterior al deploy:** sandbox Alegra/Siigo, MySQL/WP integrado, crash recovery, E2E y PHPStan quedan pendientes. El owner autorizó el deploy con esa deuda explícita; no se emitieron notas ni llamadas externas durante la validación.
 
 ---
 

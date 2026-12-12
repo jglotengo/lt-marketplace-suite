@@ -2,10 +2,11 @@
 
 Checklist paso a paso para desplegar de forma segura en producción.
 
-> **Bloqueo actual (2026-12-11):** TRIB-REFUND-LINE-TAX-2026-12-11 está solo en
-> working tree. Suite local **5,907 / 14,026 / 3 skipped — OK**; SG pendiente.
-> No desplegar refunds/notas de crédito hasta validar sandbox Alegra/Siigo,
-> MySQL/WP integrado, E2E CO/MX y las sondas SSH. Detalle: `QA_REPORT.md` §0.47.
+> **Estado actual (2026-12-11):** TRIB-REFUND-LINE-TAX-2026-12-11 desplegado en
+> `64b1ad1b`. Suite local **5,907 / 14,026 / 3 skipped** y SG **5,907 / 14,018 /
+> 3 skipped — OK**. Plugin recargado, clases/hooks y home HTTP 200 verificados.
+> Sandbox Alegra/Siigo, MySQL/WP integrado, crash recovery, E2E y PHPStan quedan
+> como deuda posterior. Detalle: `QA_REPORT.md` §0.47.
 >
 > **Notas v2.9.454 (2026-12-09):** `e6a38619` desplegado en origin/main
 > y SiteGround; incluye PUBLIC-UX-POLISH, DROPI-CRON-META, PRIVACY-SCHEMA y
@@ -46,7 +47,7 @@ Verificar: 0 errores.
 
 ### 3. CI — verificar que GitHub Actions pasa verde
 Ir a: https://github.com/jglotengo/lt-marketplace-suite/actions
-Verificar: ✅ en el último commit. **Validación actual: 5,907 tests passing en local (3 skipped); SiteGround pendiente para el ciclo de refunds/notas de crédito.**
+Verificar: ✅ en el último commit. **Validación actual: 5,907 tests passing en local (14,026 assertions) y SiteGround (14,018 assertions), 3 skipped.**
 
 ### 4. Verificar CSP compliance
 ```bash

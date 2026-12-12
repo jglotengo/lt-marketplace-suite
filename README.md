@@ -39,11 +39,11 @@ LT Marketplace Suite (LTMS) transforms WooCommerce into a full-featured enterpri
 
 ## v2.9.454 Current Status (2026-12-11)
 
-- **Baseline:** `main`/`origin/main` at `3bd29828`. TRIB-REFUND-LINE-TAX-2026-12-11 is only in the working tree: no commit, push, deploy or SSH validation.
-- **Tests:** local **5,907 / 14,026 assertions / 3 skipped**. SiteGround validation remains pending for TRIB-E2E and the refund/credit-note cycle.
+- **Deployed:** `64b1ad1b` on `main`/`origin/main` and SiteGround; plugin reloaded, migrations/caches purged, hooks verified and home HTTP 200.
+- **Tests:** local **5,907 / 14,026 assertions / 3 skipped**; SiteGround **5,907 / 14,018 assertions / 3 skipped**.
 - **Partial refunds:** per-line net/tax adjustments, recovery of missed partials, exact final remainders, original-status guards and refund-date recognition. Explicit global fallback only for unresolved/global refunds.
 - **Alegra/Siigo:** durable queued credit notes with per-refund idempotency, backoff, invoice snapshots and GET-only reconciliation after creation. UUIDs, folios and internal adjustment links are preserved; no sandbox calls have been made.
-- **Before deploy:** provider sandbox, MySQL/WP integration, E2E CO/MX and SiteGround checks are still required. US/EU/BR cross-border remains a separate normative backlog.
+- **Remaining debt:** provider sandbox, MySQL/WP integration, crash recovery, E2E CO/MX and PHPStan. US/EU/BR cross-border remains a separate normative backlog.
 - **Evidence:** `QA_REPORT.md` §0.47 (current) and §0.45 (original tax audit), `CHANGELOG.md` 2026-12-11.
 
 ---

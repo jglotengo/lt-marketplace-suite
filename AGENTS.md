@@ -25,7 +25,7 @@
   find /tmp/php-opcache-* -type f -delete 2>/dev/null
   # 2) Suite completa (5,907 tests tras TRIB-REFUND-LINE-TAX-2026-12-11,
   #    ~3-6 min; validación 2026-12-11: local 14,026 assertions;
-  #    SG pendiente para TRIB-E2E y el ciclo de refunds; 3 skipped):
+  #    SiteGround 14,018 assertions; 3 skipped):
   LTMS_UNIT_ONLY=true php -d zend.assertions=1 -d assert.active=1 vendor/bin/phpunit \
     --configuration phpunit.xml --testsuite=unit
   ```
