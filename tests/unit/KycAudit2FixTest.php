@@ -142,8 +142,9 @@ class KycAudit2FixTest extends LTMS_Unit_Test_Case {
 		// CAT-DEDUP-001: bumped to 2.9.19 for migrate_2_9_19_category_dedup.
 		// CAT-NORM-002: bumped to 2.9.20 for migrate_2_9_20_category_normalize.
 		// RETENTION-LOG-SWEPT-AT: bumped to 2.9.21 for the legacy log backfill.
-		$this->assertStringContainsString( "CURRENT_VERSION = '2.9.21'", $src,
-			'CURRENT_VERSION debe bumparse a 2.9.21 para que la migración de swept_at corra en sites ya activados.' );
+		// 99ENVIOS-B2B-SUBCLIENTS: bumped to 2.9.22 for per-vendor sub-client connections.
+		$this->assertStringContainsString( "CURRENT_VERSION = '2.9.22'", $src,
+			'CURRENT_VERSION debe bumparse a 2.9.22 para crear conexiones 99Envíos en sites ya activados.' );
 	}
 
 	public function test_01f_migration_dispatched_in_run(): void {

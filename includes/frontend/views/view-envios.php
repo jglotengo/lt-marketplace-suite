@@ -32,6 +32,63 @@ $carriers = class_exists( 'LTMS_Business_Aveonline_Carriers' )
         </p>
     </div>
 
+    <?php
+    // 99ENVIOS-B2B-SUBCLIENTS-2026-12-12: sub-cliente por vendedor.
+    $envios99_state = class_exists( 'LTMS_Business_99Envios_Connections' )
+        ? LTMS_Business_99Envios_Connections::get_state( get_current_user_id() )
+        : [ 'status' => 'disconnected', 'member_user_id' => '', 'api_key_id' => '', 'branch_id' => '', 'environment' => 'sandbox' ];
+    $envios99_labels = [
+        'active'       => __( 'Activo', 'ltms' ),
+        'pending'      => __( 'Activación incompleta', 'ltms' ),
+        'simulated'    => __( 'Sandbox validado', 'ltms' ),
+        'error'        => __( 'Requiere revisión', 'ltms' ),
+        'disconnected' => __( 'No activado', 'ltms' ),
+    ];
+    $envios99_status = $envios99_state['status'];
+    $envios99_label  = $envios99_labels[ $envios99_status ] ?? $envios99_labels['disconnected'];
+    $envios99_provision_label = __( 'Activar 99Envíos', 'ltms' );
+    if ( in_array( $envios99_status, [ 'pending', 'error' ], true ) ) {
+        $envios99_provision_label = __( 'Reintentar activación', 'ltms' );
+    } elseif ( $envios99_status === 'simulated' ) {
+        $envios99_provision_label = __( 'Validar sandbox de nuevo', 'ltms' );
+    }
+    ?>
+    <div class="ltms-card" id="ltms-99envios-connection" style="margin-bottom:24px;">
+        <div class="ltms-card-header" style="padding:16px 20px;border-bottom:1px solid #f3f4f6;">
+            <h3 style="margin:0;font-size:0.95rem;font-weight:600;color:#374151;"><?php esc_html_e( 'Cuenta 99Envíos', 'ltms' ); ?></h3>
+        </div>
+        <div class="ltms-card-body" style="padding:20px;">
+            <p style="margin:0 0 12px;font-size:0.85rem;color:#4b5563;">
+                <strong><?php esc_html_e( 'Estado:', 'ltms' ); ?></strong> <span data-ltms-99envios-status><?php echo esc_html( $envios99_label ); ?></span>
+                · <strong><?php esc_html_e( 'Entorno:', 'ltms' ); ?></strong> <?php echo esc_html( $envios99_state['environment'] ); ?>
+            </p>
+            <p style="margin:0 0 16px;font-size:0.8rem;color:#6b7280;">
+                <?php esc_html_e( 'No necesitas crear una cuenta ni ingresar códigos. Lo Tengo creará un sub-cliente y una API key cifrada para tu tienda. El comprador verá envío gratis y el flete real se descontará de tu billetera según la política de precio todo incluido.', 'ltms' ); ?>
+            </p>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <?php if ( $envios99_status !== 'active' ) : ?>
+                    <button type="button" class="ltms-btn ltms-btn-sm" data-ltms-99envios-action="provision" style="padding:8px 14px;"><?php echo esc_html( $envios99_provision_label ); ?></button>
+                <?php else : ?>
+                    <button type="button" class="ltms-btn ltms-btn-sm" data-ltms-99envios-action="rotate" style="padding:8px 14px;"><?php esc_html_e( 'Rotar API key', 'ltms' ); ?></button>
+                    <button type="button" class="ltms-btn ltms-btn-sm" data-ltms-99envios-action="disconnect" style="padding:8px 14px;"><?php esc_html_e( 'Desactivar', 'ltms' ); ?></button>
+                <?php endif; ?>
+            </div>
+            <div data-ltms-99envios-result role="status" aria-live="polite" style="display:none;margin-top:12px;font-size:0.85rem;"></div>
+        </div>
+    </div>
+    <?php
+    wp_enqueue_script( 'ltms-99envios', ltms_asset_url( 'js/ltms-99envios' ), [ 'jquery' ], LTMS_VERSION, true );
+    wp_localize_script( 'ltms-99envios', 'LTMS99Envios', [
+        'ajaxUrl' => ltms_ajax_url(),
+        'nonce'   => wp_create_nonce( 'ltms_99envios_nonce' ),
+        'i18n'    => [
+            'working'           => __( 'Procesando…', 'ltms' ),
+            'genericError'      => __( 'No se pudo completar la operación.', 'ltms' ),
+            'confirmDisconnect' => __( '¿Desactivar 99Envíos para tu tienda? El sub-cliente y sus API keys quedarán inactivos y dejará de cotizar.', 'ltms' ),
+        ],
+    ] );
+    ?>
+
     <!-- AUDIT-SHIPPING-ENGINE #19 FIX: Stats unificadas de envíos por carrier. -->
     <?php
     $vendor_id = get_current_user_id();

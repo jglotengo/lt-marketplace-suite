@@ -30,7 +30,7 @@ final class LTMS_DB_Migrations {
      * del panel vendedor (Productos → Nuevo/Editar) y la tabla Override por
      * Categoría del admin (Envíos).
      */
-    private const CURRENT_VERSION = '2.9.21';
+    private const CURRENT_VERSION = '2.9.22';
 
     /**
      * Ejecuta las migraciones pendientes.
@@ -136,6 +136,10 @@ final class LTMS_DB_Migrations {
 
         if ( version_compare( $installed_version, '2.9.21', '<' ) ) {
             self::migrate_2_9_21_retention_log_swept_at();
+        }
+
+        if ( version_compare( $installed_version, '2.9.22', '<' ) ) {
+            self::migrate_2_9_22_99envios();
         }
 
         update_option( 'ltms_db_version', self::CURRENT_VERSION );
@@ -4065,5 +4069,16 @@ final class LTMS_DB_Migrations {
                 'v2.9.21 RETENTION-LOG-SWEPT-AT: columna/backfill/default e índice verificados sin perder historial.'
             );
         }
+    }
+
+    /**
+     * Migración v2.9.22 — 99ENVIOS-B2B-SUBCLIENTS-2026-12-12.
+     * Tabla aditiva de sub-clientes y API keys cifradas por vendedor.
+     */
+    private static function migrate_2_9_22_99envios(): void {
+        if ( ! class_exists( 'LTMS_Business_99Envios_Connections' ) ) {
+            require_once dirname( __DIR__, 2 ) . '/business/class-ltms-business-99envios-connections.php';
+        }
+        \LTMS_Business_99Envios_Connections::create_table();
     }
 }

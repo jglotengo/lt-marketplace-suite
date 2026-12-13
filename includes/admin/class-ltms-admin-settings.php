@@ -116,6 +116,7 @@ final class LTMS_Admin_Settings {
                 'ltms_aveonline_clave', 'ltms_aveonline_clave_guia', 'ltms_aveonline_onboarding_token', 'ltms_zapsign_api_token', 'ltms_tptc_api_key',
                 'ltms_xcover_api_key', 'ltms_backblaze_app_key',
                 'ltms_uber_direct_client_secret', 'ltms_heka_api_key',
+                'ltms_99envios_api_key', 'ltms_99envios_hmac_secret', // 99ENVIOS-B2B-SUBCLIENTS-2026-12-12
                 'ltms_alegra_token',          // v2.1.0
                 'ltms_google_client_secret',  // v2.2.0 (M-62)
                 'ltms_deprisa_password',      // AUDIT-SHIPPING-ENGINE #5 — Deprisa password encryption.
@@ -139,6 +140,13 @@ final class LTMS_Admin_Settings {
             if ( in_array( $key, $encrypted_fields, true ) ) {
                 // DR2-P1-08: encrypt_if_plain reconoce v1 y v2, evita doble cifrado.
                 $sanitized[ $key ] = LTMS_Core_Security::encrypt_if_plain( sanitize_text_field( $value ) );
+                continue;
+            }
+
+            // 99ENVIOS-B2B-SUBCLIENTS-2026-12-12: entorno cerrado, sandbox seguro por defecto.
+            if ( 'ltms_99envios_environment' === $key ) {
+                $environment = strtolower( sanitize_text_field( (string) $value ) );
+                $sanitized[ $key ] = in_array( $environment, [ 'sandbox', 'production' ], true ) ? $environment : 'sandbox';
                 continue;
             }
 
@@ -379,6 +387,7 @@ final class LTMS_Admin_Settings {
             'uber_direct' => [ 'ltms_uber_direct_enabled' ],
             'heka'        => [ 'ltms_heka_enabled' ],
             'aveonline'   => [ 'ltms_aveonline_enabled' ],
+            '99envios'    => [ 'ltms_99envios_enabled' ],
             'xcover'      => [ 'ltms_xcover_parcel_protection', 'ltms_xcover_purchase_protection' ],
             'alegra'      => [
                 'ltms_alegra_enabled', 'ltms_alegra_auto_invoice',
@@ -533,7 +542,7 @@ final class LTMS_Admin_Settings {
         }
 
         $provider = sanitize_key( $_POST['provider'] ?? '' ); // phpcs:ignore
-        $allowed  = [ 'siigo', 'openpay', 'addi', 'aveonline', 'zapsign', 'tptc', 'xcover', 'backblaze', 'uber', 'heka', 'alegra', 'deprisa' ];
+        $allowed  = [ 'siigo', 'openpay', 'addi', 'aveonline', '99envios', 'zapsign', 'tptc', 'xcover', 'backblaze', 'uber', 'heka', 'alegra', 'deprisa' ];
 
         if ( ! in_array( $provider, $allowed, true ) ) {
             wp_send_json_error( __( 'Proveedor no válido.', 'ltms' ) );

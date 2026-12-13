@@ -872,6 +872,11 @@ final class LTMS_Core_Kernel {
             LTMS_Business_Aveonline_ShipmentRelations::init();
         }
 
+        // 99ENVIOS-B2B-SUBCLIENTS-2026-12-12: sub-cliente y API key por vendedor.
+        if ( class_exists( 'LTMS_Business_99Envios_Onboarding' ) ) {
+            LTMS_Business_99Envios_Onboarding::init();
+        }
+
         // v2.7.0 — Guías de envío del vendedor (tabla local + 6 handlers AJAX)
         if ( class_exists( 'LTMS_Business_Aveonline_Guias' ) ) {
             LTMS_Business_Aveonline_Guias::init();
@@ -960,8 +965,12 @@ final class LTMS_Core_Kernel {
         add_filter( 'woocommerce_shipping_methods', [ $this, 'register_shipping_methods' ] );
 
         // Registrar proveedor Heka en la API Factory (v1.6.0)
-        if ( class_exists( 'LTMS_Api_Factory' ) && class_exists( 'LTMS_Api_Heka' ) ) {
+        if ( class_exists( 'LTMS_Api_Heka' ) ) {
             LTMS_Api_Factory::register( 'heka', 'LTMS_Api_Heka' );
+        }
+        // 99ENVIOS-B2B-SUBCLIENTS-2026-12-12: cliente de comercio/sub-cliente.
+        if ( class_exists( 'LTMS_Api_99Envios' ) ) {
+            LTMS_Api_Factory::register( '99envios', 'LTMS_Api_99Envios' );
         }
 
         // Webhook router
@@ -1003,6 +1012,7 @@ final class LTMS_Core_Kernel {
             'LTMS_Shipping_Method_Uber_Direct',
             'LTMS_Shipping_Method_Aveonline',
             'LTMS_Shipping_Method_Heka',
+            'LTMS_Shipping_Method_99Envios',
             'LTMS_Shipping_Method_Pickup',
             'LTMS_Shipping_Method_Own_Delivery',  // v1.7.0
             'LTMS_Shipping_Method_Free_Absorbed', // v2.0.0

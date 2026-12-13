@@ -153,6 +153,7 @@ $pending_kyc = (int) $wpdb->get_var(
                     ],
                     '🚚 Logística' => [
                         [ 'key' => 'ltms_aveonline_enabled',    'name' => 'Aveonline',       'provider' => 'aveonline',   'tab' => 'aveonline' ],
+                        [ 'key' => 'ltms_99envios_enabled',     'name' => '99Envíos',        'provider' => '99envios',    'tab' => '99envios' ],
                         [ 'key' => 'ltms_heka_enabled',         'name' => 'Heka Entrega',    'provider' => 'heka',        'tab' => 'heka' ],
                         [ 'key' => 'ltms_uber_direct_enabled',  'name' => 'Uber Direct',     'provider' => 'uber',        'tab' => 'uber_direct' ],
                         [ 'key' => 'ltms_deprisa_enabled',      'name' => 'Deprisa',         'provider' => 'deprisa',     'tab' => 'deprisa' ],

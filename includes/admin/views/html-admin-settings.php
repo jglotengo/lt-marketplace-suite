@@ -26,6 +26,7 @@ $tabs = [
     'uber_direct' => __( "Uber Direct", "ltms" ),
     'heka'        => __( "Heka Entrega", "ltms" ),
     'aveonline'   => __( "Aveonline", "ltms" ),
+    '99envios'    => __( "99Envíos", "ltms" ),
     'xcover'      => __( "Seguros XCover", "ltms" ),
     // v2.1.0 — Contabilidad
     'alegra'      => __( "Alegra Contabilidad", "ltms" ),

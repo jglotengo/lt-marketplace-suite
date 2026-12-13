@@ -139,6 +139,7 @@ final class PanelAuditE2ETest extends LTMS_Unit_Test_Case {
 			[ 'includes/frontend/views/view-redi.php', 'js/ltms-redi' ],
 			[ 'includes/frontend/views/view-drivers.php', 'js/ltms-drivers' ],
 			[ 'includes/frontend/views/view-envios.php', 'js/ltms-envios' ],
+			[ 'includes/frontend/views/view-envios.php', 'js/ltms-99envios' ],
 			[ 'includes/frontend/views/view-marketing.php', 'js/ltms-marketing' ],
 			[ 'includes/frontend/views/view-ordenes-compra.php', 'js/ltms-ordenes-compra' ],
 			[ 'includes/frontend/views/view-insurance.php', 'js/ltms-insurance-view' ],
@@ -216,8 +217,8 @@ final class PanelAuditE2ETest extends LTMS_Unit_Test_Case {
 
 		$this->assertStringContainsString( 'PANEL-E2E-009 (P0) FIX', $src,
 			'El fix PANEL-E2E-009 debe estar documentado en las migraciones.' );
-		$this->assertStringContainsString( "private const CURRENT_VERSION = '2.9.21';", $src,
-			'La versión de migración debe bumpear a 2.9.21 (RETENTION-LOG-SWEPT-AT; drivers 2.9.18 ya dispatcheada).' );
+		$this->assertStringContainsString( "private const CURRENT_VERSION = '2.9.22';", $src,
+			'La versión de migración debe bumpear a 2.9.22 (99ENVIOS-B2B-SUBCLIENTS; drivers 2.9.18 ya dispatcheada).' );
 		$this->assertStringContainsString( "migrate_2_9_18_drivers_schema", $src,
 			'Debe existir el delta migrate_2_9_18_drivers_schema.' );
 

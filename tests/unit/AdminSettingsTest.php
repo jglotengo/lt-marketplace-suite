@@ -84,6 +84,27 @@ class AdminSettingsTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case
         $this->assertStringStartsWith('v2:', $result['ltms_backblaze_app_key']);
     }
 
+    public function test_sanitize_encrypts_99envios_commerce_credentials(): void
+    {
+        $result = $this->settings->sanitize_settings([
+            'ltms_99envios_api_key' => 'commerce-key',
+            'ltms_99envios_hmac_secret' => 'shared-secret',
+        ]);
+        $this->assertStringStartsWith('v2:', $result['ltms_99envios_api_key']);
+        $this->assertStringStartsWith('v2:', $result['ltms_99envios_hmac_secret']);
+        $this->assertSame('commerce-key', \LTMS_Core_Security::decrypt($result['ltms_99envios_api_key']));
+        $this->assertSame('shared-secret', \LTMS_Core_Security::decrypt($result['ltms_99envios_hmac_secret']));
+    }
+
+    public function test_sanitize_99envios_environment_is_strict_and_defaults_to_sandbox(): void
+    {
+        Functions\when('sanitize_text_field')->alias(static fn(string $v): string => trim(strip_tags($v)));
+        $production = $this->settings->sanitize_settings(['ltms_99envios_environment' => 'PRODUCTION']);
+        $invalid = $this->settings->sanitize_settings(['ltms_99envios_environment' => 'prod']);
+        $this->assertSame('production', $production['ltms_99envios_environment']);
+        $this->assertSame('sandbox', $invalid['ltms_99envios_environment']);
+    }
+
     public function test_sanitize_preserves_already_encrypted_field(): void
     {
         $already = 'v1:' . base64_encode('already-encrypted');

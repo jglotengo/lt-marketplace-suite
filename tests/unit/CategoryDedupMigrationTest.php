@@ -153,10 +153,10 @@ final class CategoryDedupMigrationTest extends LTMS_Unit_Test_Case {
 	public function test_09_current_version_bumped_to_2_9_19(): void {
 		$src = $this->migrations_src();
 
-		// RETENTION-LOG-SWEPT-AT: bumped a 2.9.21 (sigue a la última migración);
+		// 99ENVIOS-B2B-SUBCLIENTS: bumped a 2.9.22 (sigue a la última migración);
 		// el literal se actualiza con cada migración nueva.
-		$this->assertStringContainsString( "CURRENT_VERSION = '2.9.21'", $src,
-			'CURRENT_VERSION debe bumparse a 2.9.21 para que la migración de swept_at corra en sites ya activados.' );
+		$this->assertStringContainsString( "CURRENT_VERSION = '2.9.22'", $src,
+			'CURRENT_VERSION debe bumparse a 2.9.22 para crear conexiones 99Envíos en sites ya activados.' );
 	}
 
 	public function test_10_migration_dispatched_in_run(): void {

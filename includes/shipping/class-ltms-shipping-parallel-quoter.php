@@ -273,6 +273,40 @@ class LTMS_Shipping_Parallel_Quoter {
                         }
                 }
 
+                // 99ENVIOS-B2B-SUBCLIENTS-2026-12-12: cotización interna con la
+                // key del vendedor y el HMAC del comercio. El cliente sigue viendo
+                // el modo de envío configurado por LTMS (p. ej. gratis absorbido).
+                if ( 'CO' === $country
+                        && 'yes' === LTMS_Core_Config::get( 'ltms_99envios_enabled', 'no' )
+                        && class_exists( 'LTMS_Shipping_Method_99Envios' )
+                        && class_exists( 'LTMS_Business_99Envios_Connections' ) ) {
+                        try {
+                                $vendor99 = \LTMS_Shipping_Method_99Envios::resolve_vendor_id( $package );
+                                if ( $vendor99 > 0 ) {
+                                        $connection99 = \LTMS_Business_99Envios_Connections::get_state( $vendor99 );
+                                        $can_quote99  = 'active' === $connection99['status']
+                                                || ( 'simulated' === $connection99['status'] && 'sandbox' === $connection99['environment'] );
+                                        $quote99      = $can_quote99 ? \LTMS_Shipping_Method_99Envios::build_quote_payload( $package ) : [];
+                                        if ( ! empty( $quote99 ) ) {
+                                                $message99 = \LTMS_Business_99Envios_Connections::get_client( $vendor99 )->get_quote_http_request( $quote99 );
+                                                $headers99 = [];
+                                                foreach ( $message99['headers'] as $header_name => $header_value ) {
+                                                        $headers99[] = $header_name . ': ' . $header_value;
+                                                }
+                                                $requests['99envios'] = self::build_curl_opts_post(
+                                                        $message99['url'],
+                                                        $headers99,
+                                                        $message99['body']
+                                                );
+                                        }
+                                }
+                        } catch ( \Throwable $e ) {
+                                if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                                        \LTMS_Core_Logger::warning( '99ENVIOS_PARALLEL_REQUEST_FAILED', $e->getMessage(), [ 'vendor_id' => $vendor99 ?? 0 ] );
+                                }
+                        }
+                }
+
                 return $requests;
         }
 
@@ -349,6 +383,29 @@ class LTMS_Shipping_Parallel_Quoter {
                                 $hrs  = round( $eta / 3600, 1 );
                                 return $cost > 0 ? [ 'provider' => 'uber', 'cost' => $cost, 'estimated_days' => 0,
                                         'label' => 'Uber Direct (~' . $hrs . 'h)', 'badges' => [] ] : null;
+
+                        case '99envios':
+                                $best = null;
+                                foreach ( (array) ( $data['data'] ?? [] ) as $option ) {
+                                        $option_cost = (float) ( $option['total_value'] ?? 0 );
+                                        if ( $option_cost <= 0 ) {
+                                                continue;
+                                        }
+                                        if ( $best === null || $option_cost < (float) $best['total_value'] ) {
+                                                $best = $option;
+                                        }
+                                }
+                                if ( $best === null ) {
+                                        return null;
+                                }
+                                $days99 = (int) ( $best['estimated_days'] ?? 0 );
+                                return [
+                                        'provider'       => '99envios',
+                                        'cost'           => (float) $best['total_value'],
+                                        'estimated_days' => $days99,
+                                        'label'          => sprintf( '99Envíos / %s%s', (string) ( $best['carrier'] ?? $best['carrier_code'] ?? 'Transportadora' ), $days99 > 0 ? ' (' . $days99 . ' días)' : '' ),
+                                        'badges'         => [],
+                                ];
                 }
                 return null;
         }
@@ -449,6 +506,19 @@ class LTMS_Shipping_Parallel_Quoter {
                 $uber_token = get_transient( 'ltms_uber_access_token' );
                 if ( $uber_token && ! empty( $dest['postcode'] ) && LTMS_Core_Config::get( 'ltms_uber_direct_customer_id', '' ) ) {
                         $carriers[] = 'uber';
+                }
+                if ( 'CO' === $country
+                        && 'yes' === LTMS_Core_Config::get( 'ltms_99envios_enabled', 'no' )
+                        && class_exists( 'LTMS_Shipping_Method_99Envios' )
+                        && class_exists( 'LTMS_Business_99Envios_Connections' ) ) {
+                        $vendor99 = \LTMS_Shipping_Method_99Envios::resolve_vendor_id( $package );
+                        if ( $vendor99 > 0 ) {
+                                $connection99 = \LTMS_Business_99Envios_Connections::get_state( $vendor99 );
+                                if ( 'active' === $connection99['status']
+                                        || ( 'simulated' === $connection99['status'] && 'sandbox' === $connection99['environment'] ) ) {
+                                        $carriers[] = '99envios:' . $vendor99 . ':' . $connection99['member_user_id'] . ':' . $connection99['environment'] . ':' . $connection99['status'];
+                                }
+                        }
                 }
 
                 $cache_data = [

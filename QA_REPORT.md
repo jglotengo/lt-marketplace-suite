@@ -1,11 +1,41 @@
 # LT Marketplace Suite — QA Report
 
 **Version:** 2.9.454
-**Report Date:** 2026-12-11
+**Report Date:** 2026-12-12
 **Environment:** Ubuntu 22.04 · PHP 8.2 · MySQL 8.0 · WordPress 6.3+ · WooCommerce 8.0+
-**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06, PROD-CRON-HOTFIX-2026-12-06, PUBLIC-UX-POLISH-2026-12-09, DROPI-CRON-META-2026-12-09, PRIVACY-SCHEMA-2026-12-09, RETENTION-LOG-SWEPT-AT-2026-12-09, TRIB-E2E-2026-12-09, PRIVACY-REFERENCE-UNIQUE-2026-12-10, TRIB-REFUND-LINE-TAX-2026-12-11, AVE-AUTH-DUAL-2026-12-11)
-**Commits:** `main`/`origin/main` y SiteGround en `75e80560` para AVE-AUTH-DUAL-2026-12-11. La evidencia posterior al deploy se sincroniza en un commit documental separado.
+**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06, PROD-CRON-HOTFIX-2026-12-06, PUBLIC-UX-POLISH-2026-12-09, DROPI-CRON-META-2026-12-09, PRIVACY-SCHEMA-2026-12-09, RETENTION-LOG-SWEPT-AT-2026-12-09, TRIB-E2E-2026-12-09, PRIVACY-REFERENCE-UNIQUE-2026-12-10, TRIB-REFUND-LINE-TAX-2026-12-11, AVE-AUTH-DUAL-2026-12-11, 99ENVIOS-B2B-SUBCLIENTS-2026-12-12)
+**Commits:** baseline desplegado `895ec0cf`. Esta versión incorpora 99ENVIOS-B2B-SUBCLIENTS-2026-12-12; la validación externa y el despliegue en SiteGround quedan pendientes.
 **Audits completed:** 40+ ciclos históricos; lote financiero y backlog DR2 revisados en dos pasadas independientes.
+
+---
+
+## 0.49. 99ENVIOS-B2B-SUBCLIENTS-2026-12-12 — Comercio único y vendedores aislados
+
+**Scope:** revisión de los cuatro documentos reales de `API 99ENVIOS LO TENGO` y corrección de arquitectura antes de cualquier commit/deploy. El owner confirmó que Lo Tengo paga a 99Envíos y descuenta el flete al vendedor, por lo que la fuente válida es `api_b2b_documentation.md` §12. El enfoque local anterior de Empresa Aliada/Caso 1 fue retirado por completo; no convive con el modelo B2B.
+
+### Implementación y correcciones
+
+- `LTMS_Api_99Envios` conserva la firma exacta `{timestamp}.{METHOD}.{path}.{raw_body}`, la URL sin prefijo duplicado y query fuera del HMAC. Usa `ltms_99envios_api_key` y `ltms_99envios_hmac_secret` del comercio; las claves enterprise y endpoints `enterprise-*` fueron eliminados.
+- Nuevos métodos `/team-members`: crear sub-cliente, emitir/regenerar/revocar API key y activar/desactivar al vendedor. La desactivación remota sí deshabilita al sub-cliente y todas sus keys; no se confunde con pausar un webhook.
+- Persistencia B2B en `lt_99envios_connections`: `vendor_id` único, `member_user_id`, `api_key_id`, API key cifrada, `branch_id`, entorno y estado. El Secret HMAC no se duplica en la tabla ni llega al navegador.
+- Aprovisionamiento AJAX con nonce y rol vendedor: no duplica miembros en reintentos, rota sin cambiar `member_user_id`, revoca una key nueva si falla su persistencia y conserva credenciales locales si la desactivación remota falla. Cambiar de entorno no reutiliza miembros simulados; una conexión activa debe desactivarse antes de cambiar.
+- Sandbox se guarda como `simulated`, sin API keys ficticias. Las cotizaciones sandbox usan la key de comercio porque las keys de sub-cliente emitidas por sandbox no autentican peticiones posteriores. Producción exige key individual activa por vendedor.
+- El panel permite activar, reintentar, rotar y desactivar 99Envíos sin códigos temporales. Explica que el comprador ve envío gratis y que el flete se descuenta de la billetera del vendedor.
+- 99Envíos participa en `LTMS_Shipping_Parallel_Quoter` con el mismo payload/body firmado del cliente API. Se selecciona la tarifa más barata para alimentar el costo absorbido y la caché se invalida por vendedor, miembro, entorno y estado. El comparador AJAX sin tarjeta/consumidor para 99Envíos fue retirado.
+
+### Verificación
+
+- Foco 99Envíos + settings + panel + cotizador paralelo: **223 tests / 429 assertions — OK**. Cubre firma/URL/body, endpoints de miembros, cifrado, reintentos, compensación por fallo DB, rotación, desactivación, cambio sandbox→producción, cotización individual y selección paralela.
+- Suite completa local: **5,936 tests / 14,152 assertions / 3 skipped — OK** en 5:55. No hubo regresiones.
+- `npm run lint`: **362 PHP + 51 JS — 0 errores**. `node --check` del asset original/minificado y `git diff --check`: correctos.
+- La implementación y las pruebas se realizaron sin credenciales reales, llamadas externas, sub-clientes reales, generación de guías ni cambios en SiteGround. El deploy queda pendiente.
+
+### Pendiente
+
+- Configurar la API key de comercio y el Secret HMAC compartido, habilitar B2B para el tenant de Lo Tengo y validar un piloto real controlado. Sandbox solo valida formatos; no persiste miembros ni keys.
+- Asignar sucursales reales por vendedor y validar cobertura, tarifas y costo absorbido en el ledger/wallet.
+- Cotización individual con `quote_id`, emisión idempotente, etiquetas, webhook B2B `/webhook` con `tenant_id`, deduplicación y reconciliación.
+- Ejecutar suite y validación SSH en SiteGround únicamente cuando se autorice un despliegue controlado.
 
 ---
 
