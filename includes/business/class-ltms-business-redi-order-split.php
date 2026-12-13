@@ -81,7 +81,7 @@ class LTMS_Business_Redi_Order_Split {
         // estaba en process() con $origin_vendor_id indefinido → siempre caía
         // al default 0.15.
         $platform_rate = class_exists( 'LTMS_Commission_Strategy' )
-            ? LTMS_Commission_Strategy::get_rate( $origin_vendor_id, $order )
+            ? LTMS_Commission_Strategy::get_rate( $origin_vendor_id, $order, true )
             : (float) LTMS_Core_Config::get( 'ltms_platform_commission_rate', 0.15 );
 
         // AUDIT-RD-BK RD-3 FIX: anti-comisión-circular. Si el customer que

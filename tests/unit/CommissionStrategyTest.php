@@ -96,9 +96,13 @@ class CommissionStrategyTest extends LTMS_Unit_Test_Case {
         $this->assertStringContainsString( 'array', (string) $rt );
     }
 
-    public function test_get_rate_has_two_parameters(): void {
+    public function test_get_rate_has_two_required_parameters_and_optional_redi_context(): void {
         $rm = new \ReflectionMethod( 'LTMS_Commission_Strategy', 'get_rate' );
-        $this->assertCount( 2, $rm->getParameters() );
+        $this->assertCount( 3, $rm->getParameters() );
+        $this->assertSame( 2, $rm->getNumberOfRequiredParameters() );
+        $context = $rm->getParameters()[2];
+        $this->assertSame( 'include_redi', $context->getName() );
+        $this->assertFalse( $context->getDefaultValue() );
     }
 
     public function test_get_rate_summary_has_one_parameter(): void {
@@ -577,6 +581,66 @@ class CommissionStrategyTest extends LTMS_Unit_Test_Case {
     public function test_init_no_lanza_excepcion(): void {
         $this->expectNotToPerformAssertions();
         \LTMS_Commission_Strategy::init();
+    }
+
+    public function test_product_type_rate_is_resolved_per_vendor_in_multi_vendor_order(): void {
+        Functions\when( 'get_user_meta' )->justReturn( '' );
+        Functions\when( 'get_post_meta' )->alias(
+            static fn( int $pid, string $key ): mixed => match ( $key ) {
+                '_ltms_vendor_id' => $pid === 10 ? 1 : 2,
+                '_ltms_product_type' => $pid === 10 ? 'physical' : 'digital',
+                default => '',
+            }
+        );
+        \LTMS_Core_Config::set( 'ltms_volume_tiers_enabled', 'no' );
+        \LTMS_Core_Config::set( 'ltms_category_commission_rates', [] );
+        \LTMS_Core_Config::set( 'ltms_commission_physical', 0.10 );
+        \LTMS_Core_Config::set( 'ltms_commission_digital', 0.15 );
+        $order = $this->make_order_mock( [ 10, 20 ] );
+
+        $this->assertEqualsWithDelta( 0.15, \LTMS_Commission_Strategy::get_rate( 2, $order ), self::DELTA, 'El vendor digital no debe heredar physical del primer producto de otro vendor.' );
+        $this->assertEqualsWithDelta( 0.10, \LTMS_Commission_Strategy::get_rate( 1, $order ), self::DELTA );
+    }
+
+    public function test_category_rate_is_resolved_per_vendor_in_multi_vendor_order(): void {
+        Functions\when( 'get_user_meta' )->justReturn( '' );
+        Functions\when( 'get_post_meta' )->alias(
+            static fn( int $pid, string $key ): mixed => match ( $key ) {
+                '_ltms_vendor_id' => $pid === 10 ? 1 : 2,
+                '_ltms_product_type' => 'physical',
+                default => '',
+            }
+        );
+        Functions\when( 'wp_get_post_terms' )->alias(
+            static fn( int $pid ): array => $pid === 10 ? [ 101 ] : [ 202 ]
+        );
+        \LTMS_Core_Config::set( 'ltms_volume_tiers_enabled', 'no' );
+        \LTMS_Core_Config::set( 'ltms_category_commission_rates', [ 101 => 0.10, 202 => 0.20 ] );
+        $order = $this->make_order_mock( [ 10, 20 ] );
+
+        $this->assertEqualsWithDelta( 0.20, \LTMS_Commission_Strategy::get_rate( 2, $order ), self::DELTA, 'La categoría de otro vendor no puede definir la tasa.' );
+        $this->assertEqualsWithDelta( 0.10, \LTMS_Commission_Strategy::get_rate( 1, $order ), self::DELTA );
+    }
+
+    public function test_regular_and_redi_items_do_not_share_product_type_rate(): void {
+        Functions\when( 'get_user_meta' )->justReturn( '' );
+        Functions\when( 'get_post_meta' )->alias(
+            static fn( int $pid, string $key ): mixed => match ( $key ) {
+                '_ltms_vendor_id' => 1,
+                '_ltms_redi_origin_vendor_id' => 1,
+                '_ltms_redi_origin_product_id' => $pid === 20 ? 'origin-20' : '',
+                '_ltms_product_type' => $pid === 20 ? 'digital' : 'physical',
+                default => '',
+            }
+        );
+        \LTMS_Core_Config::set( 'ltms_volume_tiers_enabled', 'no' );
+        \LTMS_Core_Config::set( 'ltms_category_commission_rates', [] );
+        \LTMS_Core_Config::set( 'ltms_commission_physical', 0.10 );
+        \LTMS_Core_Config::set( 'ltms_commission_digital', 0.15 );
+        $order = $this->make_order_mock( [ 20, 10 ] ); // ReDi primero a propósito.
+
+        $this->assertEqualsWithDelta( 0.10, \LTMS_Commission_Strategy::get_rate( 1, $order ), self::DELTA, 'Regular debe ignorar el clon ReDi aunque aparezca primero.' );
+        $this->assertEqualsWithDelta( 0.15, \LTMS_Commission_Strategy::get_rate( 1, $order, true ), self::DELTA, 'ReDi debe evaluar solo el producto origen revendido.' );
     }
 
     // ════════════════════════════════════════════════════════════════════════

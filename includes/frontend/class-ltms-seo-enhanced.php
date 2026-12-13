@@ -336,8 +336,9 @@ class LTMS_SEO_Enhanced {
         echo '  <link>' . esc_url( home_url( '/vendedores-nuevos/' ) ) . '</link>' . "\n";
         echo '  <description>' . esc_html__( 'Vendedores recién verificados en el marketplace', 'ltms' ) . '</description>' . "\n";
 
+        // FEED-COMMISSION-AUDIT-2026-12-12: roles reales LTMS; 'vendor' no existe.
         $vendors = get_users( [
-            'role'       => 'vendor',
+            'role__in'   => [ 'ltms_vendor', 'ltms_vendor_premium' ],
             'number'     => 50,
             'orderby'    => 'registered',
             'number'     => 50,  // FASE8: prevent unbounded query

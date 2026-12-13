@@ -210,12 +210,18 @@ class LTMS_Api_Dropi extends LTMS_Abstract_API_Client {
 		// Fusionar productos + rankings (los rankings aportan tier/vendidas_dia,
 		// imprescindibles para R4; usar solo `productos` dejaba todo rechazado).
 		$productos = class_exists( 'LTMS_Business_Dropi_Rules' )
-			? LTMS_Business_Dropi_Rules::merge_feed_products( $decoded )
+			? LTMS_Business_Dropi_Rules::complete_feed_products( $decoded )
 			: ( $decoded['productos'] ?? $decoded['products'] ?? $decoded['ranking_total'] ?? ( isset( $decoded[0] ) ? $decoded : [] ) );
 		$provs     = $decoded['proveedores'] ?? $decoded['suppliers'] ?? [];
 
+		// FEED-COMMISSION-AUDIT-2026-12-12: un snapshot vacío no es evidencia
+		// de que el catálogo fue eliminado; abortar antes de contar ausencias.
+		if ( ! is_array( $productos ) || $productos === [] ) {
+			throw new \RuntimeException( 'LTMS Dropi feed vacío: se conserva el catálogo anterior.' );
+		}
+
 		return [
-			'productos'   => is_array( $productos ) ? $productos : [],
+			'productos'   => $productos,
 			'proveedores' => is_array( $provs ) ? $provs : [],
 		];
 	}

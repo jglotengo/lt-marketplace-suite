@@ -1232,14 +1232,42 @@ final class LTMS_Dashboard_Logic {
         // SOLUCIÓN: SQL directo que busca en 3 lugares:
         // 1. _ltms_vendor_id en el meta del pedido (single-vendor)
         // 2. _ltms_redi_origin_vendor_id en el meta del pedido (ReDi origin)
-        // 3. _ltms_vendor_id en los productos de los items del pedido (multi-vendor)
+        // 3. _ltms_vendor_id o _ltms_redi_origin_vendor_id en productos de los items (multi-vendor/ReDi)
+        // FEED-COMMISSION-AUDIT-2026-12-12: soporta HPOS y todos los orígenes ReDi.
         global $wpdb;
+        $hpos = self::is_hpos_order_storage_enabled();
+        $order_alias = $hpos ? 'o.id' : 'p.ID';
+        $order_meta_table = $hpos ? "{$wpdb->prefix}wc_orders_meta" : "{$wpdb->postmeta}";
+        $order_meta_id_field = $hpos ? 'id' : 'meta_id';
+        $order_date_field = $hpos ? 'o.date_created_gmt' : 'p.post_date';
+
+        $from_sql = $hpos
+            ? "FROM {$wpdb->prefix}wc_orders o
+                 LEFT JOIN {$order_meta_table} om1 ON o.id = om1.order_id AND om1.meta_key = '_ltms_vendor_id' AND om1.meta_value = %d
+                 LEFT JOIN {$order_meta_table} om2 ON o.id = om2.order_id AND om2.meta_key = '_ltms_redi_origin_vendor_id' AND om2.meta_value = %d
+                 LEFT JOIN {$wpdb->prefix}woocommerce_order_items oi ON o.id = oi.order_id
+                 LEFT JOIN {$wpdb->prefix}woocommerce_order_itemmeta oim ON oi.order_item_id = oim.order_item_id AND oim.meta_key = '_product_id'
+                 LEFT JOIN {$wpdb->postmeta} pm3 ON oim.meta_value = pm3.post_id
+                     AND ((pm3.meta_key = '_ltms_vendor_id' AND pm3.meta_value = %d)
+                        OR (pm3.meta_key = '_ltms_redi_origin_vendor_id' AND pm3.meta_value = %d))"
+            : "FROM {$wpdb->posts} p
+                 LEFT JOIN {$wpdb->postmeta} pm1 ON p.ID = pm1.post_id AND pm1.meta_key = '_ltms_vendor_id' AND pm1.meta_value = %d
+                 LEFT JOIN {$wpdb->postmeta} pm2 ON p.ID = pm2.post_id AND pm2.meta_key = '_ltms_redi_origin_vendor_id' AND pm2.meta_value = %d
+                 LEFT JOIN {$wpdb->prefix}woocommerce_order_items oi ON p.ID = oi.order_id
+                 LEFT JOIN {$wpdb->prefix}woocommerce_order_itemmeta oim ON oi.order_item_id = oim.order_item_id AND oim.meta_key = '_product_id'
+                 LEFT JOIN {$wpdb->postmeta} pm3 ON oim.meta_value = pm3.post_id
+                     AND ((pm3.meta_key = '_ltms_vendor_id' AND pm3.meta_value = %d)
+                        OR (pm3.meta_key = '_ltms_redi_origin_vendor_id' AND pm3.meta_value = %d))";
+        $where_base = $hpos
+            ? "WHERE (om1.{$order_meta_id_field} IS NOT NULL OR om2.{$order_meta_id_field} IS NOT NULL OR pm3.meta_id IS NOT NULL)"
+            : "WHERE p.post_type = 'shop_order'
+                  AND (pm1.{$order_meta_id_field} IS NOT NULL OR pm2.{$order_meta_id_field} IS NOT NULL OR pm3.meta_id IS NOT NULL)";
 
         // Construir cláusula WHERE para status si se especificó.
         $status_clause = '';
         $status_args = [];
         if ( $status ) {
-            $status_clause = "AND p.post_status = %s";
+            $status_clause = $hpos ? "AND o.status = %s" : "AND p.post_status = %s";
             $status_args[] = 'wc-' . sanitize_text_field( $status );
         }
 
@@ -1251,29 +1279,25 @@ final class LTMS_Dashboard_Logic {
             switch ( $date_filter ) {
                 case 'today':
                     $start = gmdate( 'Y-m-d 00:00:00', $now );
-                    $date_clause = "AND p.post_date >= %s";
-                    $date_args[] = $start;
                     break;
                 case '7days':
                     $start = gmdate( 'Y-m-d 00:00:00', $now - 7 * DAY_IN_SECONDS );
-                    $date_clause = "AND p.post_date >= %s";
-                    $date_args[] = $start;
                     break;
                 case '30days':
                     $start = gmdate( 'Y-m-d 00:00:00', $now - 30 * DAY_IN_SECONDS );
-                    $date_clause = "AND p.post_date >= %s";
-                    $date_args[] = $start;
                     break;
                 case '90days':
                     $start = gmdate( 'Y-m-d 00:00:00', $now - 90 * DAY_IN_SECONDS );
-                    $date_clause = "AND p.post_date >= %s";
-                    $date_args[] = $start;
                     break;
                 case 'thisyear':
                     $start = gmdate( 'Y-01-01 00:00:00', $now );
-                    $date_clause = "AND p.post_date >= %s";
-                    $date_args[] = $start;
                     break;
+                default:
+                    $start = '';
+            }
+            if ( $start !== '' ) {
+                $date_clause = "AND {$order_date_field} >= %s";
+                $date_args[] = $start;
             }
         }
 
@@ -1282,31 +1306,29 @@ final class LTMS_Dashboard_Logic {
         $search_args = [];
         if ( $search ) {
             $like = '%' . $wpdb->esc_like( $search ) . '%';
-            $search_clause = "AND (p.ID IN (SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_billing_first_name' AND meta_value LIKE %s) OR p.ID IN (SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_billing_last_name' AND meta_value LIKE %s) OR p.ID LIKE %s)";
+            if ( $hpos ) {
+                $search_clause = "AND (o.billing_first_name LIKE %s OR o.billing_last_name LIKE %s OR o.id LIKE %s)";
+            } else {
+                $search_clause = "AND ({$order_alias} IN (SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_billing_first_name' AND meta_value LIKE %s) OR {$order_alias} IN (SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_billing_last_name' AND meta_value LIKE %s) OR {$order_alias} LIKE %s)";
+            }
             $search_args[] = $like;
             $search_args[] = $like;
             $search_args[] = $like;
         }
 
         // 1. Encontrar IDs de pedidos del vendor con paginación.
-        $sql = "SELECT DISTINCT p.ID
-             FROM {$wpdb->posts} p
-             LEFT JOIN {$wpdb->postmeta} pm1 ON p.ID = pm1.post_id AND pm1.meta_key = '_ltms_vendor_id' AND pm1.meta_value = %d
-             LEFT JOIN {$wpdb->postmeta} pm2 ON p.ID = pm2.post_id AND pm2.meta_key = '_ltms_redi_origin_vendor_id' AND pm2.meta_value = %d
-             LEFT JOIN {$wpdb->prefix}woocommerce_order_items oi ON p.ID = oi.order_id
-             LEFT JOIN {$wpdb->prefix}woocommerce_order_itemmeta oim ON oi.order_item_id = oim.order_item_id AND oim.meta_key = '_product_id'
-             LEFT JOIN {$wpdb->postmeta} pm3 ON oim.meta_value = pm3.post_id AND pm3.meta_key = '_ltms_vendor_id' AND pm3.meta_value = %d
-             WHERE p.post_type = 'shop_order'
-             AND (pm1.meta_id IS NOT NULL OR pm2.meta_id IS NOT NULL OR pm3.meta_id IS NOT NULL)
+        $sql = "SELECT DISTINCT {$order_alias}
+             {$from_sql}
+             {$where_base}
              {$status_clause}
              {$date_clause}
              {$search_clause}
-             ORDER BY p.post_date DESC
+             ORDER BY {$order_date_field} DESC
              LIMIT %d OFFSET %d";
 
         $order_ids = $wpdb->get_col( $wpdb->prepare(
             $sql,
-            array_merge( [ $vendor_id, $vendor_id, $vendor_id ], $status_args, $date_args, $search_args, [ $per_page, ( $page - 1 ) * $per_page ] )
+            array_merge( [ $vendor_id, $vendor_id, $vendor_id, $vendor_id ], $status_args, $date_args, $search_args, [ $per_page, ( $page - 1 ) * $per_page ] )
         ) );
 
         if ( empty( $order_ids ) ) {
@@ -1319,22 +1341,16 @@ final class LTMS_Dashboard_Logic {
         }
 
         // 2. Contar total.
-        $count_sql = "SELECT COUNT(DISTINCT p.ID)
-             FROM {$wpdb->posts} p
-             LEFT JOIN {$wpdb->postmeta} pm1 ON p.ID = pm1.post_id AND pm1.meta_key = '_ltms_vendor_id' AND pm1.meta_value = %d
-             LEFT JOIN {$wpdb->postmeta} pm2 ON p.ID = pm2.post_id AND pm2.meta_key = '_ltms_redi_origin_vendor_id' AND pm2.meta_value = %d
-             LEFT JOIN {$wpdb->prefix}woocommerce_order_items oi ON p.ID = oi.order_id
-             LEFT JOIN {$wpdb->prefix}woocommerce_order_itemmeta oim ON oi.order_item_id = oim.order_item_id AND oim.meta_key = '_product_id'
-             LEFT JOIN {$wpdb->postmeta} pm3 ON oim.meta_value = pm3.post_id AND pm3.meta_key = '_ltms_vendor_id' AND pm3.meta_value = %d
-             WHERE p.post_type = 'shop_order'
-             AND (pm1.meta_id IS NOT NULL OR pm2.meta_id IS NOT NULL OR pm3.meta_id IS NOT NULL)
+        $count_sql = "SELECT COUNT(DISTINCT {$order_alias})
+             {$from_sql}
+             {$where_base}
              {$status_clause}
              {$date_clause}
              {$search_clause}";
 
         $total = (int) $wpdb->get_var( $wpdb->prepare(
             $count_sql,
-            array_merge( [ $vendor_id, $vendor_id, $vendor_id ], $status_args, $date_args, $search_args )
+            array_merge( [ $vendor_id, $vendor_id, $vendor_id, $vendor_id ], $status_args, $date_args, $search_args )
         ) );
 
         // 3. Obtener los objetos WC_Order.
@@ -1392,14 +1408,33 @@ final class LTMS_Dashboard_Logic {
                 $masked_customer .= ' (' . $customer_city . ')';
             }
 
+            // FEED-COMMISSION-AUDIT-2026-12-12: bruto de los items de este vendor,
+            // no el total del pedido compartido con otros vendors/impuestos/envío.
+            $vendor_gross = 0.0;
+            foreach ( $order->get_items() as $order_item ) {
+                $item_product_id = (int) $order_item->get_product_id();
+                $item_vendor = (int) get_post_meta( $item_product_id, '_ltms_vendor_id', true );
+                $item_origin = (int) get_post_meta( $item_product_id, '_ltms_redi_origin_vendor_id', true );
+                if ( $item_vendor <= 0 ) {
+                    $item_vendor = (int) get_post_field( 'post_author', $item_product_id );
+                }
+                if ( $item_vendor === $vendor_id || $item_origin === $vendor_id ) {
+                    $vendor_gross += (float) $order_item->get_total();
+                }
+            }
+            $created_at = $order->get_date_created();
+
             $orders[] = [
                 'id'             => $order->get_id(),
                 'number'         => $order->get_order_number(),
                 'status'         => $order->get_status(),
                 'total'          => (float) $order->get_total(),
                 'formatted'      => LTMS_Utils::format_money( (float) $order->get_total() ),
+                'vendor_gross'   => round( $vendor_gross, 2 ),
+                'vendor_formatted' => LTMS_Utils::format_money( round( $vendor_gross, 2 ) ),
                 'customer'       => $masked_customer !== '' ? $masked_customer : __( 'Cliente sin nombre', 'ltms' ),
-                'date'           => $order->get_date_created() ? $order->get_date_created()->date( 'Y-m-d H:i' ) : '',
+                'date'           => $created_at ? $created_at->date( 'Y-m-d H:i' ) : '',
+                'timestamp'      => $created_at ? $created_at->getTimestamp() : 0,
                 'items_count'    => count( $order->get_items() ),
                 'is_pickup'      => $is_pickup,
                 'shipping_label' => $shipping_label ?: __( 'Envío estándar', 'ltms' ),
@@ -1420,6 +1455,17 @@ final class LTMS_Dashboard_Logic {
             'per_page'      => $per_page,
             'total_pages'   => max( 1, (int) ceil( $total / max( 1, $per_page ) ) ),
         ];
+    }
+
+    /**
+     * FEED-COMMISSION-AUDIT-2026-12-12: detecta storage autoritativo HPOS.
+     */
+    private function is_hpos_order_storage_enabled(): bool {
+        if ( class_exists( '\Automattic\WooCommerce\Utilities\OrderUtil' )
+            && method_exists( '\Automattic\WooCommerce\Utilities\OrderUtil', 'custom_orders_table_usage_is_enabled' ) ) {
+            return (bool) \Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled();
+        }
+        return false;
     }
 
     /**
@@ -3158,32 +3204,32 @@ final class LTMS_Dashboard_Logic {
         // Construir feed de actividad desde múltiples fuentes.
         $activities = [];
 
-        // 1. Pedidos recientes del vendor.
-        $orders = wc_get_orders( [
-            'limit'      => $limit,
-            'orderby'    => 'date',
-            'order'      => 'DESC',
-            'meta_key'   => '_vendor_id',
-            'meta_value' => $user_id,
-        ] );
-
-        foreach ( $orders as $order ) {
+        // 1. Pedidos recientes del vendor. FEED-COMMISSION-AUDIT-2026-12-12:
+        // reutilizar el resolver canónico (single, multi-vendor y ReDi), no la
+        // meta inexistente '_vendor_id' que dejaba el activity feed vacío.
+        $order_result = $this->get_vendor_orders( $user_id, 1, $limit, '' );
+        foreach ( $order_result['orders'] as $order ) {
+            // FEED-COMMISSION-AUDIT-2026-12-12: estados no cobrados no son ingreso.
+            if ( ! in_array( $order['status'], [ 'processing', 'completed', 'on-hold' ], true ) ) {
+                continue;
+            }
+            $timestamp = (int) ( $order['timestamp'] ?? 0 );
             $activities[] = [
                 'type'        => 'order',
                 'title'       => sprintf(
                     /* translators: %s: número de pedido */
                     __( 'Pedido #%s', 'ltms' ),
-                    $order->get_order_number()
+                    $order['number']
                 ),
                 'description' => sprintf(
                     /* translators: %s: nombre del cliente */
                     __( 'Cliente: %s', 'ltms' ),
-                    $order->get_formatted_billing_full_name() ?: __( 'Invitado', 'ltms' )
+                    $order['customer'] ?: __( 'Invitado', 'ltms' )
                 ),
-                'time'        => human_time_diff( $order->get_date_created()->getTimestamp(), current_time( 'timestamp' ) ) . ' ' . __( 'atrás', 'ltms' ),
-                'amount'      => '+' . wp_strip_all_tags( $order->get_formatted_order_total() ),
+                'time'        => $timestamp > 0 ? human_time_diff( $timestamp, current_time( 'timestamp' ) ) . ' ' . __( 'atrás', 'ltms' ) : '',
+                'amount'      => '+' . wp_strip_all_tags( $order['vendor_formatted'] ?? $order['formatted'] ),
                 'amountType'  => 'positive',
-                'timestamp'   => $order->get_date_created()->getTimestamp(),
+                'timestamp'   => $timestamp,
             ];
         }
 

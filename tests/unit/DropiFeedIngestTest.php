@@ -211,6 +211,71 @@ class DropiFeedIngestTest extends TestCase
         @rmdir($dir);
     }
 
+    /** @test */
+    public function test_check_token_accepts_v2_encrypted_token(): void
+    {
+        $ciphertext = \LTMS_Core_Security::encrypt(self::TOKEN);
+        $this->assertStringStartsWith('v2:', $ciphertext);
+        Functions\when('get_option')->alias(
+            static fn(string $key, mixed $default = false): mixed => 'ltms_dropi_feed_token' === $key ? $ciphertext : $default
+        );
+        \LTMS_Core_Config::flush_cache();
+
+        $this->assertTrue(LTMS_Business_Dropi_Feed_Ingest::check_token(self::TOKEN));
+    }
+
+    /** @test */
+    public function test_ensure_feed_url_option_updates_group_and_individual_option(): void
+    {
+        $path = '/ruta/uploads/ltms-dropi/feed.json';
+        $writes = [];
+        Functions\when('get_option')->alias(
+            static function (string $key, mixed $default = null) use (&$writes): mixed {
+                if ('ltms_settings' === $key) {
+                    return $writes['ltms_settings'] ?? ['ltms_dropi_feed_url' => ''];
+                }
+                if ('ltms_dropi_feed_url' === $key) {
+                    return $writes[$key] ?? null;
+                }
+                return $default;
+            }
+        );
+        Functions\when('update_option')->alias(
+            static function (string $key, mixed $value) use (&$writes): bool {
+                $writes[$key] = $value;
+                return true;
+            }
+        );
+        \LTMS_Core_Config::flush_cache();
+
+        $this->assertTrue(LTMS_Business_Dropi_Feed_Ingest::ensure_feed_url_option($path));
+        \LTMS_Core_Config::flush_cache();
+        $this->assertSame($path, \LTMS_Core_Config::get('ltms_dropi_feed_url'));
+        $this->assertSame($path, $writes['ltms_dropi_feed_url']);
+        $this->assertSame($path, $writes['ltms_settings']['ltms_dropi_feed_url']);
+    }
+
+    /** @test */
+    public function test_ensure_feed_url_option_reports_failed_group_write(): void
+    {
+        Functions\when('get_option')->alias(
+            static fn(string $key, mixed $default = null): mixed => 'ltms_settings' === $key
+                ? ['ltms_dropi_feed_url' => '']
+                : $default
+        );
+        Functions\when('update_option')->alias(
+            static fn(string $key, mixed $value): bool => 'ltms_dropi_feed_url' === $key
+        );
+        \LTMS_Core_Config::flush_cache();
+
+        $this->assertFalse(
+            LTMS_Business_Dropi_Feed_Ingest::ensure_feed_url_option('/ruta/feed.json'),
+            'No debe reportar autoconfiguración exitosa si ltms_settings no se actualiza.'
+        );
+        \LTMS_Core_Config::flush_cache();
+        $this->assertSame('', \LTMS_Core_Config::get('ltms_dropi_feed_url'));
+    }
+
     // ── 5. ensure_feed_url_option() ───────────────────────────────────────────
 
     /** @test */
@@ -225,7 +290,10 @@ class DropiFeedIngestTest extends TestCase
         ]);
 
         $this->assertTrue(LTMS_Business_Dropi_Feed_Ingest::ensure_feed_url_option('/ruta/uploads/ltms-dropi/feed.json'));
-        $this->assertSame([['ltms_dropi_feed_url', '/ruta/uploads/ltms-dropi/feed.json']], $llamadas);
+        $this->assertSame([
+            ['ltms_settings', ['ltms_dropi_feed_url' => '/ruta/uploads/ltms-dropi/feed.json']],
+            ['ltms_dropi_feed_url', '/ruta/uploads/ltms-dropi/feed.json'],
+        ], $llamadas);
     }
 
     /** @test */

@@ -63,6 +63,7 @@ class LTMS_Business_Dropi_Sync {
 			'revision'   => 0,
 			'buscar_imagen' => 0,
 			'errores'    => [],
+			'failed_suppliers' => [],
 			'dry_run'    => $dry_run,
 		];
 
@@ -177,6 +178,7 @@ class LTMS_Business_Dropi_Sync {
 			'despublicados'  => 0,
 			'margen_roto'    => 0,
 			'errores'        => [],
+			'failed_suppliers' => [],
 		];
 
 		$cfg = LTMS_Business_Dropi_Rules::config();
@@ -187,6 +189,15 @@ class LTMS_Business_Dropi_Sync {
 			$resumen['errores'][] = $e->getMessage();
 			self::log( 'error', 'REFRESH_FAIL', $e->getMessage(), [] );
 
+			return $resumen;
+		}
+
+		// FEED-COMMISSION-AUDIT-2026-12-12: fail-closed solo si TODA la fuente
+		// está vacía. Un proveedor caído se aísla sin congelar a los demás.
+		if ( empty( $candidatos['productos'] ) ) {
+			$resumen['errores'][] = 'Fuente sin productos; refresh abortado para conservar el catálogo.';
+			self::log( 'warning', 'REFRESH_ABORTED_INCOMPLETE_SOURCE', 'Refresh abortado por fuente vacía.', $resumen );
+			update_option( self::OPTION_LAST_RUN, $resumen, false );
 			return $resumen;
 		}
 
@@ -201,6 +212,14 @@ class LTMS_Business_Dropi_Sync {
 
 		foreach ( self::get_synced_products() as $producto ) {
 			$resumen['revisados']++;
+
+			// FEED-COMMISSION-AUDIT-2026-12-12: los productos de un proveedor
+			// caído no cuentan como ausencias ni se actualizan con datos parciales.
+			$supplier_id = (string) $producto->get_meta( self::META_PREFIX . 'supplier_id' );
+			if ( ! empty( $resumen['failed_suppliers'] )
+				&& in_array( $supplier_id, $resumen['failed_suppliers'], true ) ) {
+				continue;
+			}
 
 			$dropi_id = (string) $producto->get_meta( self::META_DROPI_ID );
 			$dropi    = $por_id[ $dropi_id ] ?? null;
@@ -506,10 +525,27 @@ class LTMS_Business_Dropi_Sync {
 		$provs     = [];
 
 		foreach ( $ids as $id ) {
+			$supplier_products = [];
 			try {
-				$page   = 1;
-				$pagina = $client->get_supplier_products( $id, $page );
-				$productos = array_merge( $productos, $pagina['items'] );
+				// FEED-COMMISSION-AUDIT-2026-12-12: paginar BFF. Con solo la
+				// página 1, productos 101+ parecían ausentes en cada refresh.
+				$page      = 1;
+				$max_pages = 50;
+				$got       = 0;
+				do {
+					$pagina = $client->get_supplier_products( $id, $page, 100 );
+					$items  = is_array( $pagina['items'] ?? null ) ? $pagina['items'] : [];
+					$supplier_products = array_merge( $supplier_products, $items );
+					$got    = count( $items );
+					$page++;
+				} while ( $got === 100 && $page <= $max_pages );
+
+				if ( $got === 100 && $page > $max_pages ) {
+					$resumen['errores'][] = sprintf( 'Proveedor %s: paginación incompleta (límite de seguridad %d páginas)', $id, $max_pages );
+					$resumen['failed_suppliers'][] = (string) $id;
+					continue;
+				}
+				$productos = array_merge( $productos, $supplier_products );
 
 				try {
 					$metrics           = $client->get_supplier_metrics( $id );
@@ -522,6 +558,7 @@ class LTMS_Business_Dropi_Sync {
 				}
 			} catch ( \Throwable $e ) {
 				$resumen['errores'][] = sprintf( 'Proveedor %s: %s', $id, $e->getMessage() );
+				$resumen['failed_suppliers'][] = (string) $id;
 			}
 		}
 

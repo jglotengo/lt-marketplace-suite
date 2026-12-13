@@ -58,7 +58,7 @@ final class LTMS_Commission_Strategy {
      * @param \WC_Order $order     Pedido.
      * @return float Tasa decimal (0.10 = 10%).
      */
-    public static function get_rate( int $vendor_id, \WC_Order $order ): float {
+    public static function get_rate( int $vendor_id, \WC_Order $order, bool $include_redi = false ): float {
         // CS-00: contrato individual negociado con el vendedor (máxima prioridad).
         // M-QA-08: un acuerdo comercial explícito con el vendedor debe pesar más que
         // cualquier configuración genérica por producto o tipo; de lo contrario CS-01/CS-02
@@ -75,7 +75,7 @@ final class LTMS_Commission_Strategy {
         }
 
         // CS-02: tasa por tipo de producto (physical/digital/service/booking)
-        $type_rate = self::get_product_type_rate( $order );
+        $type_rate = self::get_product_type_rate( $order, $vendor_id, $include_redi );
         if ( $type_rate !== null ) {
             return $type_rate;
         }
@@ -87,7 +87,7 @@ final class LTMS_Commission_Strategy {
         }
 
         // CS-04: tasa por categoría del producto
-        $category_rate = self::get_category_rate( $order );
+        $category_rate = self::get_category_rate( $order, $vendor_id, $include_redi );
         if ( $category_rate !== null ) {
             return $category_rate;
         }
@@ -175,8 +175,8 @@ final class LTMS_Commission_Strategy {
      * @param \WC_Order $order Pedido.
      * @return float|null Tasa decimal o null si el tipo no está reconocido.
      */
-    private static function get_product_type_rate( \WC_Order $order ): ?float {
-        $items = array_values( $order->get_items() );
+    private static function get_product_type_rate( \WC_Order $order, int $vendor_id, bool $include_redi ): ?float {
+        $items = self::get_vendor_items_for_rate( $vendor_id, $order, $include_redi );
         if ( empty( $items ) ) {
             return null;
         }
@@ -294,14 +294,14 @@ final class LTMS_Commission_Strategy {
      * @param \WC_Order $order Pedido.
      * @return float|null
      */
-    private static function get_category_rate( \WC_Order $order ): ?float {
+    private static function get_category_rate( \WC_Order $order, int $vendor_id, bool $include_redi ): ?float {
         $category_rates = LTMS_Core_Config::get( 'ltms_category_commission_rates', [] );
         if ( empty( $category_rates ) || ! is_array( $category_rates ) ) {
             return null;
         }
 
-        // Obtener categorías de los productos del pedido
-        foreach ( $order->get_items() as $item ) {
+        // FEED-COMMISSION-AUDIT-2026-12-12: solo items de este vendedor.
+        foreach ( self::get_vendor_items_for_rate( $vendor_id, $order, $include_redi ) as $item ) {
             $product_id  = $item->get_product_id();
             $term_ids    = wp_get_post_terms( $product_id, 'product_cat', [ 'fields' => 'ids' ] );
 
@@ -316,6 +316,40 @@ final class LTMS_Commission_Strategy {
         }
 
         return null;
+    }
+
+    /**
+     * FEED-COMMISSION-AUDIT-2026-12-12: items que pertenecen al vendedor
+     * evaluado, incluido el origen ReDi. Evita que el primer producto de otro
+     * vendor defina tipo o categoría en pedidos compartidos.
+     *
+     * @return array<int,\WC_Order_Item>
+     */
+    private static function get_vendor_items_for_rate( int $vendor_id, \WC_Order $order, bool $include_redi ): array {
+        if ( $vendor_id <= 0 ) {
+            return array_values( $order->get_items() );
+        }
+        $items = [];
+        foreach ( $order->get_items() as $item ) {
+            $product_id = (int) $item->get_product_id();
+            $is_redi = (bool) get_post_meta( $product_id, '_ltms_redi_origin_product_id', true );
+            if ( $is_redi !== $include_redi ) {
+                continue;
+            }
+            $item_vendor = (int) get_post_meta( $product_id, '_ltms_vendor_id', true );
+            $origin_vendor = (int) get_post_meta( $product_id, '_ltms_redi_origin_vendor_id', true );
+            if ( $item_vendor <= 0 ) {
+                $item_vendor = (int) get_post_field( 'post_author', $product_id );
+            }
+            if ( $item_vendor === $vendor_id || $origin_vendor === $vendor_id ) {
+                $items[] = $item;
+            }
+        }
+        // Fallback de compatibilidad para datos legacy sin vendor resoluble.
+        if ( $items !== [] || $include_redi ) {
+            return $items;
+        }
+        return array_values( $order->get_items() );
     }
 
     /**

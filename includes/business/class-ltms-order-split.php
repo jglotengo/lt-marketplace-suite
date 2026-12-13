@@ -972,11 +972,7 @@ final class LTMS_Business_Order_Split {
         $table = $wpdb->prefix . 'lt_commissions';
 
         // Obtener el primer product_id del pedido (este registro es agregado por pedido/vendedor)
-        $first_product_id = 0;
-        foreach ( $order->get_items() as $item ) {
-            $first_product_id = (int) $item->get_product_id();
-            break;
-        }
+        $first_product_id = self::get_vendor_first_product_id( $order, $vendor_id );
 
         // TRIB-007 FIX (2026-11-26): el INSERT se arma con pares [valor, formato]
         // y se FILTRA contra las columnas realmente existentes. Un drift de
@@ -1169,11 +1165,7 @@ final class LTMS_Business_Order_Split {
         }
 
         // Obtener el primer product_id del pedido (mismo criterio que record_commission).
-        $first_product_id = 0;
-        foreach ( $order->get_items() as $item ) {
-            $first_product_id = (int) $item->get_product_id();
-            break;
-        }
+        $first_product_id = self::get_vendor_first_product_id( $order, $vendor_id );
 
         $update_data = array_merge(
             [
@@ -1236,6 +1228,28 @@ final class LTMS_Business_Order_Split {
             ),
             [ 'order_id' => $order->get_id(), 'vendor_id' => $vendor_id, 'commission_id' => $commission_id ]
         );
+    }
+
+    /**
+     * FEED-COMMISSION-AUDIT-2026-12-12: primer producto que pertenece al
+     * vendor de la fila, nunca el primero del pedido de otro vendor.
+     */
+    private static function get_vendor_first_product_id( \WC_Order $order, int $vendor_id ): int {
+        foreach ( $order->get_items() as $item ) {
+            $product_id = (int) $item->get_product_id();
+            if ( get_post_meta( $product_id, '_ltms_redi_origin_product_id', true ) ) {
+                continue; // El split regular nunca persiste el clon ReDi como product_id.
+            }
+            $item_vendor = (int) get_post_meta( $product_id, '_ltms_vendor_id', true );
+            $origin_vendor = (int) get_post_meta( $product_id, '_ltms_redi_origin_vendor_id', true );
+            if ( $item_vendor <= 0 ) {
+                $item_vendor = (int) get_post_field( 'post_author', $product_id );
+            }
+            if ( $item_vendor === $vendor_id || $origin_vendor === $vendor_id ) {
+                return $product_id;
+            }
+        }
+        return 0;
     }
 
     /**

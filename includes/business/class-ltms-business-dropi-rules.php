@@ -587,6 +587,39 @@ class LTMS_Business_Dropi_Rules {
 	}
 
 	/**
+	 * FEED-COMMISSION-AUDIT-2026-12-12: exige un catálogo real, no solo rankings
+	 * parciales ni entradas sin identificador. Evita convertir fuentes incompletas
+	 * en ausencias que despubliquen productos válidos.
+	 *
+	 * @throws \RuntimeException Si el catálogo está vacío o no tiene IDs útiles.
+	 */
+	public static function complete_feed_products( array $decoded ): array {
+		$is_flat = isset( $decoded[0] ) && is_array( $decoded[0] );
+		if ( ! $is_flat ) {
+			$catalog = $decoded['productos'] ?? $decoded['products'] ?? null;
+			if ( ! is_array( $catalog ) || $catalog === [] ) {
+				throw new \RuntimeException( 'Feed sin catálogo: los rankings no reemplazan el catálogo completo.' );
+			}
+		}
+
+		$products = self::merge_feed_products( $decoded );
+		$valid    = [];
+		foreach ( $products as $product ) {
+			if ( ! is_array( $product ) ) {
+				continue;
+			}
+			$id = trim( (string) ( $product['id'] ?? $product['producto_id'] ?? '' ) );
+			if ( '' !== $id ) {
+				$valid[] = $product;
+			}
+		}
+		if ( $valid === [] ) {
+			throw new \RuntimeException( 'Feed sin identificadores de producto utilizables.' );
+		}
+		return $valid;
+	}
+
+	/**
 	 * Fusiona las listas de productos de un feed DropAnalytics en una sola,
 	 * deduplicada por ID.
 	 *

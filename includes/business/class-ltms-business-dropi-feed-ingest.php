@@ -102,6 +102,14 @@ class LTMS_Business_Dropi_Feed_Ingest {
 			return $fail( 422, $e->getMessage() );
 		}
 
+		// FEED-COMMISSION-AUDIT-2026-12-12: nunca reemplazar un catálogo válido
+		// por un snapshot vacío, ranking parcial o entradas sin IDs útiles.
+		try {
+			\LTMS_Business_Dropi_Rules::complete_feed_products( $feed );
+		} catch ( \RuntimeException $e ) {
+			return $fail( 422, $e->getMessage() );
+		}
+
 		try {
 			$guardado = self::persist( $feed );
 		} catch ( \RuntimeException $e ) {
@@ -163,16 +171,15 @@ class LTMS_Business_Dropi_Feed_Ingest {
 				$esperado = (string) LTMS_Core_Config::get( self::TOKEN_OPTION, '' );
 			}
 
-			// La UI guarda el token cifrado (v1:…): descifrar para comparar.
-			if ( '' !== $esperado && 0 === strpos( $esperado, 'v1:' )
-				&& class_exists( 'LTMS_Core_Security' ) && method_exists( 'LTMS_Core_Security', 'decrypt' ) ) {
+			// FEED-COMMISSION-AUDIT-2026-12-12: aceptar v1 y v2/GCM, el formato
+			// que LTMS_Core_Security::encrypt() escribe actualmente en la UI.
+			if ( '' !== $esperado
+				&& ( str_starts_with( $esperado, 'v1:' ) || str_starts_with( $esperado, 'v2:' ) )
+				&& class_exists( 'LTMS_Core_Security' ) && method_exists( 'LTMS_Core_Security', 'maybe_decrypt' ) ) {
 				try {
-					$descifrado = (string) LTMS_Core_Security::decrypt( $esperado );
-					if ( '' !== $descifrado ) {
-						$esperado = $descifrado;
-					}
-				} catch ( \Throwable $e ) { // phpcs:ignore
-					// Payload no descifrable: comparar tal cual (fallará).
+					$esperado = LTMS_Core_Security::maybe_decrypt( $esperado );
+				} catch ( \Throwable $e ) {
+					$esperado = ''; // Payload ilegible: fail closed.
 				}
 			}
 		}
@@ -325,12 +332,19 @@ class LTMS_Business_Dropi_Feed_Ingest {
 			return false;
 		}
 
-		update_option( 'ltms_dropi_feed_url', $path );
+		// FEED-COMMISSION-AUDIT-2026-12-12: persistir en ambos almacenamientos.
+		// Si ltms_settings ya contiene feed_url='', escribir solo la opción
+		// individual dejaba la ingesta aparentemente activa pero sin fuente real.
+		$group_ok = true;
+		if ( class_exists( 'LTMS_Core_Config' ) && method_exists( 'LTMS_Core_Config', 'set' ) ) {
+			$group_ok = (bool) LTMS_Core_Config::set( 'ltms_dropi_feed_url', $path );
+		}
+		$individual_ok = (bool) update_option( 'ltms_dropi_feed_url', $path );
 		if ( class_exists( 'LTMS_Core_Config' ) ) {
 			LTMS_Core_Config::flush_cache();
 		}
 
-		return true;
+		return $group_ok && $individual_ok;
 	}
 
 	/**

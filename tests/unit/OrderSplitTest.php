@@ -945,6 +945,63 @@ class OrderSplitTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
         $this->assertSame( 'paid', $data['status'] );
     }
 
+    public function test_record_commission_uses_product_id_from_the_same_vendor(): void {
+        $capture = $this->make_capture();
+        Functions\when( 'get_post_meta' )->alias(
+            static fn( int $pid, string $key ): mixed => match ( $key ) {
+                '_ltms_vendor_id' => $pid === 20 ? 10 : 20,
+                '_ltms_product_type' => 'physical',
+                default => '',
+            }
+        );
+        Functions\when( 'get_userdata' )->justReturn( (object) [ 'roles' => [] ] );
+        Functions\when( 'get_user_meta' )->justReturn( '' );
+        Functions\when( 'current_time' )->justReturn( '2026-01-01 00:00:00' );
+        Functions\when( '__' )->returnArg();
+        Functions\when( 'wp_json_encode' )->alias( fn( $data, $flags = 0 ) => json_encode( $data, $flags ) );
+        $GLOBALS['wpdb'] = $this->make_heal_wpdb( [ 'id' => 5 ], $capture, false, null );
+        $order = $this->make_order( 10, 10, [
+            $this->make_item( product_id: 20, total: 50000.0 ),
+            $this->make_item( product_id: 21, total: 70000.0 ),
+        ] );
+
+        LTMS_Business_Order_Split::process( $order );
+
+        $this->assertCount( 2, $capture->inserts['wp_lt_commissions'] );
+        $this->assertSame( 10, (int) $capture->inserts['wp_lt_commissions'][0]['vendor_id'] );
+        $this->assertSame( 20, (int) $capture->inserts['wp_lt_commissions'][0]['product_id'] );
+        $this->assertSame( 20, (int) $capture->inserts['wp_lt_commissions'][1]['vendor_id'] );
+        $this->assertSame( 21, (int) $capture->inserts['wp_lt_commissions'][1]['product_id'], 'La fila del vendor 20 no debe apuntar al producto del vendor 10.' );
+    }
+
+    public function test_regular_commission_never_persists_redi_clone_product_id(): void {
+        $capture = $this->make_capture();
+        Functions\when( 'get_post_meta' )->alias(
+            static fn( int $pid, string $key ): mixed => match ( $key ) {
+                '_ltms_vendor_id' => 10,
+                '_ltms_redi_origin_vendor_id' => 10,
+                '_ltms_redi_origin_product_id' => $pid === 21 ? 'origin-21' : '',
+                '_ltms_product_type' => 'physical',
+                default => '',
+            }
+        );
+        Functions\when( 'get_userdata' )->justReturn( (object) [ 'roles' => [] ] );
+        Functions\when( 'get_user_meta' )->justReturn( '' );
+        Functions\when( 'current_time' )->justReturn( '2026-01-01 00:00:00' );
+        Functions\when( '__' )->returnArg();
+        Functions\when( 'wp_json_encode' )->alias( fn( $data, $flags = 0 ) => json_encode( $data, $flags ) );
+        $GLOBALS['wpdb'] = $this->make_heal_wpdb( [ 'id' => 5 ], $capture, false, null );
+        $order = $this->make_order( 10, 10, [
+            $this->make_item( product_id: 21, total: 40000.0 ), // Clon ReDi primero.
+            $this->make_item( product_id: 20, total: 60000.0 ), // Producto regular real.
+        ] );
+
+        LTMS_Business_Order_Split::process( $order );
+
+        $this->assertCount( 1, $capture->inserts['wp_lt_commissions'] );
+        $this->assertSame( 20, (int) $capture->inserts['wp_lt_commissions'][0]['product_id'] );
+    }
+
     /**
      * E2EFIX-02: double-fire idempotente — si process() corre dos veces para la
      * misma orden (webhook + listener), la segunda pasada NO escribe un update
