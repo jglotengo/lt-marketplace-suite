@@ -2,10 +2,12 @@
 
 Checklist paso a paso para desplegar de forma segura en producción.
 
-> **Estado actual (2026-12-11):** AVE-AUTH-DUAL-2026-12-11 desplegado en `75e80560`.
-> Suite local **5,911 / 14,039 / 3 skipped** y SG **5,911 / 14,031 / 3 skipped —
-> OK**. Contraseña persistente tras reactivar, cotización V1 y oficinas V2
-> verificadas, tokens distintos y home HTTP 200. Detalle: `QA_REPORT.md` §0.48.
+> **Estado actual (2026-12-12):** FEED-COMMISSION-AUDIT-2026-12-12 en fix
+> `f98be8d9`; suite local **5,954 / 14,221 / 3 skipped — OK** y lint 362 PHP +
+> 51 JS sin errores. 99ENVIOS-B2B-SUBCLIENTS (`a97feca8`) ya está en remoto y
+> este deploy entrega también esa integración. No hubo llamadas reales a
+> Dropi/99Envíos. Validación SSH y suite SG se registran tras el workflow.
+> Detalle: `QA_REPORT.md` §0.49-0.50.
 >
 > **Notas v2.9.454 (2026-12-09):** `e6a38619` desplegado en origin/main
 > y SiteGround; incluye PUBLIC-UX-POLISH, DROPI-CRON-META, PRIVACY-SCHEMA y

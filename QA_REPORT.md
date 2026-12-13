@@ -3,9 +3,45 @@
 **Version:** 2.9.454
 **Report Date:** 2026-12-12
 **Environment:** Ubuntu 22.04 · PHP 8.2 · MySQL 8.0 · WordPress 6.3+ · WooCommerce 8.0+
-**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06, PROD-CRON-HOTFIX-2026-12-06, PUBLIC-UX-POLISH-2026-12-09, DROPI-CRON-META-2026-12-09, PRIVACY-SCHEMA-2026-12-09, RETENTION-LOG-SWEPT-AT-2026-12-09, TRIB-E2E-2026-12-09, PRIVACY-REFERENCE-UNIQUE-2026-12-10, TRIB-REFUND-LINE-TAX-2026-12-11, AVE-AUTH-DUAL-2026-12-11, 99ENVIOS-B2B-SUBCLIENTS-2026-12-12)
-**Commits:** `main` y `origin/main` en `a97feca8` para 99ENVIOS-B2B-SUBCLIENTS-2026-12-12. SiteGround permanece en el baseline `895ec0cf`; la validación externa y el despliegue quedan pendientes.
+**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06, PROD-CRON-HOTFIX-2026-12-06, PUBLIC-UX-POLISH-2026-12-09, DROPI-CRON-META-2026-12-09, PRIVACY-SCHEMA-2026-12-09, RETENTION-LOG-SWEPT-AT-2026-12-09, TRIB-E2E-2026-12-09, PRIVACY-REFERENCE-UNIQUE-2026-12-10, TRIB-REFUND-LINE-TAX-2026-12-11, AVE-AUTH-DUAL-2026-12-11, 99ENVIOS-B2B-SUBCLIENTS-2026-12-12, FEED-COMMISSION-AUDIT-2026-12-12)
+**Commits:** fix local `f98be8d9` para FEED-COMMISSION-AUDIT-2026-12-12; el commit documental de esta entrega se desplegará como `main`/`origin/main`. SiteGround permanece en el baseline `895ec0cf` hasta que el workflow confirme el SHA.
 **Audits completed:** 40+ ciclos históricos; lote financiero y backlog DR2 revisados en dos pasadas independientes.
+
+---
+
+## 0.50. FEED-COMMISSION-AUDIT-2026-12-12 — Feeds e ingresos logísticos multi-vendor
+
+**Scope:** ciclo Explorar → Auditar → Priorizar → Fix → Re-auditar sobre feeds (Dropi/KACHÉ, RSS SEO, Google Shopping y Activity Feed) y el flujo de comisiones (strategy, Order Split, `lt_commissions`, writer, wallet/holds, ReDi, refunds). Se tomó una segunda revisión independiente del diff y se corrigieron los hallazgos nuevos detectados por esa revisión.
+
+### Hallazgos y correcciones
+
+- **P0 — ingesta Dropi inoperante:** el token guardado por la UI usa `v2:` GCM, pero el endpoint solo descifraba `v1:`; cualquier feed legítimo rechazaba cerrado. Ahora usa `maybe_decrypt` y falla cerrado si el payload es ilegible.
+- **P0 — autoconfiguración fantasma:** `ensure_feed_url_option()` actualizaba solo la opción individual y dejaba `ltms_settings.feed_url=''`, que `LTMS_Core_Config::get()` prioriza. Ahora persiste grupo + opción individual, reporta fallo de escritura y actualiza pruebas con estado real de `ltms_settings`.
+- **P0 — fuente vacía/parcial:** un feed sin catálogo, rankings sin catálogo o entradas sin IDs se trataba como ausencias y podía despublicar catálogo tras dos corridas. `complete_feed_products()` exige catálogo real con IDs útiles en ingesta y lectura; refresh aborta si toda la fuente queda vacía.
+- **P0/P1 — BFF incompleto y proveedor caído:** el modo API pedía solo página 1 (productos 100+ parecían ausentes) y un proveedor caído podía congelar o contaminar a los demás. Se pagina hasta 50 páginas con límite de seguridad, se marca proveedor fallido y sus productos no cuentan ausencias ni se tocan; los proveedores sanos siguen refrescando.
+- **P1 — Activity Feed sin pedidos:** usaba meta inexistente `_vendor_id`. Ahora usa el resolver canónico multi-vendor/ReDi, con HPOS (`wc_orders`, `wc_orders_meta`, `id` y prefijo `wc-`), orígenes ReDi por item y montos del vendor.
+- **P1 — Activity Feed financiero engañoso:** mostraba el total del pedido como ingreso e incluía estados no cobrados. Ahora muestra el bruto de los items del vendedor, usa timestamp real de WooCommerce y excluye estados cancelados/fallidos/refunded/pending.
+- **P1 — RSS vendedores vacío:** buscaba rol inexistente `vendor`. Ahora consulta `ltms_vendor`/`ltms_vendor_premium`.
+- **P1 — tasas multi-vendor:** tipo de producto y categoría se tomaban del primer item del pedido, aunque perteneciera a otro vendor. La cascada resuelve esos criterios con los items del vendor evaluado; mantuvo fallback legacy y no cambió tasas/estados.
+- **P1 — Regular/ReDi mezclados:** un clon ReDi podía definir la tasa del producto regular o viceversa. `get_rate()` acepta contexto `include_redi=false` por defecto; ReDi lo solicita explícitamente y `product_id` regular nunca persiste el clon.
+- **P1 — atribución de producto:** `record_commission()` y `heal_commission_row()` usaban el primer item del pedido. Ahora derivan el primer producto del mismo vendor (o origen ReDi) para insert y heal.
+
+### Verificación
+
+- Regresiones nuevas/reescritas en `DropiFeedIngestTest`, `DropiSyncRefreshTest`, `FeedSurfaceAuditTest`, `FeedSurfaceHposTest`, `CommissionStrategyTest` y `OrderSplitTest`.
+- Foco feeds/comisiones/HPOS: **242 tests / 484 assertions — OK** antes del fix HPOS final; HPOS **2 tests / 8 assertions — OK**.
+- Suites históricas relacionadas (tributario, commission writer, traffic booster, SEO, Dropi, ReDi, refunds): **255 tests / 736 assertions — OK**.
+- Suite completa local tras el fix HPOS: **5,954 tests / 14,221 assertions / 3 skipped — OK** en 5:37.
+- `npm run lint`: **362 PHP + 51 JS — 0 errores**. `git diff --check`: limpio, salvo aviso existente de normalización CRLF en un test editado.
+- No hubo llamadas externas, sub-clientes, guías, cambios en SiteGround, commits ni deploy.
+
+### Pendientes y decisiones
+
+- **CONCURRENCY-COMM-001 (P1):** `lt_commissions` sigue sin UNIQUE(order_id, vendor_id, type). `FOR UPDATE` solo serializa filas existentes; requiere dedup histórica y migración con decisión de negocio antes de crear constraint.
+- **COMM-HETEROGENEOUS-001 (P1):** si un mismo vendor mezcla tipos, la tasa de comisión sigue aplicando el primer tipo a todo el gross. El desglose fiscal ya es per-item; corregir la comisión por item requiere decisión comercial.
+- **SEO-META-VENDORS-001 (P2):** vendedores reconocidos solo por `ltms_is_vendor` siguen fuera del RSS de vendedores; validar si existen en producción.
+- **SHOPPING-FEED-SHIPPING-001 (P2):** Google Shopping sigue hardcodeando envío CO $8.000/MX $50; no refleja modos free/free_absorbed.
+- **FEED-XML-CDATA-001 (P2):** los feeds RSS pueden romperse si una descripción contiene `]]>`; no es un hallazgo P0/P1.
 
 ---
 

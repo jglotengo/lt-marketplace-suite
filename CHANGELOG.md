@@ -6,6 +6,34 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased] — 2026-12-12
 
+### Fixed — `FEED-COMMISSION-AUDIT-2026-12-12` (`f98be8d9`)
+
+> Ciclo de auditoría sobre feeds (Dropi/KACHÉ, RSS, Google Shopping y Activity
+> Feed) y el flujo de comisiones. Segunda revisión independiente del diff
+> encontró casos mixtos Regular/ReDi, fuentes Dropi parciales, HPOS y montos
+> del activity feed que quedaron corregidos antes del cierre.
+>
+> - Dropi: token `v2:` aceptado con fail-closed, autoconfiguración en grupo +
+>   opción individual, catálogo real con IDs obligatorio, refresh abortado con
+>   fuente vacía, paginación BFF hasta 50 páginas y aislamiento de proveedores
+>   caídos sin contar ausencias.
+> - Activity Feed: resolver canónico multi-vendor/ReDi con HPOS, bruto de los
+>   items del vendor (no el total compartido), timestamp real y exclusión de
+>   estados no cobrados. RSS de vendedores usa roles reales LTMS.
+> - Comisiones: tasas de tipo/categoría por items del vendor, contexto Regular
+>   vs ReDi separado y `product_id` correcto en insert/heal de `lt_commissions`.
+>
+> Verificación: foco **242 / 484**, históricos relacionados **255 / 736**,
+> suite completa **5,954 / 14,221 / 3 skipped — OK**, lint **362 PHP + 51 JS**.
+> Sin llamadas externas ni deploy.
+>
+> **Pendientes:** UNIQUE(order_id,vendor_id,type) exige dedup histórica;
+> comisión por item cuando un vendor mezcla tipos requiere decisión comercial;
+> meta-only vendors en RSS, envío hardcodeado en Shopping y CDATA de XML
+> quedan en backlog.
+
+## [Unreleased] — 2026-12-12
+
 ### Added — `99ENVIOS-B2B-SUBCLIENTS-2026-12-12` (`a97feca8`)
 
 > Integración de 99Envíos bajo `api_b2b_documentation.md` §12, descartando antes
