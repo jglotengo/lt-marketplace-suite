@@ -2,11 +2,12 @@
 
 Checklist paso a paso para desplegar de forma segura en producción.
 
-> **Estado actual (2026-12-12):** FEED-COMMISSION-AUDIT-2026-12-12 en fix
-> `f98be8d9`; suite local **5,954 / 14,221 / 3 skipped — OK** y lint 362 PHP +
-> 51 JS sin errores. 99ENVIOS-B2B-SUBCLIENTS (`a97feca8`) ya está en remoto y
-> este deploy entrega también esa integración. No hubo llamadas reales a
-> Dropi/99Envíos. Validación SSH y suite SG se registran tras el workflow.
+> **Estado actual (2026-12-12):** FEED-COMMISSION-AUDIT-2026-12-12 desplegado
+> en `72479145`. Fix funcional `f98be8d9`; el workflow usa `github.token`.
+> Suite local **5,954 / 14,221 / 3 skipped — OK** y lint 362 PHP + 51 JS sin
+> errores. Workflow verificó SHA igual, reset OPcache, `LTMS_VERSION=2.9.454`
+> y home HTTP 200. `SCP` de QA scripts marcó fallo non-critical. No hubo
+> llamadas reales a Dropi/99Envíos ni suite PHPUnit en SG en este deploy.
 > Detalle: `QA_REPORT.md` §0.49-0.50.
 >
 > **Notas v2.9.454 (2026-12-09):** `e6a38619` desplegado en origin/main

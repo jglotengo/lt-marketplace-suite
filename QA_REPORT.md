@@ -4,7 +4,7 @@
 **Report Date:** 2026-12-12
 **Environment:** Ubuntu 22.04 · PHP 8.2 · MySQL 8.0 · WordPress 6.3+ · WooCommerce 8.0+
 **Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06, PROD-CRON-HOTFIX-2026-12-06, PUBLIC-UX-POLISH-2026-12-09, DROPI-CRON-META-2026-12-09, PRIVACY-SCHEMA-2026-12-09, RETENTION-LOG-SWEPT-AT-2026-12-09, TRIB-E2E-2026-12-09, PRIVACY-REFERENCE-UNIQUE-2026-12-10, TRIB-REFUND-LINE-TAX-2026-12-11, AVE-AUTH-DUAL-2026-12-11, 99ENVIOS-B2B-SUBCLIENTS-2026-12-12, FEED-COMMISSION-AUDIT-2026-12-12)
-**Commits:** fix local `f98be8d9` para FEED-COMMISSION-AUDIT-2026-12-12; el commit documental de esta entrega se desplegará como `main`/`origin/main`. SiteGround permanece en el baseline `895ec0cf` hasta que el workflow confirme el SHA.
+**Commits:** fix `f98be8d9` para FEED-COMMISSION-AUDIT-2026-12-12; `9fcba3ea`/`72479145` corrigen el workflow de deploy. `origin/main` y SiteGround quedaron en `72479145` con migraciones, reset OPcache, `LTMS_VERSION=2.9.454` y home HTTP 200 verificados en el workflow.
 **Audits completed:** 40+ ciclos históricos; lote financiero y backlog DR2 revisados en dos pasadas independientes.
 
 ---
@@ -33,7 +33,8 @@
 - Suites históricas relacionadas (tributario, commission writer, traffic booster, SEO, Dropi, ReDi, refunds): **255 tests / 736 assertions — OK**.
 - Suite completa local tras el fix HPOS: **5,954 tests / 14,221 assertions / 3 skipped — OK** en 5:37.
 - `npm run lint`: **362 PHP + 51 JS — 0 errores**. `git diff --check`: limpio, salvo aviso existente de normalización CRLF en un test editado.
-- No hubo llamadas externas, sub-clientes, guías, cambios en SiteGround, commits ni deploy.
+- Deploy real SiteGround: `9fcba3ea` corrige el workflow para usar `github.token`; `72479145` queda desplegado con `deployed=expected`, reset OPcache, `LTMS_VERSION=2.9.454`, home HTTP 200 y `DONE`. Las migraciones del reload no fallaron. `SCP` de QA scripts marcó fallo non-critical.
+- No hubo llamadas externas, sub-clientes ni guías reales durante el ciclo. No se ejecutó suite PHPUnit en SiteGround durante este deploy.
 
 ### Pendientes y decisiones
 

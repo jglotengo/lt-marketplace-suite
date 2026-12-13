@@ -6,7 +6,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased] — 2026-12-12
 
-### Fixed — `FEED-COMMISSION-AUDIT-2026-12-12` (`f98be8d9`)
+### Fixed — `FEED-COMMISSION-AUDIT-2026-12-12` (`f98be8d9`, deploy `72479145`)
 
 > Ciclo de auditoría sobre feeds (Dropi/KACHÉ, RSS, Google Shopping y Activity
 > Feed) y el flujo de comisiones. Segunda revisión independiente del diff
@@ -22,10 +22,12 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 >   estados no cobrados. RSS de vendedores usa roles reales LTMS.
 > - Comisiones: tasas de tipo/categoría por items del vendor, contexto Regular
 >   vs ReDi separado y `product_id` correcto en insert/heal de `lt_commissions`.
+> - Deploy: workflow actualizado a `github.token` para el fetch remoto;
+>   SiteGround quedó en `72479145` con migraciones, reset OPcache y home 200.
 >
 > Verificación: foco **242 / 484**, históricos relacionados **255 / 736**,
 > suite completa **5,954 / 14,221 / 3 skipped — OK**, lint **362 PHP + 51 JS**.
-> Sin llamadas externas ni deploy.
+> Sin llamadas externas reales.
 >
 > **Pendientes:** UNIQUE(order_id,vendor_id,type) exige dedup histórica;
 > comisión por item cuando un vendor mezcla tipos requiere decisión comercial;
