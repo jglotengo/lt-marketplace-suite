@@ -45,7 +45,7 @@ jobs:
       # los runners de GitHub porque SiteGround responde 202 + sgcaptcha (bot
       # protection) y el step viejo trataba 202 como exito: el deploy reportaba
       # verde sin desplegar nada. El deploy ahora va por SSH con la clave
-      # dedicada del CI y usa el PAT del secret DEPLOY_TOKEN solo como header
+      # dedicada del CI y usa el token efímero `github.token` solo como header
       # de git (sin persistirlo en .git/config ni imprimirlo). FALLA si el SHA
       # del servidor no coincide con el commit pusheado.
       # DEPLOY-RELOAD-2026-10-29: el reload (migraciones + rewrite flush +
@@ -61,7 +61,7 @@ jobs:
           SSH_USER: ${{ secrets.SSH_USER }}
           SSH_PORT: ${{ secrets.SSH_PORT }}
           EXPECTED_SHA: ${{ github.sha }}
-          GH_TOKEN_SECRET: ${{ secrets.DEPLOY_TOKEN }}
+          GH_TOKEN_SECRET: ${{ github.token }}
         run: |
           ssh -i ~/.ssh/ltms_ci -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -p "$SSH_PORT" \
             "$SSH_USER@$SSH_HOST" "EXPECTED_SHA=$EXPECTED_SHA GH_TOKEN_SECRET=$GH_TOKEN_SECRET bash -s" <<'REMOTE'
@@ -70,7 +70,7 @@ jobs:
           WP=/home/customer/www/lo-tengo.com.co/public_html
           GH_TOKEN="$GH_TOKEN_SECRET"
           if [ -z "$GH_TOKEN" ]; then
-            echo "DEPLOY-FAILED: DEPLOY_TOKEN no definido en los secrets del repositorio"
+            echo "DEPLOY-FAILED: github.token vacío"
             exit 1
           fi
           cd "$PLUGIN"
