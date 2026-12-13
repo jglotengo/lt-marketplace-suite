@@ -25,7 +25,7 @@
   find /tmp/php-opcache-* -type f -delete 2>/dev/null
   # 2) Suite completa (5,936 tests tras 99ENVIOS-B2B-SUBCLIENTS-2026-12-12,
   #    ~3-8 min; validación 2026-12-12: local 14,152 assertions;
-  #    SiteGround pendiente para la integración 99Envíos; 3 skipped):
+  #    commit a97feca8 en main/origin main; SiteGround pendiente; 3 skipped):
   LTMS_UNIT_ONLY=true php -d zend.assertions=1 -d assert.active=1 vendor/bin/phpunit \
     --configuration phpunit.xml --testsuite=unit
   ```

@@ -4,7 +4,7 @@
 **Report Date:** 2026-12-12
 **Environment:** Ubuntu 22.04 · PHP 8.2 · MySQL 8.0 · WordPress 6.3+ · WooCommerce 8.0+
 **Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06, PROD-CRON-HOTFIX-2026-12-06, PUBLIC-UX-POLISH-2026-12-09, DROPI-CRON-META-2026-12-09, PRIVACY-SCHEMA-2026-12-09, RETENTION-LOG-SWEPT-AT-2026-12-09, TRIB-E2E-2026-12-09, PRIVACY-REFERENCE-UNIQUE-2026-12-10, TRIB-REFUND-LINE-TAX-2026-12-11, AVE-AUTH-DUAL-2026-12-11, 99ENVIOS-B2B-SUBCLIENTS-2026-12-12)
-**Commits:** baseline desplegado `895ec0cf`. Esta versión incorpora 99ENVIOS-B2B-SUBCLIENTS-2026-12-12; la validación externa y el despliegue en SiteGround quedan pendientes.
+**Commits:** `main` y `origin/main` en `a97feca8` para 99ENVIOS-B2B-SUBCLIENTS-2026-12-12. SiteGround permanece en el baseline `895ec0cf`; la validación externa y el despliegue quedan pendientes.
 **Audits completed:** 40+ ciclos históricos; lote financiero y backlog DR2 revisados en dos pasadas independientes.
 
 ---
@@ -28,7 +28,7 @@
 - Foco 99Envíos + settings + panel + cotizador paralelo: **223 tests / 429 assertions — OK**. Cubre firma/URL/body, endpoints de miembros, cifrado, reintentos, compensación por fallo DB, rotación, desactivación, cambio sandbox→producción, cotización individual y selección paralela.
 - Suite completa local: **5,936 tests / 14,152 assertions / 3 skipped — OK** en 5:55. No hubo regresiones.
 - `npm run lint`: **362 PHP + 51 JS — 0 errores**. `node --check` del asset original/minificado y `git diff --check`: correctos.
-- La implementación y las pruebas se realizaron sin credenciales reales, llamadas externas, sub-clientes reales, generación de guías ni cambios en SiteGround. El deploy queda pendiente.
+- La implementación y las pruebas se realizaron sin credenciales reales, llamadas externas, sub-clientes reales, generación de guías ni cambios en SiteGround. Commit `a97feca8` creado y verificado en `origin/main`; el deploy queda pendiente.
 
 ### Pendiente
 

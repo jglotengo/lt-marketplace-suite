@@ -4,6 +4,37 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-12
+
+### Added — `99ENVIOS-B2B-SUBCLIENTS-2026-12-12` (`a97feca8`)
+
+> Integración de 99Envíos bajo `api_b2b_documentation.md` §12, descartando antes
+> del commit el modelo Empresa Aliada/Caso 1. El owner confirmó que Lo Tengo paga
+> al carrier y recupera el flete de la billetera del vendedor, mientras el comprador
+> conserva envío gratis mediante el motor de tarifas absorbidas.
+>
+> - `LTMS_Api_99Envios` firma HMAC con el Secret del comercio y cambia `X-API-Key`
+>   por vendedor. Incluye `/team-members` para crear sub-clientes, emitir/regenerar/
+>   revocar keys y activar/desactivar miembros; no quedan endpoints `enterprise-*`.
+> - Migración DB 2.9.22 y tabla `lt_99envios_connections` con `member_user_id`,
+>   `api_key_id`, key cifrada, sucursal, entorno y estado. El Secret HMAC nunca se
+>   duplica por vendedor ni llega al frontend.
+> - Onboarding AJAX con nonce/rol, reintentos sin duplicar miembros, compensación
+>   por fallo de persistencia, rotación y desactivación remota. Sandbox queda como
+>   `simulated` y usa la key de comercio para cotizar, nunca keys ficticias.
+> - Panel para activar, rotar y desactivar; 99Envíos entra al cotizador paralelo
+>   con selección de menor costo y caché aislada por vendedor/miembro/entorno/estado.
+>
+> Verificación: foco **223 tests / 429 assertions**, suite completa local
+> **5,936 tests / 14,152 assertions / 3 skipped — OK** en 5:55. Lint **362 PHP +
+> 51 JS — 0 errores**. `a97feca8` creado y verificado en `origin/main`; working
+> tree limpio tras el push. No hubo llamadas reales, sub-clientes reales, guías
+> ni cambios en SiteGround.
+>
+> **Pendiente:** habilitar B2B y credenciales del tenant, piloto controlado con
+> sucursal real, cotización individual/`quote_id`, emisión idempotente, etiquetas,
+> webhook `/webhook` y conciliación externa. Deploy SG y suite remota pendientes.
+
 ## [Unreleased] — 2026-12-11
 
 ### Fixed — `AVE-AUTH-DUAL-2026-12-11` (`75e80560`)
