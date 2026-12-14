@@ -54,6 +54,8 @@ class LTMS_Traffic_Booster {
     public static function init(): void {
         // TB-1: Google Shopping Feed.
         add_action( 'init', [ __CLASS__, 'register_shopping_feed_rewrite' ] );
+        // SHOPPING-FEED-ROUTE-001: sin query var pública, la rewrite termina en la home.
+        add_filter( 'query_vars', [ __CLASS__, 'register_shopping_feed_query_var' ] );
         add_action( 'template_redirect', [ __CLASS__, 'serve_shopping_feed' ] );
         add_action( 'ltms_daily_cron', [ __CLASS__, 'regenerate_shopping_feed_cache' ] );
 
@@ -85,6 +87,19 @@ class LTMS_Traffic_Booster {
      */
     public static function register_shopping_feed_rewrite(): void {
         add_rewrite_rule( '^shopping-feed\.xml$', 'index.php?ltms_shopping_feed=1', 'top' );
+    }
+
+    /**
+     * Expone el query var usado por la rewrite pública del feed.
+     *
+     * @param array<int, string> $vars Query vars públicas ya registradas.
+     * @return array<int, string>
+     */
+    public static function register_shopping_feed_query_var( array $vars ): array {
+        if ( ! in_array( 'ltms_shopping_feed', $vars, true ) ) {
+            $vars[] = 'ltms_shopping_feed';
+        }
+        return $vars;
     }
 
     /**

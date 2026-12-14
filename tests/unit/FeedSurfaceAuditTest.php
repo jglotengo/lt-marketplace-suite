@@ -228,4 +228,25 @@ final class FeedSurfaceAuditTest extends LTMS_Unit_Test_Case {
         $shipping = (string) $method->invoke( null, $product );
         $this->assertStringContainsString( '<g:price>8000 COP</g:price>', $shipping, 'El fallback de modos pagos debe conservarse.' );
     }
+
+    public function test_shopping_feed_registers_public_query_var(): void {
+        // SHOPPING-FEED-ROUTE-001: la rewrite no funciona si WP descarta el query var.
+        require_once dirname( __DIR__, 2 ) . '/includes/business/class-ltms-traffic-booster.php';
+        $registered_callback = null;
+        Functions\when( 'add_filter' )->alias(
+            static function ( string $hook, $callback ) use ( &$registered_callback ): bool {
+                if ( $hook === 'query_vars' ) {
+                    $registered_callback = $callback;
+                }
+                return true;
+            }
+        );
+
+        \LTMS_Traffic_Booster::init();
+
+        $this->assertSame( [ \LTMS_Traffic_Booster::class, 'register_shopping_feed_query_var' ], $registered_callback );
+        $vars = \LTMS_Traffic_Booster::register_shopping_feed_query_var( [ 'existing_var' ] );
+        $this->assertSame( [ 'existing_var', 'ltms_shopping_feed' ], $vars );
+        $this->assertSame( $vars, \LTMS_Traffic_Booster::register_shopping_feed_query_var( $vars ), 'El registro debe ser idempotente.' );
+    }
 }
