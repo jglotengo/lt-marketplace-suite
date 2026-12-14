@@ -6,7 +6,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased] — 2026-12-13
 
-### Fixed — `COMMISSION-UNIQUE-DEDUP-2026-12-13` (`c75cb355`, deploy `25cccf57`)
+### Fixed — `COMMISSION-UNIQUE-DEDUP-2026-12-13` (`c75cb355`, deploy `25cccf57`, docs `70c49089`)
 
 > Cierra los dos P1 aprobados por el owner del ciclo FEED-COMMISSION-AUDIT:
 > dedup/unique histórico de comisiones y comisión por item en vendors que

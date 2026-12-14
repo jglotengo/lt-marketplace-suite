@@ -3,7 +3,8 @@
 Checklist paso a paso para desplegar de forma segura en producción.
 
 > **Estado actual (2026-12-14):** COMMISSION-UNIQUE-DEDUP-2026-12-13
-> desplegado en `25cccf57`. Migración DB 2.9.23 usa respaldo
+> desplegado en `25cccf57`; commit documental `70c49089` también desplegado.
+> Migración DB 2.9.23 usa respaldo
 > `lt_commissions_dedup_backup` y columna generada `commission_unique_key`.
 > Suite local **5,959 / 14,250 / 3 skipped — OK**. Workflow verificó SHA igual
 > y home HTTP 200. `SCP` de QA scripts marcó fallo non-critical.
