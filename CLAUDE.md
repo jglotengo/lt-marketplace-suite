@@ -33,7 +33,7 @@ Eres un Desarrollador WordPress Senior Full-Stack especializado en el plugin `lt
 
 **Design system "Plaza Viva" (v2.9.178+):** Foundation de CSS/JS para los 9 templates nativos WC. Activado en producción vía `LTMS_Native_Templates` (template_include override). Assets: `assets/css/ltms-plaza-viva.css` (724 líneas) + `assets/js/ltms-plaza-viva.js` (647 líneas). Templates nativos: single-product, home, archive, cart, checkout, order-tracking, vendor-store, help-center, content-product. Plan completo en `PLAN_IMPLEMENTACION_PLAZA_VIVA.md`.
 
-**Test suite:** 5,959 tests / 14,250 assertions / 3 skipped en local tras COMMISSION-UNIQUE-DEDUP-2026-12-13. `main`/`origin main`/SiteGround en `70c49089` (fix `c75cb355`, deploy `25cccf57`). FEED-COMMISSION-AUDIT-2026-12-12 está desplegada con `github.token`. Cobertura histórica: tax engine 100%, wallet ledger 98%, WAF 96%, API clients 94%.
+**Test suite:** 5,962 tests / 14,260 assertions / 3 skipped en local tras SHOPPING-FEED-ROUTE-001. `main`/GitHub `main`/SiteGround en `67dafff6`; incluye los fixes de feeds `03151307` y `67dafff6`, y COMMISSION-UNIQUE-DEDUP-2026-12-13 (`c75cb355`). FEED-COMMISSION-AUDIT-2026-12-12 está desplegada con `github.token`. Cobertura histórica: tax engine 100%, wallet ledger 98%, WAF 96%, API clients 94%.
 
 **Producción:** SiteGround WAF confirmado por Contra Cultura (ya activo). Deploy vía SSH desde GitHub Actions (`deploy.yml`: ff-merge con verificación de SHA obligatoria, reset OPcache y reload síncrono con migraciones/rewrite/cache/purge). El webhook HTTP `deploy/ltms-deploy-webhook.php` quedó deprecado el 2026-10-28 (DEPLOY-WH-CAPTCHA: SG respondía 202+sgcaptcha al runner → deploy "verde" sin desplegar).
 
@@ -131,7 +131,7 @@ wp plugin deactivate lt-marketplace-suite --allow-root --path=/home/customer/www
 wp plugin activate  lt-marketplace-suite --allow-root --path=/home/customer/www/lo-tengo.com.co/public_html
 
 # 3. Revisar errores fatales recientes
-tail -n 50 /home/customer/www/lo-tengo.com.co/logs/error_log
+tail -n 50 /home/customer/php_errorlog
 
 # 4. Verificar que la clase nueva existe en runtime (NO usar plugin_dir_path en eval)
 wp --allow-root --path=/home/customer/www/lo-tengo.com.co/public_html \

@@ -23,9 +23,9 @@
   # 1) Reset OPcache si tocaste vendor/ o includes/ tras el último pull:
   find ~/.opcache -type f -delete 2>/dev/null
   find /tmp/php-opcache-* -type f -delete 2>/dev/null
-  # 2) Suite completa (5,959 tests tras COMMISSION-UNIQUE-DEDUP-2026-12-13,
-  #    ~3-8 min; validación 2026-12-13: local 14,250 assertions;
-  #    deploy 25cccf57, docs 70c49089 en main/origin main/SiteGround; 3 skipped):
+  # 2) Suite completa (5,962 tests tras SHOPPING-FEED-ROUTE-001,
+  #    ~3-8 min; validación 2026-12-14: local 14,260 assertions;
+  #    deploy 67dafff6 en main/GitHub main/SiteGround; 3 skipped):
   LTMS_UNIT_ONLY=true php -d zend.assertions=1 -d assert.active=1 vendor/bin/phpunit \
     --configuration phpunit.xml --testsuite=unit
   ```

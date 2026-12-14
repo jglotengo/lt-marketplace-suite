@@ -1,11 +1,46 @@
 # LT Marketplace Suite — QA Report
 
 **Version:** 2.9.454
-**Report Date:** 2026-12-12
+**Report Date:** 2026-12-14
 **Environment:** Ubuntu 22.04 · PHP 8.2 · MySQL 8.0 · WordPress 6.3+ · WooCommerce 8.0+
-**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06, PROD-CRON-HOTFIX-2026-12-06, PUBLIC-UX-POLISH-2026-12-09, DROPI-CRON-META-2026-12-09, PRIVACY-SCHEMA-2026-12-09, RETENTION-LOG-SWEPT-AT-2026-12-09, TRIB-E2E-2026-12-09, PRIVACY-REFERENCE-UNIQUE-2026-12-10, TRIB-REFUND-LINE-TAX-2026-12-11, AVE-AUTH-DUAL-2026-12-11, 99ENVIOS-B2B-SUBCLIENTS-2026-12-12, FEED-COMMISSION-AUDIT-2026-12-12, COMMISSION-UNIQUE-DEDUP-2026-12-13)
-**Commits:** `main`/`origin main` y SiteGround en `70c49089`. Fix funcional `c75cb355` y deploy `25cccf57` para COMMISSION-UNIQUE-DEDUP-2026-12-13; el intento `495f246a` falló con el índice funcional y fue sustituido por la columna generada.
+**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06, PROD-CRON-HOTFIX-2026-12-06, PUBLIC-UX-POLISH-2026-12-09, DROPI-CRON-META-2026-12-09, PRIVACY-SCHEMA-2026-12-09, RETENTION-LOG-SWEPT-AT-2026-12-09, TRIB-E2E-2026-12-09, PRIVACY-REFERENCE-UNIQUE-2026-12-10, TRIB-REFUND-LINE-TAX-2026-12-11, AVE-AUTH-DUAL-2026-12-11, 99ENVIOS-B2B-SUBCLIENTS-2026-12-12, FEED-COMMISSION-AUDIT-2026-12-12, COMMISSION-UNIQUE-DEDUP-2026-12-13, FEED-XML-CDATA-001, SHOPPING-FEED-SHIPPING-001, SHOPPING-FEED-ROUTE-001)
+**Commits:** `main`/GitHub `main` y SiteGround en `67dafff6`. Incluye `03151307` (CDATA + envío gratis), `67dafff6` (route Google Shopping) y el ciclo COMMISSION-UNIQUE-DEDUP-2026-12-13 (`c75cb355`). El intento histórico `495f246a` falló con el índice funcional y fue sustituido por la columna generada.
 **Audits completed:** 40+ ciclos históricos; lote financiero y backlog DR2 revisados en dos pasadas independientes.
+
+---
+
+## 0.52. FEED-XML-CDATA-001 / SHOPPING-FEED-SHIPPING-001 / SHOPPING-FEED-ROUTE-001 — Cierre de feeds
+
+**Scope:** reanudación del checkpoint para validar la migración 2.9.23 y vendors meta-only, resolver los dos P2 de XML/envío y re-auditar el resultado HTTP real en SiteGround.
+
+### Hallazgos y correcciones
+
+- **SG-VALIDATION-2.9.23 — verificado:** `ltms_db_version=2.9.23`, respaldo `lt_commissions_dedup_backup`, columna generada `commission_unique_key`, índice único `udx_lt_commission_unique_key`, cero grupos duplicados y log `DB_MIGRATION` INFO con 0 filas duplicadas consolidadas.
+- **SEO-META-VENDORS-001 — sin bug activo en producción:** 7 usuarios con `ltms_is_vendor` y KYC aprobado; los 7 ya tienen rol LTMS, 0 vendors meta-only excluidos. El RSS real renderiza 10 ítems. No se cambió la consulta.
+- **FEED-XML-CDATA-001 (P2):** `render_product_rss_item()` dividía mal cualquier descripción con `]]>`. Ahora reemplaza cada terminador por `]]]]><![CDATA[>` en las dos descripciones del item.
+- **SHOPPING-FEED-SHIPPING-001 (P2):** el feed fijaba CO 8000/MX 50 incluso con envío gratis. Ahora reusa `LTMS_Shipping_Mode::get_effective_mode_for_package()` y emite cero para `free`/`free_absorbed`; los demás modos conservan el fallback previo.
+- **SHOPPING-FEED-ROUTE-001 (P1, detectado en re-auditoría):** la rewrite existía y el hook `init` estaba activo, pero `ltms_shopping_feed` no estaba registrado como query var pública; la URL terminaba en la home HTML. Se agregó `register_shopping_feed_query_var()` al filtro `query_vars`, con registro idempotente. Patrón ya previsto por la lección #161.
+
+### Verificación local
+
+- Las tres regresiones fallaron antes de sus respectivos fixes (2 failures iniciales y 1 error por método inexistente en el route fix).
+- Foco final feeds/cron: **79 tests / 167 assertions — OK**.
+- Suite completa local: **5,962 tests / 14,260 assertions / 3 skipped — OK** en 4:53.
+- `php -l` y `git diff --check`: limpios para los archivos tocados.
+
+### Verificación SiteGround
+
+- Commits `03151307` y `67dafff6`; SHA final `67dafff692a86375a6e1897ccd863d17fc46a97a`, reload `DONE`, `LTMS_VERSION=2.9.454`, home HTTP 200 y working tree limpio.
+- Clases `LTMS_SEO_Enhanced` y `LTMS_Traffic_Booster` cargadas; lint remoto OK; filtro `query_vars` expone `ltms_shopping_feed`.
+- Foco desplegado `FeedSurfaceAuditTest`: **6 tests / 21 assertions — OK**.
+- Producto real alterado solo en memoria: 2 ocurrencias CDATA seguras y XML sintético válido; no se guardaron cambios en el producto.
+- `/shopping-feed.xml`: HTTP final 200, XML válido, **2,046 ítems**, **2,046 precios de envío**, **0 tarifas distintas de cero**; valores únicos `0 COP`, coherente con el modo global `free_absorbed`.
+- Cache flush final OK. El log real es `php_errorlog` (la ruta histórica `logs/error_log` no existe); no aparecieron errores nuevos tras el deploy. Los errores visibles anteriores son históricos y quedan fuera de este ciclo.
+
+### Pendientes
+
+- **SSH-CRED-ROTATE / GIT-PAT-ROTATE (P1):** rotar la contraseña SSH y el PAT de GitHub expuestos accidentalmente en salidas de chat; nunca reutilizar los valores expuestos.
+- **99ENVIOS-CREDS/PILOT/EMIT/WEBHOOK/SG-001 (P1):** continuar solo con credenciales/permisos reales y piloto controlado; no se hicieron llamadas externas, sub-clientes ni guías.
 
 ---
 
@@ -37,11 +72,11 @@
 - Primer intento de deploy con índice funcional falló en SiteGround (`COMMISSION_UNIQUE_INDEX_FAILED` sin detalle en `last_error`); el índice fue sustituido por columna generada + índice único antes de reintentar.
 - Deploy exitoso en SiteGround con `25cccf57`: `deployed=expected`, reset OPcache, `LTMS_VERSION=2.9.454` y home HTTP 200; las migraciones no fallaron. `SCP` de QA scripts marcó fallo non-critical.
 
-### Pendiente
+### Cierre posterior (2026-12-14)
 
-- Validar la migración real en SiteGround durante el deploy controlado y revisar log de dedup.
-- Verificar que no existan vendors meta-only en producción (P2 RSS).
-- Backlog P2: envío hardcodeado en Google Shopping y CDATA de XML.
+- Migración real y log de dedup validados en SiteGround; esquema y ausencia de duplicados confirmados.
+- Vendors meta-only verificados: 0 excluidos en producción.
+- Envío hardcodeado para modos gratis y CDATA corregidos; detalle y evidencia en §0.52.
 
 ---
 
@@ -76,9 +111,9 @@
 
 - **CONCURRENCY-COMM-001 (P1):** `lt_commissions` sigue sin UNIQUE(order_id, vendor_id, type). `FOR UPDATE` solo serializa filas existentes; requiere dedup histórica y migración con decisión de negocio antes de crear constraint.
 - **COMM-HETEROGENEOUS-001 (P1):** si un mismo vendor mezcla tipos, la tasa de comisión sigue aplicando el primer tipo a todo el gross. El desglose fiscal ya es per-item; corregir la comisión por item requiere decisión comercial.
-- **SEO-META-VENDORS-001 (P2):** vendedores reconocidos solo por `ltms_is_vendor` siguen fuera del RSS de vendedores; validar si existen en producción.
-- **SHOPPING-FEED-SHIPPING-001 (P2):** Google Shopping sigue hardcodeando envío CO $8.000/MX $50; no refleja modos free/free_absorbed.
-- **FEED-XML-CDATA-001 (P2):** los feeds RSS pueden romperse si una descripción contiene `]]>`; no es un hallazgo P0/P1.
+- **SEO-META-VENDORS-001 (P2):** verificado el 2026-12-14; no existen vendors meta-only excluidos en producción (§0.52).
+- **SHOPPING-FEED-SHIPPING-001 (P2):** resuelto en `03151307` y validado con 2,046 envíos 0 COP en producción (§0.52).
+- **FEED-XML-CDATA-001 (P2):** resuelto en `03151307`; regresión unitaria y validación XML en SiteGround (§0.52).
 
 ---
 

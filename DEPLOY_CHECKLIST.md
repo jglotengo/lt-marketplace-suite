@@ -2,13 +2,17 @@
 
 Checklist paso a paso para desplegar de forma segura en producción.
 
-> **Estado actual (2026-12-14):** COMMISSION-UNIQUE-DEDUP-2026-12-13
-> desplegado en `25cccf57`; commit documental `70c49089` también desplegado.
-> Migración DB 2.9.23 usa respaldo
-> `lt_commissions_dedup_backup` y columna generada `commission_unique_key`.
-> Suite local **5,959 / 14,250 / 3 skipped — OK**. Workflow verificó SHA igual
-> y home HTTP 200. `SCP` de QA scripts marcó fallo non-critical.
-> Detalle: `QA_REPORT.md` §0.50-0.51.
+> **Estado actual (2026-12-14):** `67dafff6` desplegado en GitHub `main` y
+> SiteGround; incluye `03151307` (CDATA + envío gratis) y el route fix de
+> Google Shopping. Reload `DONE`, home HTTP 200, clases cargadas y lint OK.
+> `/shopping-feed.xml` entrega XML válido con 2,046 ítems y envío 0 COP en
+> todos, coherente con el modo global `free_absorbed`. CDATA sintético válido;
+> foco SG **6 / 21**. Migración DB 2.9.23 confirmada con respaldo, columna,
+> índice único, cero duplicados y log INFO; RSS meta-only: 0 vendors excluidos.
+> Suite local **5,962 / 14,260 / 3 skipped — OK**. Detalle: `QA_REPORT.md` §0.52.
+>
+> **Seguridad pendiente:** rotar la contraseña SSH y el PAT de GitHub expuestos
+> en salidas de chat; no reutilizar valores históricos.
 >
 > **Notas v2.9.454 (2026-12-09):** `e6a38619` desplegado en origin/main
 > y SiteGround; incluye PUBLIC-UX-POLISH, DROPI-CRON-META, PRIVACY-SCHEMA y

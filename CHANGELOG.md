@@ -4,6 +4,34 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-14
+
+### Fixed — `FEED-XML-CDATA-001` / `SHOPPING-FEED-SHIPPING-001` / `SHOPPING-FEED-ROUTE-001` (`03151307`, `67dafff6`)
+
+> Cierre y re-auditoría de los pendientes de feeds del checkpoint:
+>
+> - Las descripciones RSS dividen terminadores `]]>` en bloques CDATA seguros,
+>   tanto en `<description>` como en `<g:description>`.
+> - Google Shopping reusa el modo efectivo de envío por categoría/vendor/global
+>   y publica precio cero para `free`/`free_absorbed`; conserva el fallback de
+>   tarifa para los demás modos.
+> - La re-auditoría HTTP detectó que `/shopping-feed.xml` redirigía a la home:
+>   la rewrite existía pero `ltms_shopping_feed` no era query var pública. Se
+>   registra el filtro `query_vars` de forma idempotente (patrón lección #161).
+> - Migración 2.9.23 validada en SG: versión, respaldo, columna generada, índice
+>   único, cero duplicados y log `DB_MIGRATION` INFO. RSS meta-only validado:
+>   7 vendors con flag/KYC, los 7 con rol LTMS; 0 excluidos y 10 ítems reales.
+>
+> Verificación: regresiones rojas antes del fix; foco final **79 / 167**, suite
+> completa **5,962 / 14,260 / 3 skipped — OK**, foco SG **6 / 21** y lint OK.
+> Producción: deploy `67dafff6`, home 200, query var activo, CDATA sintético
+> válido y `/shopping-feed.xml` con XML válido, **2,046 ítems** y
+> **2,046 envíos 0 COP**; cero tarifas distintas bajo el modo global `free_absorbed`.
+>
+> **Pendiente de seguridad:** rotar contraseña SSH y PAT de GitHub expuestos en
+> salidas de chat. 99Envíos sigue bloqueado hasta disponer de credenciales y
+> permisos reales para el piloto controlado.
+
 ## [Unreleased] — 2026-12-13
 
 ### Fixed — `COMMISSION-UNIQUE-DEDUP-2026-12-13` (`c75cb355`, deploy `25cccf57`, docs `70c49089`)
@@ -25,8 +53,9 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 > PHP + 51 JS. El primer intento con índice funcional falló en SiteGround y
 > fue sustituido por columna generada; el deploy quedó verde en `25cccf57`.
 >
-> **Pendiente:** validar la migración real en SiteGround y revisar log de dedup;
-> P2 RSS meta-only, Shopping shipping y CDATA siguen en backlog.
+> **Cierre posterior (2026-12-14):** migración y log validados en SiteGround;
+> RSS meta-only sin casos activos; Shopping shipping y CDATA resueltos en
+> `03151307`/`67dafff6` (ver entrada superior).
 
 ## [Unreleased] — 2026-12-12
 
