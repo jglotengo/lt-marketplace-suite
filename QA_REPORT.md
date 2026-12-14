@@ -3,9 +3,44 @@
 **Version:** 2.9.454
 **Report Date:** 2026-12-12
 **Environment:** Ubuntu 22.04 · PHP 8.2 · MySQL 8.0 · WordPress 6.3+ · WooCommerce 8.0+
-**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06, PROD-CRON-HOTFIX-2026-12-06, PUBLIC-UX-POLISH-2026-12-09, DROPI-CRON-META-2026-12-09, PRIVACY-SCHEMA-2026-12-09, RETENTION-LOG-SWEPT-AT-2026-12-09, TRIB-E2E-2026-12-09, PRIVACY-REFERENCE-UNIQUE-2026-12-10, TRIB-REFUND-LINE-TAX-2026-12-11, AVE-AUTH-DUAL-2026-12-11, 99ENVIOS-B2B-SUBCLIENTS-2026-12-12, FEED-COMMISSION-AUDIT-2026-12-12)
-**Commits:** fix `f98be8d9` para FEED-COMMISSION-AUDIT-2026-12-12; `9fcba3ea`/`72479145` corrigen el workflow de deploy. `origin/main` y SiteGround quedaron en `72479145` con migraciones, reset OPcache, `LTMS_VERSION=2.9.454` y home HTTP 200 verificados en el workflow.
+**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06, PROD-CRON-HOTFIX-2026-12-06, PUBLIC-UX-POLISH-2026-12-09, DROPI-CRON-META-2026-12-09, PRIVACY-SCHEMA-2026-12-09, RETENTION-LOG-SWEPT-AT-2026-12-09, TRIB-E2E-2026-12-09, PRIVACY-REFERENCE-UNIQUE-2026-12-10, TRIB-REFUND-LINE-TAX-2026-12-11, AVE-AUTH-DUAL-2026-12-11, 99ENVIOS-B2B-SUBCLIENTS-2026-12-12, FEED-COMMISSION-AUDIT-2026-12-12, COMMISSION-UNIQUE-DEDUP-2026-12-13)
+**Commits:** fix `c75cb355` para COMMISSION-UNIQUE-DEDUP-2026-12-13. El commit documental de esta entrega se desplegará como `main`/`origin main`; SiteGround permanece en `71e5efcd` hasta el workflow.
 **Audits completed:** 40+ ciclos históricos; lote financiero y backlog DR2 revisados en dos pasadas independientes.
+
+---
+
+## 0.51. COMMISSION-UNIQUE-DEDUP-2026-12-13 — Consistencia y comisiones por item
+
+**Scope:** cierre de los dos pendientes P1 del ciclo FEED-COMMISSION-AUDIT-2026-12-12 con decisión del owner: dedup/unique histórico en `lt_commissions` y comisión por item cuando un vendor mezcla tipos.
+
+### Implementación
+
+- Migración **DB 2.9.23**:
+  - Crea respaldo `lt_commissions_dedup_backup` antes de borrar.
+  - Clasifica duplicados de `type='commission'` con `ROW_NUMBER() OVER (...)` priorizando estados `paid/reversed` y luego `id DESC`.
+  - Solo borra si el respaldo inserta exactamente el número esperado; aborta con `COMMISSION_DEDUP_BACKUP_INCOMPLETE`/`COMMISSION_DEDUP_FAILED`.
+  - Crea índice único funcional `udx_lt_commissions_order_vendor_type`; para comisiones el cuarto key part es constante, y para otros tipos usa `id`, preservando los `refund_adjustment` legítimos por refund.
+  - Fallo cerrado ante dedup/índice; reintentable por versión de migración.
+- Comisión heterogénea por item:
+  - `Order_Split` detecta tipos del vendor y honra override de orden solo si no está vacío.
+  - Si mezcla tipos, calcula `platform_fee` por item usando la tasa del item y persiste la tasa efectiva blended en `commission_rate`.
+  - Si es homogéneo, conserva el camino agregado y no cambia importes históricos.
+- `Commission_Strategy::get_rate()` acepta item específico; tipo y categoría se evalúan sobre ese item sin cambiar la cascada.
+- Commission writer filtra `type='commission'` y ordena por id para no tocar ajustes.
+- `DeploySecurityTest` actualizado al token efímero `github.token`.
+
+### Verificación
+
+- Foco comisiones/migraciones/deploy-security: **305 tests / 642 assertions — OK** antes del fix de override y de `DeploySecurityTest`; luego comisiones/migraciones **216 tests** y `DeploySecurityTest` **5 tests / 18 assertions — OK**.
+- Suite completa local: **5,959 tests / 14,250 assertions / 3 skipped — OK** en 6:02.
+- Lint: **362 PHP + 51 JS — 0 errores**.
+- Sin llamadas externas ni deploy todavía en este ciclo.
+
+### Pendiente
+
+- Validar la migración real en SiteGround durante el deploy controlado y revisar log de dedup.
+- Verificar que no existan vendors meta-only en producción (P2 RSS).
+- Backlog P2: envío hardcodeado en Google Shopping y CDATA de XML.
 
 ---
 

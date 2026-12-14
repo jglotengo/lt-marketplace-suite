@@ -4,6 +4,29 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-13
+
+### Fixed — `COMMISSION-UNIQUE-DEDUP-2026-12-13` (`c75cb355`)
+
+> Cierra los dos P1 aprobados por el owner del ciclo FEED-COMMISSION-AUDIT:
+> dedup/unique histórico de comisiones y comisión por item en vendors que
+> mezclan tipos.
+>
+> - Migración DB 2.9.23 crea respaldo, prioriza estados `paid/reversed` sobre
+>   id, valida respaldo completo antes de borrar y crea índice único funcional
+>   compatible con `refund_adjustment`.
+> - `Order_Split` calcula comisión por item cuando el vendor mezcla tipos y
+>   persiste la tasa efectiva blended; el camino homogéneo no cambia.
+> - `Commission_Strategy::get_rate()` acepta item específico; commission writer
+>   filtra `type='commission'`; DeploySecurityTest pasa a `github.token`.
+>
+> Verificación: foco comisiones/migraciones **305 / 642**, DeploySecurity
+> **5 / 18**, suite completa **5,959 / 14,250 / 3 skipped — OK** y lint 362
+> PHP + 51 JS. Sin llamadas externas ni deploy todavía.
+>
+> **Pendiente:** validar la migración real en SiteGround y revisar log de dedup;
+> P2 RSS meta-only, Shopping shipping y CDATA siguen en backlog.
+
 ## [Unreleased] — 2026-12-12
 
 ### Fixed — `FEED-COMMISSION-AUDIT-2026-12-12` (`f98be8d9`, deploy `72479145`)

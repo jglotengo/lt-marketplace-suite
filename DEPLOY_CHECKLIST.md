@@ -2,13 +2,12 @@
 
 Checklist paso a paso para desplegar de forma segura en producción.
 
-> **Estado actual (2026-12-12):** FEED-COMMISSION-AUDIT-2026-12-12 desplegado
-> en `72479145`. Fix funcional `f98be8d9`; el workflow usa `github.token`.
-> Suite local **5,954 / 14,221 / 3 skipped — OK** y lint 362 PHP + 51 JS sin
-> errores. Workflow verificó SHA igual, reset OPcache, `LTMS_VERSION=2.9.454`
-> y home HTTP 200. `SCP` de QA scripts marcó fallo non-critical. No hubo
-> llamadas reales a Dropi/99Envíos ni suite PHPUnit en SG en este deploy.
-> Detalle: `QA_REPORT.md` §0.49-0.50.
+> **Estado actual (2026-12-13):** COMMISSION-UNIQUE-DEDUP-2026-12-13 en fix
+> `c75cb355`, con migración DB 2.9.23 y tabla de respaldo
+> `lt_commissions_dedup_backup`. Suite local **5,959 / 14,250 / 3 skipped — OK**.
+> FEED-COMMISSION-AUDIT-2026-12-12 está desplegada en `71e5efcd`; el workflow
+> usa `github.token`. Al desplegar este ciclo, verificar log de dedup y home 200.
+> Detalle: `QA_REPORT.md` §0.50-0.51.
 >
 > **Notas v2.9.454 (2026-12-09):** `e6a38619` desplegado en origin/main
 > y SiteGround; incluye PUBLIC-UX-POLISH, DROPI-CRON-META, PRIVACY-SCHEMA y
