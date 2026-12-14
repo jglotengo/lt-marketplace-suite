@@ -2,12 +2,11 @@
 
 Checklist paso a paso para desplegar de forma segura en producción.
 
-> **Estado actual (2026-12-13):** COMMISSION-UNIQUE-DEDUP-2026-12-13 en fix
-> `c75cb355`, con migración DB 2.9.23 y tabla de respaldo
+> **Estado actual (2026-12-14):** COMMISSION-UNIQUE-DEDUP-2026-12-13
+> desplegado en `25cccf57`. Migración DB 2.9.23 usa respaldo
 > `lt_commissions_dedup_backup` y columna generada `commission_unique_key`.
-> Suite local **5,959 / 14,250 / 3 skipped — OK**.
-> FEED-COMMISSION-AUDIT-2026-12-12 está desplegada en `71e5efcd`; el workflow
-> usa `github.token`. Al desplegar este ciclo, verificar log de dedup y home 200.
+> Suite local **5,959 / 14,250 / 3 skipped — OK**. Workflow verificó SHA igual
+> y home HTTP 200. `SCP` de QA scripts marcó fallo non-critical.
 > Detalle: `QA_REPORT.md` §0.50-0.51.
 >
 > **Notas v2.9.454 (2026-12-09):** `e6a38619` desplegado en origin/main

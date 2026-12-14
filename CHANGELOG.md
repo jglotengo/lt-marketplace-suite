@@ -6,7 +6,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased] — 2026-12-13
 
-### Fixed — `COMMISSION-UNIQUE-DEDUP-2026-12-13` (`c75cb355`)
+### Fixed — `COMMISSION-UNIQUE-DEDUP-2026-12-13` (`c75cb355`, deploy `25cccf57`)
 
 > Cierra los dos P1 aprobados por el owner del ciclo FEED-COMMISSION-AUDIT:
 > dedup/unique histórico de comisiones y comisión por item en vendors que
@@ -22,7 +22,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 >
 > Verificación: foco comisiones/migraciones **305 / 642**, DeploySecurity
 > **5 / 18**, suite completa **5,959 / 14,250 / 3 skipped — OK** y lint 362
-> PHP + 51 JS. Sin llamadas externas ni deploy todavía.
+> PHP + 51 JS. El primer intento con índice funcional falló en SiteGround y
+> fue sustituido por columna generada; el deploy quedó verde en `25cccf57`.
 >
 > **Pendiente:** validar la migración real en SiteGround y revisar log de dedup;
 > P2 RSS meta-only, Shopping shipping y CDATA siguen en backlog.

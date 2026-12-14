@@ -4,7 +4,7 @@
 **Report Date:** 2026-12-12
 **Environment:** Ubuntu 22.04 · PHP 8.2 · MySQL 8.0 · WordPress 6.3+ · WooCommerce 8.0+
 **Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06, PROD-CRON-HOTFIX-2026-12-06, PUBLIC-UX-POLISH-2026-12-09, DROPI-CRON-META-2026-12-09, PRIVACY-SCHEMA-2026-12-09, RETENTION-LOG-SWEPT-AT-2026-12-09, TRIB-E2E-2026-12-09, PRIVACY-REFERENCE-UNIQUE-2026-12-10, TRIB-REFUND-LINE-TAX-2026-12-11, AVE-AUTH-DUAL-2026-12-11, 99ENVIOS-B2B-SUBCLIENTS-2026-12-12, FEED-COMMISSION-AUDIT-2026-12-12, COMMISSION-UNIQUE-DEDUP-2026-12-13)
-**Commits:** fix `c75cb355` para COMMISSION-UNIQUE-DEDUP-2026-12-13. El commit documental de esta entrega se desplegará como `main`/`origin main`; SiteGround permanece en `71e5efcd` hasta el workflow.
+**Commits:** `main`/`origin main` y SiteGround en `25cccf57` para COMMISSION-UNIQUE-DEDUP-2026-12-13. El intento `495f246a` falló con el índice funcional y fue sustituido por la columna generada.
 **Audits completed:** 40+ ciclos históricos; lote financiero y backlog DR2 revisados en dos pasadas independientes.
 
 ---
@@ -35,7 +35,7 @@
 - Suite completa local: **5,959 tests / 14,250 assertions / 3 skipped — OK** en 6:02.
 - Lint: **362 PHP + 51 JS — 0 errores**.
 - Primer intento de deploy con índice funcional falló en SiteGround (`COMMISSION_UNIQUE_INDEX_FAILED` sin detalle en `last_error`); el índice fue sustituido por columna generada + índice único antes de reintentar.
-- Sin llamadas externas ni deploy exitoso todavía en este ciclo.
+- Deploy exitoso en SiteGround con `25cccf57`: `deployed=expected`, reset OPcache, `LTMS_VERSION=2.9.454` y home HTTP 200; las migraciones no fallaron. `SCP` de QA scripts marcó fallo non-critical.
 
 ### Pendiente
 
