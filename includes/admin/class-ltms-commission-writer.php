@@ -179,7 +179,8 @@ class LTMS_Commission_Writer {
                 // is still correct in single-threaded test context.
                 $row = $wpdb->get_row( $wpdb->prepare(
                     "SELECT id FROM `" . self::table() . "`
-                      WHERE order_id = %d AND vendor_id = %d
+                      WHERE order_id = %d AND vendor_id = %d AND type = 'commission'
+                      ORDER BY id ASC
                       LIMIT 1" . ( $use_transaction ? ' FOR UPDATE' : '' ),
                     $order_id, $vendor_id
                 ) );

@@ -124,9 +124,14 @@ final class DeploySecurityTest extends LTMS_Unit_Test_Case {
 			'DEPLOY-SEC: el PAT debe viajar solo como header de git, no en .git/config.'
 		);
 		$this->assertStringContainsString(
+			'GH_TOKEN_SECRET: ${{ github.token }}',
+			$src,
+			'DEPLOY-SEC: el token de git debe ser el token efímero github.token, no un PAT persistente.'
+		);
+		$this->assertStringNotContainsString(
 			'LTMS_GH_TOKEN',
 			$src,
-			'DEPLOY-SEC: el token de git se resuelve desde LTMS_GH_TOKEN.'
+			'DEPLOY-SEC: no debe persistir LTMS_GH_TOKEN en el workflow.'
 		);
 	}
 

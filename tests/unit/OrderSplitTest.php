@@ -974,6 +974,44 @@ class OrderSplitTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
         $this->assertSame( 21, (int) $capture->inserts['wp_lt_commissions'][1]['product_id'], 'La fila del vendor 20 no debe apuntar al producto del vendor 10.' );
     }
 
+    public function test_mixed_vendor_types_calculate_commission_per_item(): void {
+        $capture = $this->make_capture();
+        \LTMS_Core_Config::set( 'ltms_commission_physical', 0.10 );
+        \LTMS_Core_Config::set( 'ltms_commission_booking', 0.07 );
+        Functions\when( 'get_post_meta' )->alias(
+            static fn( int $pid, string $key ): mixed => match ( $key ) {
+                '_ltms_vendor_id' => 10,
+                '_ltms_product_type' => $pid === 20 ? 'physical' : 'booking',
+                default => '',
+            }
+        );
+        Functions\when( 'get_userdata' )->justReturn( (object) [ 'roles' => [] ] );
+        Functions\when( 'get_user_meta' )->justReturn( '' );
+        Functions\when( 'current_time' )->justReturn( '2026-01-01 00:00:00' );
+        Functions\when( '__' )->returnArg();
+        Functions\when( 'wp_json_encode' )->alias( fn( $data, $flags = 0 ) => json_encode( $data, $flags ) );
+        $GLOBALS['wpdb'] = $this->make_heal_wpdb( [ 'id' => 5 ], $capture, false, null );
+        $order = $this->make_order( 10, 10, [
+            $this->make_item( product_id: 20, total: 100000.0 ),
+            $this->make_item( product_id: 21, total: 50000.0 ),
+        ], '' );
+        $items = array_values( $order->get_items() );
+        $this->assertSame( 0.10, LTMS_Commission_Strategy::get_rate( 10, $order, false, $items[0] ) );
+        $this->assertSame( 0.07, LTMS_Commission_Strategy::get_rate( 10, $order, false, $items[1] ) );
+        $types_ref = new \ReflectionMethod( LTMS_Business_Order_Split::class, 'vendor_item_types' );
+        $types_ref->setAccessible( true );
+        $this->assertSame( 'physical', get_post_meta( 20, '_ltms_product_type', true ) );
+        $this->assertSame( 'booking', get_post_meta( 21, '_ltms_product_type', true ) );
+        $this->assertSame( [ 'physical', 'booking' ], $types_ref->invoke( null, $items, $order ) );
+
+        LTMS_Business_Order_Split::process( $order );
+
+        $this->assertCount( 1, $capture->inserts['wp_lt_commissions'] );
+        $data = $capture->inserts['wp_lt_commissions'][0];
+        $this->assertEqualsWithDelta( 13500.0, (float) $data['commission_amount'], 0.01, 'physical 10% + booking 7% debe sumar por item.' );
+        $this->assertEqualsWithDelta( 0.09, (float) $data['commission_rate'], 0.000001, 'La tasa persistida debe ser la tasa efectiva blended.' );
+    }
+
     public function test_regular_commission_never_persists_redi_clone_product_id(): void {
         $capture = $this->make_capture();
         Functions\when( 'get_post_meta' )->alias(

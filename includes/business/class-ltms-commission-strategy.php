@@ -54,11 +54,13 @@ final class LTMS_Commission_Strategy {
      * CS-02 tipo de producto → CS-03 tier de volumen → CS-04 categoría →
      * CS-05 plan del vendedor → CS-06 tasa global.
      *
-     * @param int       $vendor_id ID del vendedor.
-     * @param \WC_Order $order     Pedido.
+     * @param int                 $vendor_id   ID del vendedor.
+     * @param \WC_Order           $order       Pedido.
+     * @param bool                $include_redi Evaluar solo items ReDi del vendor.
+     * @param object|null $item        Item específico (comisión heterogénea por item).
      * @return float Tasa decimal (0.10 = 10%).
      */
-    public static function get_rate( int $vendor_id, \WC_Order $order, bool $include_redi = false ): float {
+    public static function get_rate( int $vendor_id, \WC_Order $order, bool $include_redi = false, ?object $item = null ): float {
         // CS-00: contrato individual negociado con el vendedor (máxima prioridad).
         // M-QA-08: un acuerdo comercial explícito con el vendedor debe pesar más que
         // cualquier configuración genérica por producto o tipo; de lo contrario CS-01/CS-02
@@ -75,7 +77,7 @@ final class LTMS_Commission_Strategy {
         }
 
         // CS-02: tasa por tipo de producto (physical/digital/service/booking)
-        $type_rate = self::get_product_type_rate( $order, $vendor_id, $include_redi );
+        $type_rate = self::get_product_type_rate( $order, $vendor_id, $include_redi, $item );
         if ( $type_rate !== null ) {
             return $type_rate;
         }
@@ -87,7 +89,7 @@ final class LTMS_Commission_Strategy {
         }
 
         // CS-04: tasa por categoría del producto
-        $category_rate = self::get_category_rate( $order, $vendor_id, $include_redi );
+        $category_rate = self::get_category_rate( $order, $vendor_id, $include_redi, $item );
         if ( $category_rate !== null ) {
             return $category_rate;
         }
@@ -175,8 +177,8 @@ final class LTMS_Commission_Strategy {
      * @param \WC_Order $order Pedido.
      * @return float|null Tasa decimal o null si el tipo no está reconocido.
      */
-    private static function get_product_type_rate( \WC_Order $order, int $vendor_id, bool $include_redi ): ?float {
-        $items = self::get_vendor_items_for_rate( $vendor_id, $order, $include_redi );
+    private static function get_product_type_rate( \WC_Order $order, int $vendor_id, bool $include_redi, ?object $item = null ): ?float {
+        $items = $item !== null ? [ $item ] : self::get_vendor_items_for_rate( $vendor_id, $order, $include_redi );
         if ( empty( $items ) ) {
             return null;
         }
@@ -294,14 +296,18 @@ final class LTMS_Commission_Strategy {
      * @param \WC_Order $order Pedido.
      * @return float|null
      */
-    private static function get_category_rate( \WC_Order $order, int $vendor_id, bool $include_redi ): ?float {
+    private static function get_category_rate( \WC_Order $order, int $vendor_id, bool $include_redi, ?object $item = null ): ?float {
         $category_rates = LTMS_Core_Config::get( 'ltms_category_commission_rates', [] );
         if ( empty( $category_rates ) || ! is_array( $category_rates ) ) {
             return null;
         }
 
-        // FEED-COMMISSION-AUDIT-2026-12-12: solo items de este vendedor.
-        foreach ( self::get_vendor_items_for_rate( $vendor_id, $order, $include_redi ) as $item ) {
+        // FEED-COMMISSION-AUDIT-2026-12-12: solo items de este vendedor;
+        // COMMISSION-HETEROGENEOUS-2026-12-13: o el item específico indicado.
+        $category_items = $item !== null
+            ? [ $item ]
+            : self::get_vendor_items_for_rate( $vendor_id, $order, $include_redi );
+        foreach ( $category_items as $item ) {
             $product_id  = $item->get_product_id();
             $term_ids    = wp_get_post_terms( $product_id, 'product_cat', [ 'fields' => 'ids' ] );
 

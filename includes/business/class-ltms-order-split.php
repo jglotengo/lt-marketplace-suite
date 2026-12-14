@@ -105,18 +105,42 @@ final class LTMS_Business_Order_Split {
             }
 
             // CS-CASCADE: per-vendor commission rate via LTMS_Commission_Strategy cascade.
-            $platform_rate = class_exists( 'LTMS_Commission_Strategy' )
-                ? LTMS_Commission_Strategy::get_rate( $vendor_id, $order )
-                : (float) LTMS_Core_Config::get( 'ltms_platform_commission_rate', 0.15 );
+            // COMMISSION-HETEROGENEOUS-2026-12-13: si el vendor mezcla tipos,
+            // la comisión es por item; si es homogéneo, conserva el agregado.
+            $vendor_item_types = self::vendor_item_types( $data['items'], $order );
+            $is_mixed_vendor   = count( $vendor_item_types ) > 1;
 
-            // P2 FIX: validate platform_rate — if >1.0 or <0.0, platform_fee
-            // could exceed gross_amount → negative vendor_gross → max(0.0,...)
-            // clamps to zero but platform over-collects.
-            if ( ! is_finite( $platform_rate ) || $platform_rate < 0.0 || $platform_rate > 1.0 ) {
-                if ( class_exists( 'LTMS_Core_Logger' ) ) {
-                    LTMS_Core_Logger::warning( 'ORDER_SPLIT_INVALID_RATE', sprintf( 'Vendor #%d: invalid platform_rate %s, falling back to 0.15.', $vendor_id, var_export( $platform_rate, true ) ) );
+            if ( $is_mixed_vendor ) {
+                $platform_fee = 0.0;
+                foreach ( $data['items'] as $item ) {
+                    $item_rate = class_exists( 'LTMS_Commission_Strategy' )
+                        ? LTMS_Commission_Strategy::get_rate( $vendor_id, $order, false, $item )
+                        : (float) LTMS_Core_Config::get( 'ltms_platform_commission_rate', 0.15 );
+
+                    if ( ! is_finite( $item_rate ) || $item_rate < 0.0 || $item_rate > 1.0 ) {
+                        if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                            LTMS_Core_Logger::warning( 'ORDER_SPLIT_INVALID_RATE', sprintf( 'Vendor #%d item #%d: invalid item_rate %s, falling back to 0.15.', $vendor_id, (int) $item->get_product_id(), var_export( $item_rate, true ) ) );
+                        }
+                        $item_rate = 0.15;
+                    }
+                    $platform_fee += round( (float) $item->get_total() * $item_rate, 2 );
                 }
-                $platform_rate = 0.15;
+                $platform_fee  = round( $platform_fee, 2 );
+                $platform_rate = $gross_amount > 0.0 ? round( $platform_fee / $gross_amount, 6 ) : 0.0;
+            } else {
+                $platform_rate = class_exists( 'LTMS_Commission_Strategy' )
+                    ? LTMS_Commission_Strategy::get_rate( $vendor_id, $order )
+                    : (float) LTMS_Core_Config::get( 'ltms_platform_commission_rate', 0.15 );
+
+                // P2 FIX: validate platform_rate — if >1.0 or <0.0, platform_fee
+                // could exceed gross_amount → negative vendor_gross → max(0.0,...)
+                // clamps to zero but platform over-collects.
+                if ( ! is_finite( $platform_rate ) || $platform_rate < 0.0 || $platform_rate > 1.0 ) {
+                    if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                        LTMS_Core_Logger::warning( 'ORDER_SPLIT_INVALID_RATE', sprintf( 'Vendor #%d: invalid platform_rate %s, falling back to 0.15.', $vendor_id, var_export( $platform_rate, true ) ) );
+                    }
+                    $platform_rate = 0.15;
+                }
             }
 
             // DR2-P1-07: conserva el agregado para tipos homogéneos; si el
@@ -129,7 +153,9 @@ final class LTMS_Business_Order_Split {
                 $country
             );
 
-            $platform_fee = round( $gross_amount * $platform_rate, 2 );
+            if ( ! $is_mixed_vendor ) {
+                $platform_fee = round( $gross_amount * $platform_rate, 2 );
+            }
             $vendor_gross = $gross_amount - $platform_fee;
 
             // M-QA-02: normalised key. Tax engine returns 'withholding_total';
@@ -648,6 +674,33 @@ final class LTMS_Business_Order_Split {
         }
         $valid = [ 'physical', 'digital', 'service', 'booking', 'restaurant', 'variable' ];
         return in_array( $raw, $valid, true ) ? $raw : 'physical';
+    }
+
+    /**
+     * COMMISSION-HETEROGENEOUS-2026-12-13: tipos únicos de un grupo de items.
+     * Se usa para decidir comisión agregada vs por item.
+     *
+     * @param array<int,\WC_Order_Item> $items
+     * @return string[]
+     */
+    private static function vendor_item_types( array $items, \WC_Order $order ): array {
+        $override_raw = (string) $order->get_meta( '_ltms_product_type' );
+        if ( '' !== $override_raw ) {
+            return [ self::normalize_ltms_product_type( $override_raw ) ];
+        }
+
+        $types = [];
+        foreach ( $items as $item ) {
+            $product_id = (int) $item->get_product_id();
+            if ( $product_id <= 0 ) {
+                continue;
+            }
+            $type = self::normalize_ltms_product_type(
+                (string) get_post_meta( $product_id, '_ltms_product_type', true )
+            );
+            $types[ $type ] = true;
+        }
+        return array_keys( $types );
     }
 
     /**

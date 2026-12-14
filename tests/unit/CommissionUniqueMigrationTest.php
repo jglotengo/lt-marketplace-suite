@@ -1,0 +1,49 @@
+<?php
+/**
+ * CommissionUniqueMigrationTest — COMMISSION-UNIQUE-DEDUP-2026-12-13.
+ *
+ * Regresiones estructurales de dedup + unique funcional en lt_commissions.
+ */
+
+declare(strict_types=1);
+
+namespace LTMS\Tests\Unit;
+
+final class CommissionUniqueMigrationTest extends LTMS_Unit_Test_Case {
+    private function migrations_src(): string {
+        return (string) file_get_contents( dirname( __DIR__, 2 ) . '/includes/core/migrations/class-ltms-db-migrations.php' );
+    }
+
+    public function test_version_bumped_and_dispatched(): void {
+        $src = $this->migrations_src();
+        $this->assertStringContainsString( "private const CURRENT_VERSION = '2.9.23';", $src );
+        $this->assertStringContainsString( "version_compare( \$installed_version, '2.9.23', '<' )", $src );
+        $this->assertStringContainsString( 'self::migrate_2_9_23_commission_unique();', $src );
+    }
+
+    public function test_dedup_backs_up_and_keeps_financially_relevant_row(): void {
+        $src = $this->migrations_src();
+        $this->assertStringContainsString( 'lt_commissions_dedup_backup', $src );
+        $this->assertStringContainsString( 'CREATE TABLE IF NOT EXISTS `{$backup_table}` LIKE `{$table}`', $src );
+        $this->assertStringContainsString( "ORDER BY CASE WHEN status IN ('paid','reversed') THEN 0 ELSE 1 END", $src );
+        $this->assertStringContainsString( 'id DESC', $src );
+        $this->assertStringContainsString( 'WHERE d.rn > 1', $src );
+        $this->assertStringContainsString( 'COMMISSION_DEDUP_BACKUP_INCOMPLETE', $src );
+        $this->assertStringContainsString( 'COMMISSION_DEDUP_FAILED', $src );
+    }
+
+    public function test_unique_index_is_functional_and_idempotent(): void {
+        $src = $this->migrations_src();
+        $this->assertStringContainsString( "INDEX_NAME = %s", $src );
+        $this->assertStringContainsString( "udx_lt_commissions_order_vendor_type", $src );
+        $this->assertStringContainsString( 'CREATE UNIQUE INDEX `{$index_name}`', $src );
+        $this->assertStringContainsString( "(CASE WHEN type = 'commission' THEN 0 ELSE id END)", $src );
+        $this->assertStringContainsString( 'COMMISSION_UNIQUE_INDEX_FAILED', $src );
+    }
+
+    public function test_commission_writer_targets_commission_rows_only(): void {
+        $src = (string) file_get_contents( dirname( __DIR__, 2 ) . '/includes/admin/class-ltms-commission-writer.php' );
+        $this->assertStringContainsString( "WHERE order_id = %d AND vendor_id = %d AND type = 'commission'", $src );
+        $this->assertStringContainsString( 'ORDER BY id ASC', $src );
+    }
+}

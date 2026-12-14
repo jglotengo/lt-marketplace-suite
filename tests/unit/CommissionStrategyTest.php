@@ -96,13 +96,16 @@ class CommissionStrategyTest extends LTMS_Unit_Test_Case {
         $this->assertStringContainsString( 'array', (string) $rt );
     }
 
-    public function test_get_rate_has_two_required_parameters_and_optional_redi_context(): void {
+    public function test_get_rate_has_two_required_parameters_and_optional_contexts(): void {
         $rm = new \ReflectionMethod( 'LTMS_Commission_Strategy', 'get_rate' );
-        $this->assertCount( 3, $rm->getParameters() );
+        $this->assertCount( 4, $rm->getParameters() );
         $this->assertSame( 2, $rm->getNumberOfRequiredParameters() );
         $context = $rm->getParameters()[2];
         $this->assertSame( 'include_redi', $context->getName() );
         $this->assertFalse( $context->getDefaultValue() );
+        $item = $rm->getParameters()[3];
+        $this->assertSame( 'item', $item->getName() );
+        $this->assertNull( $item->getDefaultValue() );
     }
 
     public function test_get_rate_summary_has_one_parameter(): void {

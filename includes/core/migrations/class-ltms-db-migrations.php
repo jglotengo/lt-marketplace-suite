@@ -30,7 +30,7 @@ final class LTMS_DB_Migrations {
      * del panel vendedor (Productos → Nuevo/Editar) y la tabla Override por
      * Categoría del admin (Envíos).
      */
-    private const CURRENT_VERSION = '2.9.22';
+    private const CURRENT_VERSION = '2.9.23';
 
     /**
      * Ejecuta las migraciones pendientes.
@@ -140,6 +140,10 @@ final class LTMS_DB_Migrations {
 
         if ( version_compare( $installed_version, '2.9.22', '<' ) ) {
             self::migrate_2_9_22_99envios();
+        }
+
+        if ( version_compare( $installed_version, '2.9.23', '<' ) ) {
+            self::migrate_2_9_23_commission_unique();
         }
 
         update_option( 'ltms_db_version', self::CURRENT_VERSION );
@@ -4080,5 +4084,159 @@ final class LTMS_DB_Migrations {
             require_once dirname( __DIR__, 2 ) . '/business/class-ltms-business-99envios-connections.php';
         }
         \LTMS_Business_99Envios_Connections::create_table();
+    }
+
+    /**
+     * Migración v2.9.23 — COMMISSION-UNIQUE-DEDUP-2026-12-13.
+     *
+     * Consolida duplicados históricos de `type='commission'` manteniendo la fila
+     * más reciente por (order_id, vendor_id) y crea un índice único funcional:
+     * para comisiones el cuarto key part es constante; para otros tipos usa `id`,
+     * así los `refund_adjustment` legítimos (uno por refund) no se ven afectados.
+     */
+    private static function migrate_2_9_23_commission_unique(): void {
+        global $wpdb;
+        $table = $wpdb->prefix . 'lt_commissions';
+        $index_name = 'udx_lt_commissions_order_vendor_type';
+        $backup_table = $wpdb->prefix . 'lt_commissions_dedup_backup';
+        $tmp_table = $wpdb->prefix . 'tmp_lt_commissions_dedup';
+
+        $ranked_sql = "SELECT id,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY order_id, vendor_id
+                       ORDER BY CASE WHEN status IN ('paid','reversed') THEN 0 ELSE 1 END,
+                                id DESC
+                   ) AS rn
+                FROM `{$table}`
+                WHERE type = 'commission'";
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        $created_backup = $wpdb->query( "CREATE TABLE IF NOT EXISTS `{$backup_table}` LIKE `{$table}`" );
+        if ( false === $created_backup ) {
+            if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                LTMS_Core_Logger::error(
+                    'DB_MIGRATION',
+                    'v2.9.23 COMMISSION-UNIQUE-DEDUP: fallo al crear la tabla de respaldo: ' . $wpdb->last_error,
+                    [ 'table' => $backup_table ]
+                );
+            }
+            throw new \RuntimeException( 'COMMISSION_DEDUP_BACKUP_FAILED: ' . $wpdb->last_error );
+        }
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        $created_tmp = $wpdb->query(
+            "CREATE TEMPORARY TABLE `{$tmp_table}` AS (
+                {$ranked_sql}
+            )"
+        );
+        if ( false === $created_tmp ) {
+            if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                LTMS_Core_Logger::error(
+                    'DB_MIGRATION',
+                    'v2.9.23 COMMISSION-UNIQUE-DEDUP: fallo al clasificar duplicados: ' . $wpdb->last_error,
+                    [ 'table' => $table ]
+                );
+            }
+            throw new \RuntimeException( 'COMMISSION_DEDUP_RANK_FAILED: ' . $wpdb->last_error );
+        }
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        $tmp_delete_count = (int) $wpdb->get_var( "SELECT COUNT(*) FROM `{$tmp_table}` WHERE rn > 1" );
+
+        if ( $tmp_delete_count > 0 ) {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            $backed_up = $wpdb->query(
+                "INSERT INTO `{$backup_table}`
+                 SELECT c.*
+                   FROM `{$table}` c
+                   JOIN `{$tmp_table}` d ON d.id = c.id
+                  WHERE d.rn > 1"
+            );
+            if ( false === $backed_up || (int) $backed_up !== $tmp_delete_count ) {
+                if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                    LTMS_Core_Logger::error(
+                        'DB_MIGRATION',
+                        sprintf(
+                            'v2.9.23 COMMISSION-UNIQUE-DEDUP: respaldo incompleto (esperado %d, insertado %s). Abortando antes de borrar.',
+                            $tmp_delete_count,
+                            var_export( $backed_up, true )
+                        ),
+                        [ 'table' => $backup_table, 'expected' => $tmp_delete_count, 'inserted' => $backed_up ]
+                    );
+                }
+                throw new \RuntimeException( 'COMMISSION_DEDUP_BACKUP_INCOMPLETE' );
+            }
+
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            $deduped = $wpdb->query(
+                "DELETE c FROM `{$table}` c
+                  JOIN `{$tmp_table}` d ON d.id = c.id
+                 WHERE d.rn > 1"
+            );
+            if ( false === $deduped || (int) $deduped !== $tmp_delete_count ) {
+                if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                    LTMS_Core_Logger::error(
+                        'DB_MIGRATION',
+                        sprintf(
+                            'v2.9.23 COMMISSION-UNIQUE-DEDUP: borrado inconsistente (esperado %d, borrado %s). Revisar respaldo %s.',
+                            $tmp_delete_count,
+                            var_export( $deduped, true ),
+                            $backup_table
+                        ),
+                        [ 'expected' => $tmp_delete_count, 'deleted' => $deduped, 'backup' => $backup_table ]
+                    );
+                }
+                throw new \RuntimeException( 'COMMISSION_DEDUP_FAILED' );
+            }
+        } else {
+            $deduped = 0;
+        }
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        $dropped_tmp = $wpdb->query( "DROP TEMPORARY TABLE IF EXISTS `{$tmp_table}`" );
+        if ( false === $dropped_tmp && class_exists( 'LTMS_Core_Logger' ) ) {
+            LTMS_Core_Logger::warning(
+                'DB_MIGRATION',
+                'v2.9.23 COMMISSION-UNIQUE-DEDUP: no se pudo soltar la tabla temporal (no fatal).',
+                [ 'tmp' => $tmp_table ]
+            );
+        }
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        $index_exists = (bool) $wpdb->get_var( $wpdb->prepare(
+            'SELECT COUNT(*) FROM information_schema.STATISTICS
+              WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s AND INDEX_NAME = %s',
+            DB_NAME, $table, $index_name
+        ) );
+        if ( ! $index_exists ) {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            $created = $wpdb->query(
+                "CREATE UNIQUE INDEX `{$index_name}` ON `{$table}`
+                    (order_id, vendor_id, type,
+                     (CASE WHEN type = 'commission' THEN 0 ELSE id END))"
+            );
+            if ( false === $created ) {
+                if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                    LTMS_Core_Logger::error(
+                        'DB_MIGRATION',
+                        'v2.9.23 COMMISSION-UNIQUE-DEDUP: fallo al crear el índice único funcional: ' . $wpdb->last_error,
+                        [ 'table' => $table, 'index' => $index_name ]
+                    );
+                }
+                throw new \RuntimeException( 'COMMISSION_UNIQUE_INDEX_FAILED: ' . $wpdb->last_error );
+            }
+        }
+
+        if ( class_exists( 'LTMS_Core_Logger' ) ) {
+            LTMS_Core_Logger::info(
+                'DB_MIGRATION',
+                sprintf(
+                    'v2.9.23 COMMISSION-UNIQUE-DEDUP: %d fila(s) duplicada(s) respaldada(s) y consolidada(s); índice %s verificado.',
+                    $tmp_delete_count,
+                    $index_name
+                ),
+                [ 'table' => $table, 'deduped' => $tmp_delete_count, 'index' => $index_name, 'backup' => $backup_table ]
+            );
+        }
     }
 }
