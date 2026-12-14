@@ -4,7 +4,8 @@ Checklist paso a paso para desplegar de forma segura en producción.
 
 > **Estado actual (2026-12-13):** COMMISSION-UNIQUE-DEDUP-2026-12-13 en fix
 > `c75cb355`, con migración DB 2.9.23 y tabla de respaldo
-> `lt_commissions_dedup_backup`. Suite local **5,959 / 14,250 / 3 skipped — OK**.
+> `lt_commissions_dedup_backup` y columna generada `commission_unique_key`.
+> Suite local **5,959 / 14,250 / 3 skipped — OK**.
 > FEED-COMMISSION-AUDIT-2026-12-12 está desplegada en `71e5efcd`; el workflow
 > usa `github.token`. Al desplegar este ciclo, verificar log de dedup y home 200.
 > Detalle: `QA_REPORT.md` §0.50-0.51.

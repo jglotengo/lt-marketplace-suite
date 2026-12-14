@@ -13,8 +13,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 > mezclan tipos.
 >
 > - Migración DB 2.9.23 crea respaldo, prioriza estados `paid/reversed` sobre
->   id, valida respaldo completo antes de borrar y crea índice único funcional
->   compatible con `refund_adjustment`.
+>   id, valida respaldo completo antes de borrar y crea columna generada +
+>   índice único compatibles con `refund_adjustment`.
 > - `Order_Split` calcula comisión por item cuando el vendor mezcla tipos y
 >   persiste la tasa efectiva blended; el camino homogéneo no cambia.
 > - `Commission_Strategy::get_rate()` acepta item específico; commission writer

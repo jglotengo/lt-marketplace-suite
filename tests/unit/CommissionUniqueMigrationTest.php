@@ -34,10 +34,12 @@ final class CommissionUniqueMigrationTest extends LTMS_Unit_Test_Case {
 
     public function test_unique_index_is_functional_and_idempotent(): void {
         $src = $this->migrations_src();
-        $this->assertStringContainsString( "INDEX_NAME = %s", $src );
-        $this->assertStringContainsString( "udx_lt_commissions_order_vendor_type", $src );
+        $this->assertStringContainsString( 'commission_unique_key', $src );
+        $this->assertStringContainsString( 'GENERATED ALWAYS AS', $src );
+        $this->assertStringContainsString( "CASE WHEN type = 'commission' THEN CONCAT_WS(':', order_id, vendor_id) ELSE NULL END", $src );
+        $this->assertStringContainsString( 'udx_lt_commission_unique_key', $src );
         $this->assertStringContainsString( 'CREATE UNIQUE INDEX `{$index_name}`', $src );
-        $this->assertStringContainsString( "(CASE WHEN type = 'commission' THEN 0 ELSE id END)", $src );
+        $this->assertStringContainsString( 'COMMISSION_UNIQUE_COLUMN_FAILED', $src );
         $this->assertStringContainsString( 'COMMISSION_UNIQUE_INDEX_FAILED', $src );
     }
 

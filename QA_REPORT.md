@@ -19,7 +19,7 @@
   - Crea respaldo `lt_commissions_dedup_backup` antes de borrar.
   - Clasifica duplicados de `type='commission'` con `ROW_NUMBER() OVER (...)` priorizando estados `paid/reversed` y luego `id DESC`.
   - Solo borra si el respaldo inserta exactamente el número esperado; aborta con `COMMISSION_DEDUP_BACKUP_INCOMPLETE`/`COMMISSION_DEDUP_FAILED`.
-  - Crea índice único funcional `udx_lt_commissions_order_vendor_type`; para comisiones el cuarto key part es constante, y para otros tipos usa `id`, preservando los `refund_adjustment` legítimos por refund.
+  - Agrega la columna generada `commission_unique_key` y crea `udx_lt_commission_unique_key`; solo `type='commission'` genera clave, preservando los `refund_adjustment` legítimos por refund.
   - Fallo cerrado ante dedup/índice; reintentable por versión de migración.
 - Comisión heterogénea por item:
   - `Order_Split` detecta tipos del vendor y honra override de orden solo si no está vacío.
@@ -34,7 +34,8 @@
 - Foco comisiones/migraciones/deploy-security: **305 tests / 642 assertions — OK** antes del fix de override y de `DeploySecurityTest`; luego comisiones/migraciones **216 tests** y `DeploySecurityTest` **5 tests / 18 assertions — OK**.
 - Suite completa local: **5,959 tests / 14,250 assertions / 3 skipped — OK** en 6:02.
 - Lint: **362 PHP + 51 JS — 0 errores**.
-- Sin llamadas externas ni deploy todavía en este ciclo.
+- Primer intento de deploy con índice funcional falló en SiteGround (`COMMISSION_UNIQUE_INDEX_FAILED` sin detalle en `last_error`); el índice fue sustituido por columna generada + índice único antes de reintentar.
+- Sin llamadas externas ni deploy exitoso todavía en este ciclo.
 
 ### Pendiente
 

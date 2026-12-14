@@ -4097,7 +4097,8 @@ final class LTMS_DB_Migrations {
     private static function migrate_2_9_23_commission_unique(): void {
         global $wpdb;
         $table = $wpdb->prefix . 'lt_commissions';
-        $index_name = 'udx_lt_commissions_order_vendor_type';
+        $index_name = 'udx_lt_commission_unique_key';
+        $column_name = 'commission_unique_key';
         $backup_table = $wpdb->prefix . 'lt_commissions_dedup_backup';
         $tmp_table = $wpdb->prefix . 'tmp_lt_commissions_dedup';
 
@@ -4203,6 +4204,32 @@ final class LTMS_DB_Migrations {
         }
 
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        $column_exists = (bool) $wpdb->get_var( $wpdb->prepare(
+            'SELECT COUNT(*) FROM information_schema.COLUMNS
+              WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s AND COLUMN_NAME = %s',
+            DB_NAME, $table, $column_name
+        ) );
+        if ( ! $column_exists ) {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            $added_column = $wpdb->query(
+                "ALTER TABLE `{$table}` ADD COLUMN `{$column_name}` VARCHAR(64)
+                 GENERATED ALWAYS AS (
+                     CASE WHEN type = 'commission' THEN CONCAT_WS(':', order_id, vendor_id) ELSE NULL END
+                 ) STORED"
+            );
+            if ( false === $added_column ) {
+                if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                    LTMS_Core_Logger::error(
+                        'DB_MIGRATION',
+                        'v2.9.23 COMMISSION-UNIQUE-DEDUP: fallo al agregar la columna generada: ' . $wpdb->last_error,
+                        [ 'table' => $table, 'column' => $column_name ]
+                    );
+                }
+                throw new \RuntimeException( 'COMMISSION_UNIQUE_COLUMN_FAILED: ' . $wpdb->last_error );
+            }
+        }
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
         $index_exists = (bool) $wpdb->get_var( $wpdb->prepare(
             'SELECT COUNT(*) FROM information_schema.STATISTICS
               WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s AND INDEX_NAME = %s',
@@ -4211,15 +4238,13 @@ final class LTMS_DB_Migrations {
         if ( ! $index_exists ) {
             // phpcs:ignore WordPress.DB.DirectDatabaseQuery
             $created = $wpdb->query(
-                "CREATE UNIQUE INDEX `{$index_name}` ON `{$table}`
-                    (order_id, vendor_id, type,
-                     (CASE WHEN type = 'commission' THEN 0 ELSE id END))"
+                "CREATE UNIQUE INDEX `{$index_name}` ON `{$table}` (`{$column_name}`)"
             );
             if ( false === $created ) {
                 if ( class_exists( 'LTMS_Core_Logger' ) ) {
                     LTMS_Core_Logger::error(
                         'DB_MIGRATION',
-                        'v2.9.23 COMMISSION-UNIQUE-DEDUP: fallo al crear el índice único funcional: ' . $wpdb->last_error,
+                        'v2.9.23 COMMISSION-UNIQUE-DEDUP: fallo al crear el índice único: ' . $wpdb->last_error,
                         [ 'table' => $table, 'index' => $index_name ]
                     );
                 }
