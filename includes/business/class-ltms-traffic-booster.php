@@ -199,6 +199,22 @@ class LTMS_Traffic_Booster {
         $shipping_cost = $country === 'CO' ? '8000' : '50';
         $shipping_country = $country === 'CO' ? 'CO' : 'MX';
 
+        // SHOPPING-FEED-SHIPPING-001: respeta gratis real por categoría/vendor/global.
+        if ( class_exists( 'LTMS_Shipping_Mode' ) ) {
+            $package = [
+                'contents' => [
+                    [
+                        'product_id' => $product->get_id(),
+                        'line_total' => (float) $product->get_price(),
+                    ],
+                ],
+            ];
+            $mode = LTMS_Shipping_Mode::get_effective_mode_for_package( $package );
+            if ( in_array( $mode, [ LTMS_Shipping_Mode::MODE_FREE, LTMS_Shipping_Mode::MODE_FREE_ABSORBED ], true ) ) {
+                $shipping_cost = '0';
+            }
+        }
+
         return sprintf(
             '<g:country>%s</g:country><g:service>Standard</g:service><g:price>%s %s</g:price>',
             $shipping_country, $shipping_cost, $currency

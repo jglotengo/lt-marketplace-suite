@@ -23,6 +23,19 @@ final class FeedAuditDateStub {
     public function getTimestamp(): int { return $this->timestamp; }
 }
 
+final class FeedAuditProductStub extends \WC_Product {
+    public function __construct( private string $description ) {}
+    public function get_id(): int { return 20; }
+    public function get_name( $context = 'view' ): string { return 'Producto feed'; }
+    public function get_image_id( $context = 'view' ): int { return 0; }
+    public function get_short_description( $context = 'view' ): string { return $this->description; }
+    public function get_description( $context = 'view' ): string { return $this->description; }
+    public function get_permalink(): string { return 'https://example.com/producto/feed'; }
+    public function get_date_created( $context = 'view' ): string { return '2026-12-14 00:00:00'; }
+    public function get_price( $context = 'view' ): string { return '100000'; }
+    public function is_in_stock(): bool { return true; }
+}
+
 final class FeedAuditOrderStub {
     public function __construct(
         private int $id,
@@ -165,5 +178,54 @@ final class FeedSurfaceAuditTest extends LTMS_Unit_Test_Case {
         $this->assertCount( 1, $order_activities, 'Los pedidos cancelados no deben mostrarse como ingreso.' );
         $this->assertSame( '+$50 COP', $order_activities[0]['amount'] );
         $this->assertSame( 1770000000, $order_activities[0]['timestamp'] );
+    }
+
+    public function test_product_rss_cdata_terminators_cannot_break_xml(): void {
+        // FEED-XML-CDATA-001: el contenido debe dividir CDATA, nunca cerrarlo antes de tiempo.
+        $product = new FeedAuditProductStub( 'Texto ]]> después' );
+        Functions\when( 'get_post_meta' )->justReturn( '' );
+        Functions\when( 'wp_get_attachment_url' )->justReturn( false );
+        Functions\when( 'wp_get_post_terms' )->justReturn( [] );
+        Functions\when( 'wp_strip_all_tags' )->alias( static fn( string $text ): string => strip_tags( $text ) );
+        Functions\when( 'get_woocommerce_currency' )->justReturn( 'COP' );
+
+        $method = new \ReflectionMethod( \LTMS_SEO_Enhanced::class, 'render_product_rss_item' );
+        $method->setAccessible( true );
+        ob_start();
+        $method->invoke( null, $product );
+        $xml = (string) ob_get_clean();
+
+        $this->assertSame( 2, substr_count( $xml, 'Texto ]]]]><![CDATA[> después' ) );
+        if ( class_exists( \DOMDocument::class ) ) {
+            $previous = libxml_use_internal_errors( true );
+            $document = new \DOMDocument();
+            $loaded = $document->loadXML( '<rss xmlns:g="http://base.google.com/ns/1.0">' . $xml . '</rss>' );
+            libxml_clear_errors();
+            libxml_use_internal_errors( $previous );
+            $this->assertTrue( $loaded, 'El item RSS debe seguir siendo XML válido con terminadores CDATA en la descripción.' );
+        }
+    }
+
+    public function test_shopping_feed_shipping_reflects_free_and_free_absorbed_modes(): void {
+        // SHOPPING-FEED-SHIPPING-001: envío gratis real no puede anunciarse como tarifa paga.
+        require_once dirname( __DIR__, 2 ) . '/includes/business/class-ltms-traffic-booster.php';
+        Functions\when( 'get_woocommerce_currency' )->justReturn( 'COP' );
+        Functions\when( 'wp_get_post_terms' )->justReturn( [] );
+        Functions\when( 'get_post_field' )->justReturn( 7 );
+        Functions\when( 'get_user_meta' )->justReturn( '' );
+
+        $method = new \ReflectionMethod( \LTMS_Traffic_Booster::class, 'get_product_shipping_info' );
+        $method->setAccessible( true );
+        $product = new FeedAuditProductStub( 'Producto con envío gratis' );
+
+        foreach ( [ 'free', 'free_absorbed' ] as $mode ) {
+            \LTMS_Core_Config::set( 'ltms_shipping_mode', $mode );
+            $shipping = (string) $method->invoke( null, $product );
+            $this->assertStringContainsString( '<g:price>0 COP</g:price>', $shipping, "Modo {$mode}" );
+        }
+
+        \LTMS_Core_Config::set( 'ltms_shipping_mode', 'quoted' );
+        $shipping = (string) $method->invoke( null, $product );
+        $this->assertStringContainsString( '<g:price>8000 COP</g:price>', $shipping, 'El fallback de modos pagos debe conservarse.' );
     }
 }

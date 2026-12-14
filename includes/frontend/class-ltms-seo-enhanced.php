@@ -402,13 +402,19 @@ class LTMS_SEO_Enhanced {
         $image_url   = wp_get_attachment_url( $product->get_image_id() ) ?: '';
         $categories  = wp_get_post_terms( $product->get_id(), 'product_cat', [ 'fields' => 'names' ] );
         $category_str = is_array( $categories ) ? implode( ' > ', $categories ) : '';
+        // FEED-XML-CDATA-001: un terminador en el contenido no debe cerrar el CDATA del feed.
+        $description = str_replace(
+            ']]>',
+            ']]]]><![CDATA[>',
+            wp_strip_all_tags( $product->get_short_description() ?: $product->get_description() )
+        );
 
         echo '<item>' . "\n";
         echo '  <title>' . esc_html( $product->get_name() ) . '</title>' . "\n";
         echo '  <link>' . esc_url( $product->get_permalink() ) . '</link>' . "\n";
         echo '  <guid isPermaLink="true">' . esc_url( $product->get_permalink() ) . '</guid>' . "\n";
         echo '  <pubDate>' . esc_html( gmdate( 'D, d M Y H:i:s +0000', strtotime( $product->get_date_created() ) ) ) . '</pubDate>' . "\n";
-        echo '  <description><![CDATA[' . wp_strip_all_tags( $product->get_short_description() ?: $product->get_description() ) . ']]></description>' . "\n";
+        echo '  <description><![CDATA[' . $description . ']]></description>' . "\n";
         if ( $image_url ) {
             echo '  <enclosure url="' . esc_url( $image_url ) . '" type="' . esc_attr( self::get_image_mime( $image_url ) ) . '" />' . "\n";
         }
@@ -416,7 +422,7 @@ class LTMS_SEO_Enhanced {
         // Google Shopping namespace.
         echo '  <g:id>' . esc_html( $product->get_id() ) . '</g:id>' . "\n";
         echo '  <g:title>' . esc_html( $product->get_name() ) . '</g:title>' . "\n";
-        echo '  <g:description><![CDATA[' . wp_strip_all_tags( $product->get_short_description() ?: $product->get_description() ) . ']]></g:description>' . "\n";
+        echo '  <g:description><![CDATA[' . $description . ']]></g:description>' . "\n";
         echo '  <g:link>' . esc_url( $product->get_permalink() ) . '</g:link>' . "\n";
         if ( $image_url ) {
             echo '  <g:image_link>' . esc_url( $image_url ) . '</g:image_link>' . "\n";
