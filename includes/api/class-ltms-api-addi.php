@@ -195,6 +195,10 @@ class LTMS_Api_Addi extends LTMS_Abstract_API_Client {
             'status'          => $response['status'] ?? 'unknown',
             'approved_amount' => (float) ( $response['approvedAmount']['value'] ?? 0 ),
             'installments'    => (int) ( $response['installments'] ?? 0 ),
+            // MONEY-E2E-ADDI-001: binding financiero exigido por el webhook.
+            'application_id'  => (string) ( $response['id'] ?? '' ),
+            'order_id'        => (string) ( $response['orderId'] ?? '' ),
+            'currency'        => (string) ( $response['approvedAmount']['currency'] ?? '' ),
         ];
     }
 

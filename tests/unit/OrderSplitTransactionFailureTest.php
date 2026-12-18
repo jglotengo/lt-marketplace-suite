@@ -166,9 +166,9 @@ final class OrderSplitTransactionFailureTest extends LTMS_Unit_Test_Case {
 
         $reset = array_values( array_filter(
             $GLOBALS['wpdb']->meta_queries,
-            static fn( string $query ): bool => str_contains( $query, "meta_value = '0'" ) && str_contains( $query, "meta_value = '1'" )
+            static fn( string $query ): bool => str_contains( $query, "SET meta_value = '0' WHERE" ) && str_contains( $query, 'meta_value = %d' )
         ) );
-        $this->assertNotSame( [], $reset, var_export( $timeline->events, true ) );
+        $this->assertNotSame( [], $reset, var_export( [ $timeline->events, $GLOBALS['wpdb']->meta_queries ], true ) );
         $this->assertSame( [], array_values( array_filter(
             $timeline->events,
             static fn( array $event ): bool => $event[0] === 'action' && in_array( $event[1], [ 'ltms_wallet_tx_committed', 'ltms_order_paid_after_split', 'ltms_order_paid' ], true )
@@ -186,12 +186,91 @@ final class OrderSplitTransactionFailureTest extends LTMS_Unit_Test_Case {
 
         $reset = array_values( array_filter(
             $GLOBALS['wpdb']->meta_queries,
-            static fn( string $query ): bool => str_contains( $query, "meta_value = '0'" ) && str_contains( $query, "meta_value = '1'" )
+            static fn( string $query ): bool => str_contains( $query, "SET meta_value = '0' WHERE" ) && str_contains( $query, 'meta_value = %d' )
         ) );
         $this->assertSame( [], $reset, 'COMMIT desconocido no debe resetear ni habilitar retry ciego.' );
         $this->assertSame( [], array_values( array_filter(
             $timeline->events,
             static fn( array $event ): bool => $event[0] === 'action' && in_array( $event[1], [ 'ltms_wallet_tx_committed', 'ltms_order_paid_after_split', 'ltms_order_paid' ], true )
+        ) ) );
+    }
+    public function test_stale_claim_with_financial_evidence_is_indeterminate_not_retried(): void {
+        $timeline = (object) [ 'events' => [] ];
+        $order    = $this->prepare_scenario( '', $timeline );
+        Functions\when( 'current_filter' )->justReturn( 'woocommerce_payment_complete' );
+        Functions\when( 'add_post_meta' )->justReturn( true );
+        Functions\when( 'wc_get_order' )->justReturn( $order );
+        Functions\when( 'get_post_meta' )->alias(
+            static fn( $pid, $key, $single = true ) => match( $key ) {
+                '_ltms_commissions_processed' => '123',
+                '_ltms_vendor_id' => '10',
+                '_ltms_product_type' => 'physical',
+                default => '',
+            }
+        );
+        $GLOBALS['wpdb']->stale_evidence = true;
+        $GLOBALS['wpdb']->authoritative_claim = '123';
+
+        \LTMS_Order_Paid_Listener::on_order_paid( 10 );
+
+        $this->assertSame( [], array_values( array_filter(
+            $timeline->events,
+            static fn( array $event ): bool => $event[0] === 'sql' && $event[1] === 'START TRANSACTION'
+        ) ) );
+        $this->assertNotSame( [], array_values( array_filter(
+            $GLOBALS['wpdb']->meta_queries,
+            static fn( string $query ): bool => str_contains( $query, "SET meta_value = 'indeterminate'" )
+        ) ) );
+    }
+
+    public function test_legacy_claim_one_is_not_marked_complete_or_replayed(): void {
+        $timeline = (object) [ 'events' => [] ];
+        $order    = $this->prepare_scenario( '', $timeline );
+        Functions\when( 'current_filter' )->justReturn( 'woocommerce_payment_complete' );
+        Functions\when( 'add_post_meta' )->justReturn( true );
+        Functions\when( 'wc_get_order' )->justReturn( $order );
+        Functions\when( 'get_post_meta' )->alias(
+            static fn( $pid, $key, $single = true ) => match( $key ) {
+                '_ltms_commissions_processed' => '1',
+                '_ltms_order_paid_claim_protocol' => '',
+                '_ltms_vendor_id' => '10',
+                '_ltms_product_type' => 'physical',
+                default => '',
+            }
+        );
+        $GLOBALS['wpdb']->authoritative_claim = '1';
+        $GLOBALS['wpdb']->authoritative_protocol = '';
+
+        \LTMS_Order_Paid_Listener::on_order_paid( 10 );
+
+        $this->assertSame( [], array_values( array_filter(
+            $timeline->events,
+            static fn( array $event ): bool => $event[0] === 'sql' && $event[1] === 'START TRANSACTION'
+        ) ) );
+        $this->assertNotSame( [], array_values( array_filter(
+            $GLOBALS['wpdb']->meta_queries,
+            static fn( string $query ): bool => str_contains( $query, "SET meta_value = 'indeterminate'" )
+        ) ) );
+    }
+    public function test_stale_db_claim_is_checked_even_when_meta_cache_says_zero(): void {
+        $timeline = (object) [ 'events' => [] ];
+        $order    = $this->prepare_scenario( '', $timeline );
+        Functions\when( 'current_filter' )->justReturn( 'woocommerce_payment_complete' );
+        Functions\when( 'add_post_meta' )->justReturn( true );
+        Functions\when( 'wc_get_order' )->justReturn( $order );
+        Functions\when( 'get_post_meta' )->justReturn( '0' );
+        $GLOBALS['wpdb']->authoritative_claim = '123';
+        $GLOBALS['wpdb']->stale_evidence = true;
+
+        \LTMS_Order_Paid_Listener::on_order_paid( 10 );
+
+        $this->assertSame( [], array_values( array_filter(
+            $timeline->events,
+            static fn( array $event ): bool => $event[0] === 'sql' && $event[1] === 'START TRANSACTION'
+        ) ) );
+        $this->assertNotSame( [], array_values( array_filter(
+            $GLOBALS['wpdb']->meta_queries,
+            static fn( string $query ): bool => str_contains( $query, "SET meta_value = 'indeterminate'" )
         ) ) );
     }
 }
@@ -202,6 +281,10 @@ final class OrderSplitTransactionWpdb {
     public int $insert_id = 1;
     public array $hold_rows = [];
     public array $meta_queries = [];
+    public bool $stale_evidence = false;
+    public ?string $authoritative_claim = null;
+    public ?string $authoritative_protocol = null;
+    public array $last_prepare_args = [];
     public string $postmeta = 'wp_postmeta';
     public array $wallet = [
         'id' => 1, 'vendor_id' => 10, 'balance' => '0.00', 'balance_pending' => '0.00',
@@ -212,7 +295,10 @@ final class OrderSplitTransactionWpdb {
 
     public function __construct( private string $mode, private object $timeline ) {}
 
-    public function prepare( string $query, mixed ...$args ): string { return $query; }
+    public function prepare( string $query, mixed ...$args ): string {
+        $this->last_prepare_args = $args;
+        return $query;
+    }
 
     public function query( string $query ): int|bool {
         $this->timeline->events[] = [ 'sql', $query ];
@@ -239,7 +325,21 @@ final class OrderSplitTransactionWpdb {
         return true;
     }
 
-    public function get_var( mixed $query = null ): mixed { return null; }
+    public function get_var( mixed $query = null ): mixed {
+        if ( is_string( $query ) && str_contains( $query, 'GET_LOCK' ) ) {
+            return 1;
+        }
+        if ( is_string( $query ) && str_contains( $query, 'SELECT meta_value' ) && in_array( '_ltms_order_paid_claim_protocol', $this->last_prepare_args, true ) ) {
+            return $this->authoritative_protocol;
+        }
+        if ( is_string( $query ) && str_contains( $query, 'SELECT meta_value' ) && in_array( '_ltms_commissions_processed', $this->last_prepare_args, true ) ) {
+            return $this->authoritative_claim ?? '0';
+        }
+        if ( $this->stale_evidence && is_string( $query ) && str_contains( $query, 'lt_wallet_transactions' ) ) {
+            return 123;
+        }
+        return null;
+    }
 
     public function get_row( mixed $query = null, string $output = 'OBJECT', int $y = 0 ): mixed {
         if ( is_string( $query ) && str_contains( $query, 'lt_vendor_wallets' ) ) {

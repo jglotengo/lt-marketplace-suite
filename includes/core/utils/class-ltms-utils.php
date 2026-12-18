@@ -46,6 +46,282 @@ final class LTMS_Utils {
     }
 
     /**
+     * Convierte un monto major-unit a la minor unit exigida por Stripe.
+     *
+     * MONEY-E2E-STRIPE-COP-001: COP también usa dos decimales en Stripe.
+     *
+     * @see https://docs.stripe.com/currencies
+     */
+    public static function amount_to_stripe_units( float $amount, string $currency ): int {
+        if ( ! is_finite( $amount ) ) {
+            throw new \InvalidArgumentException( '[stripe] convert_amount: monto no finito.' );
+        }
+        if ( self::stripe_currency_is_zero_decimal( $currency ) ) {
+            return (int) round( $amount );
+        }
+        return (int) round( $amount * 100 );
+    }
+
+    /**
+     * Convierte un monto recibido en minor units de Stripe a major units.
+     */
+    public static function amount_from_stripe_units( mixed $amount, string $currency ): float {
+        if ( ! is_numeric( $amount ) || ! is_finite( (float) $amount ) ) {
+            throw new \InvalidArgumentException( '[stripe] convert_amount: monto no finito.' );
+        }
+        if ( self::stripe_currency_is_zero_decimal( $currency ) ) {
+            return (float) $amount;
+        }
+        return round( (float) $amount / 100, 2 );
+    }
+
+    /**
+     * Finaliza una captura Stripe bajo lock MySQL y una lectura autoritativa.
+     *
+     * MONEY-E2E-STRIPE-CAPTURE-FLAG-001: valida PI/monto/moneda dentro del
+     * lock, bloquea estados terminales y verifica el pago persistido.
+     *
+     * @return string completed|already_paid|mismatch|terminal|retry
+     */
+    public static function finalize_stripe_capture(
+        \WC_Order $order,
+        string $payment_intent_id,
+        mixed $amount_received = null,
+        mixed $currency = null
+    ): string {
+        $order_id = (int) $order->get_id();
+        if ( $order_id <= 0 || $payment_intent_id === '' ) {
+            return 'retry';
+        }
+
+        $lock_name = self::acquire_stripe_order_lock( $order_id, $payment_intent_id );
+        if ( $lock_name === '' ) {
+            return 'retry';
+        }
+
+        try {
+            $fresh_order = self::get_stripe_order_authoritative( $order_id );
+            if ( ! $fresh_order ) {
+                return 'retry';
+            }
+            if ( $fresh_order->is_paid() ) {
+                return self::reconcile_stripe_paid_effects( $order_id ) ? 'already_paid' : 'retry';
+            }
+            if (
+                is_callable( [ $fresh_order, 'has_status' ] )
+                && $fresh_order->has_status( [ 'refunded', 'cancelled' ] )
+            ) {
+                return 'terminal';
+            }
+            if ( ! self::stripe_payment_intent_matches_order( $fresh_order, $payment_intent_id, $amount_received, $currency ) ) {
+                return 'mismatch';
+            }
+
+            $already_captured = $fresh_order->get_meta( '_ltms_stripe_payment_captured', true );
+            if ( 'yes' === $already_captured ) {
+                $captured_at = (int) $fresh_order->get_meta( '_ltms_stripe_payment_captured_at', true );
+                $modified_at = 0;
+                if ( $captured_at <= 0 && is_callable( [ $fresh_order, 'get_date_modified' ] ) ) {
+                    $modified = $fresh_order->get_date_modified();
+                    $modified_at = $modified && is_callable( [ $modified, 'getTimestamp' ] ) ? $modified->getTimestamp() : 0;
+                }
+                if ( ! self::stripe_capture_recovery_due( $captured_at, $modified_at ) ) {
+                    return 'retry';
+                }
+            }
+
+            // Claim inicial o re-adquisición stale antes de cualquier efecto.
+            $fresh_order->update_meta_data( '_ltms_stripe_payment_captured', 'yes' );
+            $fresh_order->update_meta_data( '_ltms_stripe_payment_captured_at', time() );
+            $fresh_order->update_meta_data( '_ltms_stripe_captured_intent_id', $payment_intent_id );
+            $fresh_order->save();
+
+            if ( $fresh_order->payment_complete( $payment_intent_id ) === false ) {
+                return 'retry';
+            }
+
+            $verified_order = self::get_stripe_order_authoritative( $order_id );
+            if ( ! $verified_order || ! $verified_order->is_paid() ) {
+                return 'retry';
+            }
+            return self::reconcile_stripe_paid_effects( $order_id ) ? 'completed' : 'retry';
+        } catch ( \Throwable $e ) {
+            self::log_stripe_transition_error( 'STRIPE_CAPTURE_FINALIZE_ERROR', $order_id, $payment_intent_id, $e );
+            return 'retry';
+        } finally {
+            self::release_stripe_order_lock( $lock_name );
+        }
+    }
+
+    /**
+     * Marca failed solo si la orden sigue esperando pago dentro del mismo lock.
+     * Una captura completada concurrentemente nunca se degrada por un evento viejo.
+     *
+     * @return string completed|already_paid|retry
+     */
+    public static function fail_stripe_payment( \WC_Order $order, string $payment_intent_id, string $note ): string {
+        $order_id = (int) $order->get_id();
+        if ( $order_id <= 0 || $payment_intent_id === '' ) {
+            return 'retry';
+        }
+
+        $lock_name = self::acquire_stripe_order_lock( $order_id, $payment_intent_id );
+        if ( $lock_name === '' ) {
+            return 'retry';
+        }
+
+        try {
+            $fresh_order = self::get_stripe_order_authoritative( $order_id );
+            if ( ! $fresh_order ) {
+                return 'retry';
+            }
+            $on_hold = is_callable( [ $fresh_order, 'has_status' ] ) && $fresh_order->has_status( 'on-hold' );
+            if ( ! $fresh_order->needs_payment() && ! $on_hold ) {
+                return 'already_paid';
+            }
+            return $fresh_order->update_status( 'failed', $note ) === false ? 'retry' : 'completed';
+        } catch ( \Throwable $e ) {
+            self::log_stripe_transition_error( 'STRIPE_FAILURE_TRANSITION_ERROR', $order_id, $payment_intent_id, $e );
+            return 'retry';
+        } finally {
+            self::release_stripe_order_lock( $lock_name );
+        }
+    }
+
+    /**
+     * Pagado en WC no equivale a listeners terminados. Reconcilia el pipeline
+     * y exige su marcador durable antes de confirmar el webhook/proceso.
+     */
+    private static function reconcile_stripe_paid_effects( int $order_id ): bool {
+        if ( ! class_exists( 'LTMS_Order_Paid_Listener' ) ) {
+            return false;
+        }
+        LTMS_Order_Paid_Listener::on_order_paid( $order_id, 'woocommerce_payment_complete' );
+        return LTMS_Order_Paid_Listener::is_order_processing_complete( $order_id );
+    }
+
+    /** Adquiere el lock compartido por cobro y fallo de una orden. */
+    private static function acquire_stripe_order_lock( int $order_id, string $payment_intent_id ): string {
+        global $wpdb;
+        $lock_name = 'ltms_stripe_capture_' . $order_id;
+        $locked    = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 10)', $lock_name ) );
+        if ( (int) $locked === 1 ) {
+            return $lock_name;
+        }
+        if ( class_exists( 'LTMS_Core_Logger' ) ) {
+            LTMS_Core_Logger::critical(
+                'STRIPE_PAYMENT_LOCK_FAILED',
+                sprintf( 'No se pudo bloquear la transición Stripe del pedido #%d.', $order_id ),
+                [ 'order_id' => $order_id, 'payment_intent' => $payment_intent_id ]
+            );
+        }
+        return '';
+    }
+
+    /** Libera el lock en finally; la conexión también lo libera al morir. */
+    private static function release_stripe_order_lock( string $lock_name ): void {
+        global $wpdb;
+        $wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock_name ) );
+    }
+
+    /**
+     * Invalida las cachés CPT/meta/HPOS antes de releer dentro del lock.
+     * Un objeto precargado por otro worker no es evidencia del estado vigente.
+     */
+    private static function get_stripe_order_authoritative( int $order_id ): ?\WC_Order {
+        if ( function_exists( 'clean_post_cache' ) ) {
+            clean_post_cache( $order_id );
+        }
+        if ( function_exists( 'wp_cache_delete' ) ) {
+            wp_cache_delete( $order_id, 'order_meta' );
+            wp_cache_delete( $order_id, 'orders' );
+        }
+        if (
+            function_exists( 'wc_get_container' )
+            && class_exists( \Automattic\WooCommerce\Caches\OrderCache::class )
+        ) {
+            try {
+                wc_get_container()->get( \Automattic\WooCommerce\Caches\OrderCache::class )->remove( $order_id );
+            } catch ( \Throwable $e ) {
+                // Algunos integradores sustituyen el container; CPT/meta ya se
+                // invalidaron y wc_get_order vuelve a construir la entidad.
+                if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                    LTMS_Core_Logger::warning(
+                        'STRIPE_ORDER_CACHE_INVALIDATION_FALLBACK',
+                        sprintf( 'OrderCache no disponible para pedido #%d; se usa invalidación CPT/meta.', $order_id ),
+                        [ 'order_id' => $order_id ]
+                    );
+                }
+            }
+        }
+
+        $order = wc_get_order( $order_id );
+        return $order instanceof \WC_Order ? $order : null;
+    }
+
+    /** Compara identidad, cobro real y moneda contra la orden dentro del lock. */
+    private static function stripe_payment_intent_matches_order(
+        \WC_Order $order,
+        string $payment_intent_id,
+        mixed $amount_received,
+        mixed $currency
+    ): bool {
+        $stored_intent = (string) $order->get_meta( '_ltms_stripe_payment_intent_id', true );
+        if ( $stored_intent !== '' && ! hash_equals( $stored_intent, $payment_intent_id ) ) {
+            return false;
+        }
+        $order_total = (float) $order->get_total();
+        if (
+            ! is_numeric( $amount_received )
+            || ! is_finite( (float) $amount_received )
+            || ! is_finite( $order_total )
+            || ! is_string( $currency )
+            || trim( $currency ) === ''
+        ) {
+            return false;
+        }
+
+        try {
+            $display_amount = self::amount_from_stripe_units( $amount_received, $currency );
+        } catch ( \Throwable $e ) {
+            return false;
+        }
+
+        return strtoupper( trim( $currency ) ) === strtoupper( (string) $order->get_currency() )
+            && abs( $display_amount - $order_total ) < 0.01;
+    }
+
+    /** Una captura impaga solo es recuperable tras la ventana de carrera. */
+    private static function stripe_capture_recovery_due( int $captured_at, int $order_modified_at = 0 ): bool {
+        $reference_time = $captured_at > 0 ? $captured_at : $order_modified_at;
+        return $reference_time > 0 && time() - $reference_time >= 300;
+    }
+
+    private static function log_stripe_transition_error( string $event, int $order_id, string $payment_intent_id, \Throwable $error ): void {
+        if ( ! class_exists( 'LTMS_Core_Logger' ) ) {
+            return;
+        }
+        LTMS_Core_Logger::critical(
+            $event,
+            sprintf( 'Fallo en transición Stripe del pedido #%d: %s', $order_id, $error->getMessage() ),
+            [ 'order_id' => $order_id, 'payment_intent' => $payment_intent_id, 'exception' => get_class( $error ) ]
+        );
+    }
+
+    /**
+     * Monedas cuyo cobro Stripe usa la unidad principal, sin multiplicar por 100.
+     * ISK/UGX se excluyen deliberadamente: Stripe exige representarlas con dos
+     * decimales por compatibilidad histórica.
+     */
+    private static function stripe_currency_is_zero_decimal( string $currency ): bool {
+        return in_array(
+            strtoupper( trim( $currency ) ),
+            [ 'BIF', 'CLP', 'DJF', 'GNF', 'JPY', 'KMF', 'KRW', 'MGA', 'PYG', 'RWF', 'VND', 'VUV', 'XAF', 'XOF', 'XPF' ],
+            true
+        );
+    }
+
+    /**
      * Obtiene la IP real del cliente.
      *
      * @return string

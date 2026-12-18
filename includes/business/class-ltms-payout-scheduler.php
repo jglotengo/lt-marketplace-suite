@@ -79,6 +79,8 @@ final class LTMS_Payout_Scheduler {
         $table          = $wpdb->prefix . 'lt_payout_requests';
         $request_id     = substr( sanitize_text_field( $request_id ), 0, 100 );
         $external_ref   = $request_id !== '' ? $vendor_id . ':' . $request_id : '';
+        // MONEY-E2E-PAYOUT-PRECISION-001: una sola escala antes de hold/INSERT.
+        $amount         = round( $amount, 2 );
 
         // DR2-REVIEW-P1-08: deduplicar ANTES de balance/KYC. Si el primer request
         // consumió todo el disponible, el replay debe devolver la fila existente.
@@ -321,9 +323,11 @@ final class LTMS_Payout_Scheduler {
                 $table,
                 [
                     'vendor_id'       => $vendor_id,
+                    'wallet_id'       => (int) $wallet['id'],
                     'amount'          => $amount,
                     'fee'             => $payout_fee,
                     'net_amount'      => $net_amount,
+                    'currency'        => (string) $wallet['currency'],
                     'method'          => $method,
                     'bank_account_id' => sanitize_text_field( $bank_account_id ),
                     'status'          => 'pending',
@@ -331,7 +335,7 @@ final class LTMS_Payout_Scheduler {
                     'external_ref'    => $external_ref !== '' ? $external_ref : null,
                     'created_at'      => LTMS_Utils::now_utc(),
                 ],
-                [ '%d', '%f', '%f', '%f', '%s', '%s', '%s', '%s', '%s', '%s' ]
+                [ '%d', '%d', '%f', '%f', '%f', '%s', '%s', '%s', '%s', '%s', '%s', '%s' ]
             );
             if ( $inserted === false || $inserted === 0 ) {
                 throw new \RuntimeException( 'PAYOUT_CREATE_INSERT_FAILED: ' . $wpdb->last_error );
@@ -527,6 +531,27 @@ final class LTMS_Payout_Scheduler {
             return [ 'success' => false, 'message' => __( 'Solicitud no encontrada o ya procesada.', 'ltms' ) ];
         }
 
+        // MONEY-E2E-PAYOUT-FREEZE-001: la wallet pudo congelarse DESPUÉS de
+        // crear la solicitud. Nunca iniciar desembolso ni instrucción a finanzas.
+        $approval_wallet = LTMS_Business_Wallet::get_or_create( (int) $payout['vendor_id'] );
+        if ( ! empty( $approval_wallet['is_frozen'] ) ) {
+            LTMS_Core_Logger::security(
+                'PAYOUT_APPROVAL_BLOCKED_FROZEN',
+                sprintf( 'Retiro #%d bloqueado al aprobar: wallet del vendor #%d congelada.', $payout_id, (int) $payout['vendor_id'] ),
+                [ 'payout_id' => $payout_id, 'vendor_id' => (int) $payout['vendor_id'] ]
+            );
+            return [ 'success' => false, 'message' => __( 'No se puede aprobar el retiro: la billetera está congelada por cumplimiento.', 'ltms' ) ];
+        }
+
+        if ( ! self::payout_wallet_identity_matches( $payout ) ) {
+            LTMS_Core_Logger::critical(
+                'PAYOUT_WALLET_IDENTITY_MISMATCH',
+                sprintf( 'Retiro #%d: la wallet actual no coincide con wallet_id/currency de la solicitud.', $payout_id ),
+                [ 'payout_id' => $payout_id, 'wallet_id' => $payout['wallet_id'] ?? null, 'currency' => $payout['currency'] ?? '' ]
+            );
+            return [ 'success' => false, 'message' => __( 'La billetera asociada al retiro cambió. Requiere conciliación antes de aprobar.', 'ltms' ) ];
+        }
+
         // PO-BUG-B FIX: re-verify KYC at approval time. KYC was checked at create_request(),
         // but it may have been revoked since (vendor uploaded fraudulent docs, then KYC team
         // revoked after the payout was already pending). Approving a payout to a vendor with
@@ -675,7 +700,7 @@ final class LTMS_Payout_Scheduler {
 
             // DR2-REVIEW-P0-01: release + payout debit en UNA outer transaction.
             try {
-                self::settle_wallet_atomically( $payout, $release_idem_key, $debit_idem_key );
+                $settlement_tx_id = self::settle_wallet_atomically( $payout, $release_idem_key, $debit_idem_key );
             } catch ( \Throwable $wallet_err ) {
                 if ( str_starts_with( $wallet_err->getMessage(), 'PAYOUT_SETTLEMENT_COMMIT_UNKNOWN:' ) || str_starts_with( $wallet_err->getMessage(), 'PAYOUT_SETTLEMENT_ROLLBACK_FAILED:' ) ) {
                     LTMS_Core_Logger::critical(
@@ -776,12 +801,13 @@ final class LTMS_Payout_Scheduler {
             $completed_updated = $wpdb->update( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
                 $table,
                 [
-                    'status'      => 'completed',
-                    'gateway_ref' => $payment_result['reference'] ?? '',
+                    'status'         => 'completed',
+                    'gateway_ref'    => $payment_result['reference'] ?? '',
+                    'transaction_id' => $settlement_tx_id,
                     // approved_by and processed_at already set in the atomic claim above
                 ],
                 [ 'id' => $payout_id, 'status' => $payout['status'] ],
-                [ '%s', '%s' ],
+                [ '%s', '%s', '%d' ],
                 [ '%d', '%s' ]
             );
 
@@ -833,7 +859,12 @@ final class LTMS_Payout_Scheduler {
             // registrar el pago contra la factura correcta (antes solo tenía vendor_id+amount).
             // CICLO3-P0-PAYOUTS-EXEC-001: solo se dispara si el UPDATE a 'completed'
             // fue persistido — garantiza que downstream hooks vean status=completed real.
-            do_action( 'ltms_payout_completed', (int) $payout['vendor_id'], (float) $payout['amount'], $payout_id );
+            // MONEY-E2E-PAYOUT-NET-001: downstream registra el desembolso neto,
+            // mientras wallet debita el bruto (amount) incluyendo el fee.
+            $net_payout_amount = isset( $payout['net_amount'] ) && $payout['net_amount'] !== ''
+                ? (float) $payout['net_amount']
+                : (float) $payout['amount'];
+            do_action( 'ltms_payout_completed', (int) $payout['vendor_id'], $net_payout_amount, $payout_id );
 
             LTMS_Core_Logger::info(
                 'PAYOUT_APPROVED',
@@ -1013,6 +1044,15 @@ Gracias por ser parte de Lo Tengo.", 'ltms' ),
                 }
             }
 
+            if ( ! self::payout_wallet_identity_matches( $payout ) ) {
+                LTMS_Core_Logger::critical(
+                    'PAYOUT_FAILURE_WALLET_MISMATCH',
+                    sprintf( 'Retiro #%d: compensación detenida por wallet_id/currency inconsistente.', $payout_id ),
+                    [ 'payout_id' => $payout_id ]
+                );
+                return [ 'success' => false, 'message' => __( 'La billetera del retiro cambió. Requiere conciliación manual.', 'ltms' ) ];
+            }
+
             try {
                 LTMS_Business_Wallet::release(
                     (int) $payout['vendor_id'],
@@ -1020,7 +1060,7 @@ Gracias por ser parte de Lo Tengo.", 'ltms' ),
                     sprintf( 'Fallo bancario definitivo del retiro #%d', $payout_id ),
                     [ 'payout_id' => $payout_id, 'type' => 'payout_failed' ],
                     0,
-                    '',
+                    (string) ( $payout['currency'] ?? '' ),
                     sprintf( 'payout_failed_release_%d', $payout_id )
                 );
             } catch ( \Throwable $release_error ) {
@@ -1173,6 +1213,14 @@ Gracias por ser parte de Lo Tengo.", 'ltms' ),
         // DR2-P0-03: el claim rejected ya ganó; recién ahora liberar el hold.
         // Si approve hubiera ganado, el UPDATE anterior devolvía 0 y no se tocaba
         // wallet. Si release falla, restaurar pending para permitir retry seguro.
+        if ( ! self::payout_wallet_identity_matches( $payout ) ) {
+            LTMS_Core_Logger::critical(
+                'PAYOUT_REJECT_WALLET_MISMATCH',
+                sprintf( 'Retiro #%d: rechazo sin liberar por wallet_id/currency inconsistente.', $payout_id ),
+                [ 'payout_id' => $payout_id ]
+            );
+            return [ 'success' => false, 'message' => __( 'La billetera del retiro cambió. Requiere conciliación manual.', 'ltms' ) ];
+        }
         try {
             LTMS_Business_Wallet::release(
                 (int) $payout['vendor_id'],
@@ -1180,7 +1228,7 @@ Gracias por ser parte de Lo Tengo.", 'ltms' ),
                 'Retiro rechazado: ' . $reason,
                 [ 'payout_id' => $payout_id, 'type' => 'reject' ],
                 0,
-                '',
+                (string) ( $payout['currency'] ?? '' ),
                 sprintf( 'payout_reject_release_%d', $payout_id )
             );
         } catch ( \Throwable $release_err ) {
@@ -1365,11 +1413,16 @@ Puedes enviar una nueva solicitud desde tu panel.
      * DR2-REVIEW-P0-01: release + payout en una sola transacción InnoDB.
      * Si débito/commit falla, el release tampoco queda disponible para gastar.
      */
-    private static function settle_wallet_atomically( array $payout, string $release_idem_key, string $debit_idem_key ): void {
+    private static function settle_wallet_atomically( array $payout, string $release_idem_key, string $debit_idem_key ): int {
         global $wpdb;
         $payout_id = (int) $payout['id'];
         $vendor_id = (int) $payout['vendor_id'];
         $amount    = (float) $payout['amount'];
+        $currency  = (string) ( $payout['currency'] ?? '' );
+
+        if ( ! self::payout_wallet_identity_matches( $payout ) ) {
+            throw new \RuntimeException( 'PAYOUT_WALLET_IDENTITY_MISMATCH' );
+        }
 
         try {
             $tx_table = $wpdb->prefix . 'lt_wallet_transactions';
@@ -1395,20 +1448,20 @@ Puedes enviar una nueva solicitud desde tu panel.
                     sprintf( __( 'Hold liberado para retiro #%d', 'ltms' ), $payout_id ),
                     [ 'payout_id' => $payout_id ],
                     0,
-                    '',
+                    $currency,
                     $release_idem_key,
                     true
                 );
             }
 
-            LTMS_Business_Wallet::execute_transaction(
+            $debit_tx_id = LTMS_Business_Wallet::execute_transaction(
                 $vendor_id,
                 'payout',
                 $amount,
                 sprintf( __( 'Retiro procesado #%d', 'ltms' ), $payout_id ),
                 [ 'payout_id' => $payout_id, 'type' => 'payout' ],
                 0,
-                '',
+                $currency,
                 $debit_idem_key,
                 true,
                 true // saldo negativo permitido SOLO tras confirmación bancaria.
@@ -1419,6 +1472,7 @@ Puedes enviar una nueva solicitud desde tu panel.
                 throw new \RuntimeException( 'PAYOUT_SETTLEMENT_COMMIT_UNKNOWN: resultado indeterminado.' );
             }
             LTMS_Business_Wallet::commit_transaction();
+            return $debit_tx_id;
         } catch ( \Throwable $e ) {
             $rolled_back = $wpdb->query( 'ROLLBACK' );
             LTMS_Business_Wallet::rollback_transaction();
@@ -1658,6 +1712,22 @@ Puedes enviar una nueva solicitud desde tu panel.
         );
     }
 
+    /** La liquidación/compensación debe usar la wallet persistida al crear. */
+    private static function payout_wallet_identity_matches( array $payout ): bool {
+        if ( empty( $payout['wallet_id'] ) ) {
+            return true; // Legacy: solo puede garantizarse la moneda persistida.
+        }
+        try {
+            $wallet = LTMS_Business_Wallet::get_or_create(
+                (int) $payout['vendor_id'],
+                (string) ( $payout['currency'] ?? '' )
+            );
+            return (int) $wallet['id'] === (int) $payout['wallet_id'];
+        } catch ( \Throwable $e ) {
+            return false;
+        }
+    }
+
     /**
      * Obtiene una solicitud de retiro por ID.
      *
@@ -1714,7 +1784,8 @@ Puedes enviar una nueva solicitud desde tu panel.
             'nequi'         => (float) LTMS_Core_Config::get( 'ltms_payout_fee_nequi', 0.0 ),
         ];
 
-        return $fees[ $method ] ?? 0.0;
+        $fee = (float) ( $fees[ $method ] ?? 0.0 );
+        return is_finite( $fee ) ? max( 0.0, $fee ) : 0.0;
     }
 
     /**

@@ -127,6 +127,18 @@ class RediReversalTest extends LTMS_Unit_Test_Case {
 				if ( is_string( $sql ) && str_contains( $sql, 'lt_redi_commissions' ) ) {
 					return $this->test->redi_rows;
 				}
+				// MONEY-E2E-REFUND-CANCEL-NEG-001: reverse_wallet_for_vendor ahora
+				// lee TODOS los holds activos vía get_active_holds (get_results),
+				// no el último por get_row. Sin este handler el cancel-hold ReDi
+				// degradaba a clawback en el mock (1 update en vez de 2).
+				if ( is_string( $sql ) && str_contains( $sql, 'lt_wallet_holds' ) ) {
+					if ( preg_match( '/vendor_id = (\d+)/', (string) $sql, $m ) ) {
+						$hold   = $this->test->holds[ (int) $m[1] ] ?? null;
+						$active = $hold && in_array( $hold->status ?? 'held', [ 'held', 'frozen' ], true );
+						return $active ? [ $hold ] : [];
+					}
+					return [];
+				}
 				return [];
 			}
 			public function get_col( $sql ) {

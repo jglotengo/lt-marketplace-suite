@@ -33,6 +33,7 @@ class AddiApiTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        Monkey\setUp();
 
         Functions\stubs([
             'sanitize_text_field' => static fn(string $s): string => $s,
@@ -41,6 +42,7 @@ class AddiApiTest extends TestCase
             'get_transient'       => static fn(): mixed => false,
             'set_transient'       => static fn(): bool => true,
             'delete_transient'    => static fn(): bool => true,
+            'wp_json_encode'      => static fn( mixed $data ): string|false => json_encode( $data ),
             // EXCMSG-FIX (AUDIT-EXCMSG-API-001): health_check usa esc_html($e->getMessage())
             'esc_html'            => static fn(string $s): string => $s,
         ]);
@@ -274,8 +276,10 @@ class AddiApiTest extends TestCase
         Functions\when('is_wp_error')->justReturn(false);
         Functions\when('wp_remote_retrieve_response_code')->justReturn(200);
         Functions\when('wp_remote_retrieve_body')->justReturn(json_encode([
+            'id'             => 'APP-001',
+            'orderId'        => 'ORD-001',
             'status'         => 'APPROVED',
-            'approvedAmount' => ['value' => 120000.0],
+            'approvedAmount' => ['value' => 120000.0, 'currency' => 'COP'],
             'installments'   => 6,
         ]));
 
@@ -284,6 +288,9 @@ class AddiApiTest extends TestCase
         $this->assertSame('APPROVED', $result['status']);
         $this->assertSame(120000.0, $result['approved_amount']);
         $this->assertSame(6, $result['installments']);
+        $this->assertSame('APP-001', $result['application_id']);
+        $this->assertSame('ORD-001', $result['order_id']);
+        $this->assertSame('COP', $result['currency']);
     }
 
     /**

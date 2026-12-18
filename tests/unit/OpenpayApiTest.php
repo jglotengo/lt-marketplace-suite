@@ -613,6 +613,33 @@ class OpenpayApiTest extends TestCase
         $this->assertSame($expected_attempts, $calls, 'GET /charges debe reintentar hasta max_retries');
     }
 
+    public function test_refund_idempotency_key_distinguishes_operations(): void
+    {
+        $client = $this->make_client();
+        $headers = [];
+        Functions\when('wp_remote_request')->alias(
+            static function ( string $url, array $args ) use ( &$headers ): array {
+                $headers[] = $args['headers'];
+                return [ 'response' => [ 'code' => 200 ], 'body' => '{"id":"re_1"}' ];
+            }
+        );
+        Functions\when('wp_remote_retrieve_response_code')->justReturn(200);
+        Functions\when('wp_remote_retrieve_body')->justReturn('{"id":"re_1"}');
+        Functions\when('is_wp_error')->justReturn(false);
+
+        $client->create_refund( 'tr_same', 50.0, 'QA', 'wc-55' );
+        $client->create_refund( 'tr_same', 50.0, 'QA', 'wc-56' );
+
+        $this->assertCount(2, $headers);
+        $this->assertNotSame(
+            $headers[0]['Idempotency-Key'],
+            $headers[1]['Idempotency-Key'],
+            'Dos reembolsos parciales legítimos del mismo importe no pueden compartir clave.'
+        );
+        $this->assertStringEndsWith( 'wc-55', $headers[0]['Idempotency-Key'] );
+        $this->assertStringEndsWith( 'wc-56', $headers[1]['Idempotency-Key'] );
+    }
+
     // ── Section 6: Reflection ─────────────────────────────────────────────────
 
     /**

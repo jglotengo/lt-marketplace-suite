@@ -22,9 +22,8 @@ use PHPUnit\Framework\TestCase;
  *    todos los handlers. Se verifica extrayendo los valores directamente
  *    desde los métodos privados vía reflection.
  *
- * 3. Conversión de display_amount COP vs MXN:
- *    COP: entero directo (zero-decimal en Stripe)
- *    MXN/USD: amount / 100, redondeado a 2 decimales
+ * 3. Conversión de display_amount COP/MXN/USD:
+ *    las tres usan minor units en cargos Stripe → amount / 100 con 2 decimales.
  *
  * 4. Guards:
  *    - find_order_by_payment_intent('') → null sin tocar DB
@@ -39,10 +38,18 @@ use PHPUnit\Framework\TestCase;
  */
 class StripeWebhookHandlerTest extends TestCase
 {
+    private mixed $previous_wpdb = null;
+
     protected function setUp(): void
     {
         parent::setUp();
         Monkey\setUp();
+        $this->previous_wpdb = $GLOBALS['wpdb'] ?? null;
+        $GLOBALS['wpdb'] = new class {
+            public function prepare( string $query, mixed ...$args ): string { return $query; }
+            public function get_var( mixed $query = null ): mixed { return 1; }
+            public function query( string $query ): int|bool { return 1; }
+        };
 
         // Stub WP/LTMS functions referenced in dispatch paths
         Monkey\Functions\stubs( [
@@ -50,10 +57,20 @@ class StripeWebhookHandlerTest extends TestCase
             'sanitize_text_field' => static fn( $v ) => trim( strip_tags( (string) $v ) ),
             'current_time'        => static fn() => date( 'Y-m-d H:i:s' ),
         ] );
+        Monkey\Functions\stubs( [
+            'clean_post_cache' => null,
+            'wp_cache_delete'  => true,
+        ] );
+        Monkey\Functions\when( 'get_post_meta' )->justReturn( 'yes' );
+        Monkey\Functions\when( 'wc_get_order' )->alias( static function() {
+            $orders = wc_get_orders( [] );
+            return $orders[0] ?? false;
+        } );
     }
 
     protected function tearDown(): void
     {
+        $GLOBALS['wpdb'] = $this->previous_wpdb;
         Monkey\tearDown();
         parent::tearDown();
     }
@@ -168,18 +185,19 @@ class StripeWebhookHandlerTest extends TestCase
 
     public function test_payment_intent_id_extracted_from_array(): void
     {
-        $this->expectNotToPerformAssertions();
-        // Non-empty id → reaches wc_get_orders; stub it to return []
         Monkey\Functions\stubs( [ 'wc_get_orders' => static fn() => [] ] );
+        $this->expectException( \RuntimeException::class );
+        $this->expectExceptionMessage( 'STRIPE_WEBHOOK_ORDER_NOT_FOUND' );
         $this->dispatch( 'payment_intent.succeeded', [ 'id' => 'pi_array_123' ] );
     }
 
     public function test_payment_intent_id_extracted_from_object(): void
     {
-        $this->expectNotToPerformAssertions();
         Monkey\Functions\stubs( [ 'wc_get_orders' => static fn() => [] ] );
         $data     = new \stdClass();
         $data->id = 'pi_obj_456';
+        $this->expectException( \RuntimeException::class );
+        $this->expectExceptionMessage( 'STRIPE_WEBHOOK_ORDER_NOT_FOUND' );
         $this->dispatch( 'payment_intent.succeeded', $data );
     }
 
@@ -232,45 +250,30 @@ class StripeWebhookHandlerTest extends TestCase
     }
 
     // ------------------------------------------------------------------ //
-    //  display_amount conversion: COP (zero-decimal) vs MXN (/100)
-    //  Extracted inline from handle_charge_refunded and handle_transfer_created.
-    //  We verify the arithmetic directly — no need for the full handler.
+    //  display_amount conversion desde minor units de Stripe.
+    //  Los handlers reales se ejercitan además en las regresiones de notas COP.
     // ------------------------------------------------------------------ //
 
     /** @dataProvider copAmountProvider */
-    public function test_cop_display_amount_is_integer_passthrough( int $stripe_units, int $expected ): void
+    public function test_cop_display_amount_uses_minor_units( int $stripe_units, float $expected ): void
     {
-        // COP: strtoupper('cop') === 'COP' → (int) $amount
-        $currency       = 'cop';
-        $amount         = $stripe_units;
-        $display_amount = strtoupper( $currency ) === 'COP'
-            ? (int) $amount
-            : round( $amount / 100, 2 );
-
-        $this->assertSame( $expected, $display_amount );
+        $this->assertSame( $expected, \LTMS_Utils::amount_from_stripe_units( $stripe_units, 'cop' ) );
     }
 
     public static function copAmountProvider(): array
     {
         return [
-            'cero'             => [ 0,       0 ],
-            'mil pesos'        => [ 1000,    1000 ],
-            'cincuenta mil'    => [ 50000,   50000 ],
-            'un millón'        => [ 1000000, 1000000 ],
+            'cero'             => [ 0,       0.0     ],
+            'mil pesos'        => [ 1000,    10.0    ],
+            'cincuenta mil'    => [ 50000,   500.0   ],
+            'un millón'        => [ 1000000, 10000.0 ],
         ];
     }
 
     /** @dataProvider mxnAmountProvider */
     public function test_mxn_display_amount_divides_by_100( int $stripe_units, float $expected ): void
     {
-        // MXN: strtoupper('mxn') !== 'COP' → round($amount / 100, 2)
-        $currency       = 'mxn';
-        $amount         = $stripe_units;
-        $display_amount = strtoupper( $currency ) === 'COP'
-            ? (int) $amount
-            : round( $amount / 100, 2 );
-
-        $this->assertSame( $expected, $display_amount );
+        $this->assertSame( $expected, \LTMS_Utils::amount_from_stripe_units( $stripe_units, 'mxn' ) );
     }
 
     public static function mxnAmountProvider(): array
@@ -287,13 +290,7 @@ class StripeWebhookHandlerTest extends TestCase
     /** @dataProvider usdAmountProvider */
     public function test_usd_display_amount_divides_by_100( int $stripe_units, float $expected ): void
     {
-        $currency       = 'usd';
-        $amount         = $stripe_units;
-        $display_amount = strtoupper( $currency ) === 'COP'
-            ? (int) $amount
-            : round( $amount / 100, 2 );
-
-        $this->assertSame( $expected, $display_amount );
+        $this->assertSame( $expected, \LTMS_Utils::amount_from_stripe_units( $stripe_units, 'usd' ) );
     }
 
     public static function usdAmountProvider(): array
@@ -449,18 +446,18 @@ class StripeWebhookHandlerTest extends TestCase
     //  En ese caso NO debe llamarse payment_complete() ni add_order_note().
     // ------------------------------------------------------------------ //
 
-    public function test_handle_payment_intent_succeeded_skips_when_already_captured(): void {
-        // Simula un pedido ya marcado por process_payment (race condition path).
+    public function test_handle_payment_intent_succeeded_retries_when_capture_flag_is_unpaid(): void {
+        // MONEY-E2E-STRIPE-CAPTURE-FLAG-001: meta=yes + is_paid=false puede ser
+        // una carrera en vuelo o un crash. Nunca se acusa éxito definitivo:
+        // excepción → HTTP 500 → Stripe reintenta hasta observar la orden pagada.
         $order = new class extends \WC_Order {
             public function is_paid(): bool { return false; }
             public function get_meta( string $key, bool $single = true ): mixed {
-                if ( $key === '_ltms_stripe_payment_captured' ) {
-                    return 'yes';
-                }
-                return '';
+                return $key === '_ltms_stripe_payment_captured' ? 'yes' : '';
             }
             public function get_id(): int { return 42; }
-            // Sentinelas para detectar si el webhook intenta capturar de nuevo.
+            public function get_total(): float { return 100.0; }
+            public function get_currency(): string { return 'MXN'; }
             public bool $payment_complete_called = false;
             public bool $add_order_note_called  = false;
             public function payment_complete( $transaction_id = '' ): bool {
@@ -473,37 +470,43 @@ class StripeWebhookHandlerTest extends TestCase
             }
         };
 
-        // Stub find_order_by_payment_intent para devolver nuestro order.
         \Brain\Monkey\Functions\stubs( [ 'wc_get_orders' => static fn() => [ $order ] ] );
 
-        // Capturar si LTMS_Core_Logger::info es invocado (es lo que esperamos
-        // en lugar de payment_complete). Como LTMS_Core_Logger es clase statica,
-        // usamos reflection en el handler directamente.
         $ref = new \ReflectionMethod( \LTMS_Stripe_Webhook_Handler::class, 'handle_payment_intent_succeeded' );
         $ref->setAccessible( true );
-        $ref->invoke( null, [ 'id' => 'pi_test_already_captured' ] );
+        $caught = null;
+        try {
+            $ref->invoke( null, [
+                'id' => 'pi_test_already_captured',
+                'amount' => 10000,
+                'amount_received' => 10000,
+                'currency' => 'mxn',
+            ] );
+        } catch ( \RuntimeException $e ) {
+            $caught = $e;
+        }
 
-        $this->assertFalse(
-            $order->payment_complete_called,
-            'AUDIT-GATEWAY-STRIPE-002: payment_complete() NO debe llamarse cuando _ltms_stripe_payment_captured=yes'
-        );
-        $this->assertFalse(
-            $order->add_order_note_called,
-            'AUDIT-GATEWAY-STRIPE-002: add_order_note() NO debe llamarse cuando ya capturado'
-        );
+        $this->assertNotNull( $caught );
+        $this->assertStringContainsString( 'STRIPE_CAPTURE_FINALIZATION_PENDING', $caught->getMessage() );
+        $this->assertFalse( $order->payment_complete_called );
+        $this->assertFalse( $order->add_order_note_called );
     }
 
     public function test_handle_payment_intent_succeeded_captures_when_not_already_captured(): void {
         // Path inverso: meta vacío → webhook procede normalmente.
         $order = new class extends \WC_Order {
-            public function is_paid(): bool { return false; }
+            public bool $paid = false;
+            public function is_paid(): bool { return $this->paid; }
             public function get_meta( string $key, bool $single = true ): mixed {
                 return ''; // No capturado todavía
             }
             public function get_id(): int { return 43; }
+            public function get_total(): float { return 100.0; }
+            public function get_currency(): string { return 'MXN'; }
             public bool $payment_complete_called = false;
             public function payment_complete( $transaction_id = '' ): bool {
                 $this->payment_complete_called = true;
+                $this->paid = true;
                 return true;
             }
             public function add_order_note( string $note, int $is_customer = 0 ): int {
@@ -515,12 +518,305 @@ class StripeWebhookHandlerTest extends TestCase
 
         $ref = new \ReflectionMethod( \LTMS_Stripe_Webhook_Handler::class, 'handle_payment_intent_succeeded' );
         $ref->setAccessible( true );
-        $ref->invoke( null, [ 'id' => 'pi_test_not_captured' ] );
+        $ref->invoke( null, (object) [ 'id' => 'pi_test_not_captured', 'amount' => 10000, 'amount_received' => 10000, 'currency' => 'mxn' ] );
 
         $this->assertTrue(
             $order->payment_complete_called,
             'Path happy: payment_complete() SÍ debe llamarse cuando meta está vacío'
         );
+    }
+
+    public function test_handle_payment_intent_succeeded_recovers_order_link_from_metadata(): void {
+        $order = new class extends \WC_Order {
+            public array $meta = [];
+            public bool $paid = false;
+            public bool $payment_complete_called = false;
+            public function get_id(): int { return 77; }
+            public function get_order_key(): string { return 'wc_order_77'; }
+            public function is_paid(): bool { return $this->paid; }
+            public function has_status( $status ): bool { return false; }
+            public function get_total(): float { return 100.0; }
+            public function get_currency(): string { return 'MXN'; }
+            public function get_meta( string $key, bool $single = true ): mixed { return $this->meta[ $key ] ?? ''; }
+            public function update_meta_data( string $key, mixed $value ): void { $this->meta[ $key ] = $value; }
+            public function save(): int { return 1; }
+            public function payment_complete( $transaction_id = '' ): bool {
+                $this->payment_complete_called = true;
+                $this->paid = true;
+                return true;
+            }
+            public function add_order_note( string $note, int $is_customer = 0 ): int { return 1; }
+        };
+        \Brain\Monkey\Functions\stubs( [ 'wc_get_orders' => static fn() => [] ] );
+        \Brain\Monkey\Functions\when( 'wc_get_order' )->justReturn( $order );
+
+        $ref = new \ReflectionMethod( \LTMS_Stripe_Webhook_Handler::class, 'handle_payment_intent_succeeded' );
+        $ref->setAccessible( true );
+        $ref->invoke( null, [
+            'id' => 'pi_recovered_link',
+            'amount_received' => 10000,
+            'currency' => 'mxn',
+            'metadata' => [ 'order_id' => 77, 'order_key' => 'wc_order_77' ],
+        ] );
+
+        $this->assertTrue( $order->payment_complete_called );
+        $this->assertTrue( $order->paid );
+        $this->assertSame( 'pi_recovered_link', $order->meta['_ltms_stripe_payment_intent_id'] );
+    }
+
+    public function test_metadata_fallback_requires_order_key(): void {
+        $order = new class extends \WC_Order {
+            public array $meta = [];
+            public function get_id(): int { return 78; }
+            public function get_order_key(): string { return 'wc_order_78'; }
+            public function update_meta_data( string $key, mixed $value ): void { $this->meta[ $key ] = $value; }
+            public function save(): int { return 1; }
+        };
+        \Brain\Monkey\Functions\stubs( [ 'wc_get_orders' => static fn() => [] ] );
+        \Brain\Monkey\Functions\when( 'wc_get_order' )->justReturn( $order );
+
+        $ref = new \ReflectionMethod( \LTMS_Stripe_Webhook_Handler::class, 'handle_payment_intent_succeeded' );
+        $ref->setAccessible( true );
+        try {
+            $ref->invoke( null, [
+                'id' => 'pi_missing_order_key',
+                'amount_received' => 10000,
+                'currency' => 'mxn',
+                'metadata' => [ 'order_id' => 78 ],
+            ] );
+            $this->fail( 'Un PaymentIntent sin order_key no debe vincularse a la orden.' );
+        } catch ( \RuntimeException $e ) {
+            $this->assertStringContainsString( 'STRIPE_WEBHOOK_ORDER_NOT_FOUND', $e->getMessage() );
+        }
+        $this->assertSame( [], $order->meta );
+    }
+
+    public function test_handle_payment_intent_succeeded_rejects_amount_mismatch(): void {
+        // MONEY-E2E-STRIPE-AMOUNT-001: un cobro parcial no puede pagar la orden completa.
+        $order = new class extends \WC_Order {
+            public bool $payment_complete_called = false;
+            public int $notes = 0;
+            public function is_paid(): bool { return false; }
+            public function get_meta( string $key, bool $single = true ): mixed { return ''; }
+            public function get_id(): int { return 44; }
+            public function get_total(): float { return 100.0; }
+            public function get_currency(): string { return 'COP'; }
+            public function payment_complete( $transaction_id = '' ): bool {
+                $this->payment_complete_called = true;
+                return true;
+            }
+            public function add_order_note( string $note, int $is_customer = 0 ): int {
+                $this->notes++;
+                return $this->notes;
+            }
+        };
+        \Brain\Monkey\Functions\stubs( [ 'wc_get_orders' => static fn() => [ $order ] ] );
+
+        $ref = new \ReflectionMethod( \LTMS_Stripe_Webhook_Handler::class, 'handle_payment_intent_succeeded' );
+        $ref->setAccessible( true );
+        $ref->invoke( null, [ 'id' => 'pi_partial', 'amount' => 5000, 'amount_received' => 5000, 'currency' => 'cop' ] );
+
+        $this->assertFalse( $order->payment_complete_called );
+        $this->assertSame( 1, $order->notes );
+    }
+
+    public function test_handle_payment_intent_succeeded_rejects_partial_capture(): void {
+        // MONEY-E2E-STRIPE-AMOUNT-001: amount es intención; amount_received es el cobro real.
+        $order = new class extends \WC_Order {
+            public bool $payment_complete_called = false;
+            public int $notes = 0;
+            public function is_paid(): bool { return false; }
+            public function get_meta( string $key, bool $single = true ): mixed { return ''; }
+            public function get_id(): int { return 47; }
+            public function get_total(): float { return 100.0; }
+            public function get_currency(): string { return 'MXN'; }
+            public function payment_complete( $transaction_id = '' ): bool {
+                $this->payment_complete_called = true;
+                return true;
+            }
+            public function add_order_note( string $note, int $is_customer = 0 ): int {
+                $this->notes++;
+                return $this->notes;
+            }
+        };
+        \Brain\Monkey\Functions\stubs( [ 'wc_get_orders' => static fn() => [ $order ] ] );
+
+        $ref = new \ReflectionMethod( \LTMS_Stripe_Webhook_Handler::class, 'handle_payment_intent_succeeded' );
+        $ref->setAccessible( true );
+        $ref->invoke( null, [ 'id' => 'pi_partial_capture', 'amount' => 10000, 'amount_received' => 5000, 'currency' => 'mxn' ] );
+
+        $this->assertFalse( $order->payment_complete_called );
+        $this->assertSame( 1, $order->notes );
+    }
+
+    public function test_handle_payment_intent_succeeded_rejects_missing_amount_received(): void {
+        $order = new class extends \WC_Order {
+            public bool $payment_complete_called = false;
+            public int $notes = 0;
+            public function is_paid(): bool { return false; }
+            public function get_meta( string $key, bool $single = true ): mixed { return ''; }
+            public function get_id(): int { return 48; }
+            public function get_total(): float { return 100.0; }
+            public function get_currency(): string { return 'MXN'; }
+            public function payment_complete( $transaction_id = '' ): bool {
+                $this->payment_complete_called = true;
+                return true;
+            }
+            public function add_order_note( string $note, int $is_customer = 0 ): int {
+                $this->notes++;
+                return $this->notes;
+            }
+        };
+        \Brain\Monkey\Functions\stubs( [ 'wc_get_orders' => static fn() => [ $order ] ] );
+
+        $ref = new \ReflectionMethod( \LTMS_Stripe_Webhook_Handler::class, 'handle_payment_intent_succeeded' );
+        $ref->setAccessible( true );
+        $ref->invoke( null, [ 'id' => 'pi_missing_received', 'amount' => 10000, 'currency' => 'mxn' ] );
+
+        $this->assertFalse( $order->payment_complete_called );
+        $this->assertSame( 1, $order->notes );
+    }
+
+    public function test_handle_payment_intent_succeeded_rejects_currency_mismatch_even_if_amount_matches(): void {
+        // MONEY-E2E-STRIPE-AMOUNT-001: 100.00 USD no equivale a 100.00 MXN por tener el mismo número.
+        $order = new class extends \WC_Order {
+            public bool $payment_complete_called = false;
+            public int $notes = 0;
+            public function is_paid(): bool { return false; }
+            public function get_meta( string $key, bool $single = true ): mixed { return ''; }
+            public function get_id(): int { return 45; }
+            public function get_total(): float { return 100.0; }
+            public function get_currency(): string { return 'MXN'; }
+            public function payment_complete( $transaction_id = '' ): bool {
+                $this->payment_complete_called = true;
+                return true;
+            }
+            public function add_order_note( string $note, int $is_customer = 0 ): int {
+                $this->notes++;
+                return $this->notes;
+            }
+        };
+        \Brain\Monkey\Functions\stubs( [ 'wc_get_orders' => static fn() => [ $order ] ] );
+
+        $ref = new \ReflectionMethod( \LTMS_Stripe_Webhook_Handler::class, 'handle_payment_intent_succeeded' );
+        $ref->setAccessible( true );
+        $ref->invoke( null, [ 'id' => 'pi_wrong_currency', 'amount' => 10000, 'amount_received' => 10000, 'currency' => 'usd' ] );
+
+        $this->assertFalse( $order->payment_complete_called );
+        $this->assertSame( 1, $order->notes );
+    }
+
+    public function test_handle_payment_intent_failed_does_not_downgrade_paid_order(): void {
+        // MONEY-E2E-STRIPE-FAILED-001: un fallo tardío no puede revertir el hecho de pago.
+        $order = new class extends \WC_Order {
+            public bool $update_status_called = false;
+            public bool $note_called = false;
+            public function get_id(): int { return 46; }
+            public function get_status(): string { return 'completed'; }
+            public function needs_payment(): bool { return false; }
+            public function has_status( $status ): bool { return false; }
+            public function update_status( string $status, string $note = '' ): bool {
+                $this->update_status_called = true;
+                return true;
+            }
+            public function add_order_note( string $note, int $is_customer = 0 ): int {
+                $this->note_called = true;
+                return 1;
+            }
+        };
+        \Brain\Monkey\Functions\stubs( [ 'wc_get_orders' => static fn() => [ $order ] ] );
+
+        $ref = new \ReflectionMethod( \LTMS_Stripe_Webhook_Handler::class, 'handle_payment_intent_failed' );
+        $ref->setAccessible( true );
+        $ref->invoke( null, [ 'id' => 'pi_late_failure' ] );
+
+        $this->assertFalse( $order->update_status_called );
+        $this->assertTrue( $order->note_called );
+    }
+
+    public function test_handle_payment_intent_failed_updates_order_that_still_needs_payment(): void {
+        $order = new class extends \WC_Order {
+            public ?string $new_status = null;
+            public function needs_payment(): bool { return true; }
+            public function update_status( string $status, string $note = '' ): bool {
+                $this->new_status = $status;
+                return true;
+            }
+        };
+        \Brain\Monkey\Functions\stubs( [ 'wc_get_orders' => static fn() => [ $order ] ] );
+
+        $ref = new \ReflectionMethod( \LTMS_Stripe_Webhook_Handler::class, 'handle_payment_intent_failed' );
+        $ref->setAccessible( true );
+        $ref->invoke( null, [ 'id' => 'pi_expected_failure' ] );
+
+        $this->assertSame( 'failed', $order->new_status );
+    }
+
+    public function test_handle_payment_intent_failed_updates_on_hold_order(): void {
+        // MONEY-E2E-STRIPE-FAILED-001: on-hold espera 3DS y sí acepta el fallo del gateway.
+        $order = new class extends \WC_Order {
+            public ?string $new_status = null;
+            public function get_id(): int { return 49; }
+            public function needs_payment(): bool { return false; }
+            public function has_status( $status ): bool { return $status === 'on-hold'; }
+            public function update_status( string $status, string $note = '' ): bool {
+                $this->new_status = $status;
+                return true;
+            }
+        };
+        \Brain\Monkey\Functions\stubs( [ 'wc_get_orders' => static fn() => [ $order ] ] );
+
+        $ref = new \ReflectionMethod( \LTMS_Stripe_Webhook_Handler::class, 'handle_payment_intent_failed' );
+        $ref->setAccessible( true );
+        $ref->invoke( null, [ 'id' => 'pi_on_hold_failure' ] );
+
+        $this->assertSame( 'failed', $order->new_status );
+    }
+
+    public function test_charge_refunded_cop_note_uses_major_units(): void {
+        $order = new class extends \WC_Order {
+            public string $note = '';
+            public function get_id(): int { return 50; }
+            public function add_order_note( string $note, int $is_customer = 0 ): int {
+                $this->note = $note;
+                return 1;
+            }
+        };
+        \Brain\Monkey\Functions\stubs( [ 'wc_get_orders' => static fn() => [ $order ] ] );
+
+        $ref = new \ReflectionMethod( \LTMS_Stripe_Webhook_Handler::class, 'handle_charge_refunded' );
+        $ref->setAccessible( true );
+        $ref->invoke( null, [
+            'payment_intent' => 'pi_refund_cop',
+            'amount_refunded' => 50000,
+            'currency' => 'cop',
+        ] );
+
+        $this->assertStringContainsString( 'Reembolso de 500 COP', $order->note );
+    }
+
+    public function test_transfer_created_cop_note_uses_major_units(): void {
+        $order = new class extends \WC_Order {
+            public string $note = '';
+            public function get_id(): int { return 51; }
+            public function add_order_note( string $note, int $is_customer = 0 ): int {
+                $this->note = $note;
+                return 1;
+            }
+        };
+        \Brain\Monkey\Functions\stubs( [ 'wc_get_orders' => static fn() => [ $order ] ] );
+
+        $ref = new \ReflectionMethod( \LTMS_Stripe_Webhook_Handler::class, 'handle_transfer_created' );
+        $ref->setAccessible( true );
+        $ref->invoke( null, [
+            'id' => 'tr_cop',
+            'source_transaction' => 'pi_transfer_cop',
+            'destination' => 'acct_vendor',
+            'amount' => 50000,
+            'currency' => 'cop',
+        ] );
+
+        $this->assertStringContainsString( '500 COP', $order->note );
     }
 
     // ── display_amount: full currency suite ───────────────────────────────
@@ -529,17 +825,14 @@ class StripeWebhookHandlerTest extends TestCase
     public function test_display_amount_full_suite(
         string $currency, int $stripe_units, float|int $expected
     ): void {
-        $display = strtoupper( $currency ) === 'COP'
-            ? (int) $stripe_units
-            : round( $stripe_units / 100, 2 );
-        $this->assertSame( $expected, $display );
+        $this->assertSame( $expected, \LTMS_Utils::amount_from_stripe_units( $stripe_units, $currency ) );
     }
 
     public static function displayAmountFullProvider(): array {
         return [
-            'cop_zero'     => [ 'COP', 0,        0       ],
-            'cop_thousand' => [ 'COP', 1000,     1000    ],
-            'cop_million'  => [ 'COP', 1000000,  1000000 ],
+            'cop_zero'     => [ 'COP', 0,        0.0     ],
+            'cop_thousand' => [ 'COP', 1000,     10.0    ],
+            'cop_million'  => [ 'COP', 1000000,  10000.0 ],
             'mxn_zero'     => [ 'MXN', 0,        0.0     ],
             'mxn_hundred'  => [ 'MXN', 10000,    100.0   ],
             'mxn_decimal'  => [ 'MXN', 1999,     19.99   ],

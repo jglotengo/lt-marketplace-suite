@@ -430,6 +430,11 @@ class LTMS_Openpay_Webhook_Handler {
                 if ( $order->needs_payment() ) {
                     $pv_charge_amount = ( is_numeric( $charge['amount'] ?? null ) ) ? (float) $charge['amount'] : null;
                     $pv_order_total   = (float) $order->get_total();
+                    // MONEY-E2E-OPENPAY-COP-001: comparar contra la misma
+                    // representación enviada al cargo (COP entero, MXN 2 decimales).
+                    $pv_order_total   = LTMS_Core_Config::get_country() === 'CO'
+                        ? (float) round( $pv_order_total )
+                        : round( $pv_order_total, 2 );
 
                     if ( $pv_charge_amount === null || abs( $pv_charge_amount - $pv_order_total ) >= 0.01 ) {
                         if ( class_exists( 'LTMS_Core_Logger' ) ) {
@@ -455,6 +460,15 @@ class LTMS_Openpay_Webhook_Handler {
                         $order->payment_complete( $openpay_id );
                         $order->add_order_note( __( 'Pago Openpay confirmado vía webhook.', 'ltms' ) );
                     }
+                }
+                break;
+            case 'transaction.expired':
+                // MONEY-E2E-OPENPAY-EXPIRED-001: OXXO/SPEI no queda pendiente
+                // para siempre; una expiración tardía nunca degrada un pago.
+                if ( $order->needs_payment() ) {
+                    $order->update_status( 'cancelled', __( 'Cargo Openpay expirado vía webhook.', 'ltms' ) );
+                } else {
+                    $order->add_order_note( __( 'Webhook Openpay: expiración ignorada — el pedido ya fue pagado/confirmado.', 'ltms' ) );
                 }
                 break;
             case 'charge.failed':
@@ -555,8 +569,14 @@ class LTMS_Openpay_Webhook_Handler {
                     $processed = is_array( $processed ) ? $processed : [];
 
                     if ( in_array( $event_key, $processed, true ) ) {
-                        // Re-entrega o refund ya registrado (webhook previo o ruta admin
-                        // process_refund) — el registro WC ya existe, no duplicar.
+                        // Re-entrega: no recrear el refund, pero reparar un estado
+                        // terminal que pudo quedar incompleto tras un crash previo.
+                        $total_refunded = (float) $order->get_total_refunded();
+                        if ( $total_refunded >= $order_total - 0.01 && ! $order->has_status( 'refunded' ) ) {
+                            if ( $order->update_status( 'refunded', __( 'Reembolso Openpay confirmado vía webhook (total).', 'ltms' ) ) === false ) {
+                                return new WP_REST_Response( [ 'error' => 'Refund status reconciliation failed' ], 500 );
+                            }
+                        }
                         if ( class_exists( 'LTMS_Core_Logger' ) ) {
                             LTMS_Core_Logger::info(
                                 'OPENPAY_REFUND_DUPLICATE_SKIPPED',
@@ -596,15 +616,14 @@ class LTMS_Openpay_Webhook_Handler {
                                     number_format( $refund_amount, 2, '.', ',' )
                                 )
                             );
+                            return new WP_REST_Response( [ 'error' => 'Refund registration failed' ], 500 );
                         } else {
-                            $processed[] = $event_key;
-                            $order->update_meta_data( '_ltms_openpay_refund_events', $processed );
-                            $order->save_meta_data();
-
                             $total_refunded = (float) $order->get_total_refunded();
                             if ( $total_refunded >= $order_total - 0.01 ) {
                                 // Acumulado >= total — refund completo, seguro marcar refunded.
-                                $order->update_status( 'refunded', __( 'Reembolso Openpay confirmado vía webhook (total).', 'ltms' ) );
+                                if ( $order->update_status( 'refunded', __( 'Reembolso Openpay confirmado vía webhook (total).', 'ltms' ) ) === false ) {
+                                    return new WP_REST_Response( [ 'error' => 'Refund status update failed' ], 500 );
+                                }
                             } else {
                                 // Parcial acumulado — NO cambiar status del pedido (AD-GAP-001).
                                 $order->add_order_note(
@@ -627,6 +646,11 @@ class LTMS_Openpay_Webhook_Handler {
                                     );
                                 }
                             }
+                            // MONEY-E2E-OPENPAY-REFUND-STATE-001: marcar el evento
+                            // solo después de persistir el estado final o la nota parcial.
+                            $processed[] = $event_key;
+                            $order->update_meta_data( '_ltms_openpay_refund_events', $processed );
+                            $order->save_meta_data();
                         }
                     }
                 }

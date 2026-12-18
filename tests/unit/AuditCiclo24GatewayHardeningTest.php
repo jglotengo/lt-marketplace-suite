@@ -54,6 +54,7 @@ class AuditCiclo24GatewayHardeningTest extends LTMS_Unit_Test_Case {
 
 	private const OPENPAY_HANDLER_PATH = __DIR__ . '/../../includes/api/webhooks/class-ltms-openpay-webhook-handler.php';
 	private const STRIPE_HANDLER_PATH  = __DIR__ . '/../../includes/api/webhooks/class-ltms-stripe-webhook-handler.php';
+	private const STRIPE_UTILS_PATH    = __DIR__ . '/../../includes/core/utils/class-ltms-utils.php';
 	private const ADDI_HANDLER_PATH     = __DIR__ . '/../../includes/api/webhooks/class-ltms-addi-webhook-handler.php';
 
 	protected function setUp(): void {
@@ -319,15 +320,19 @@ class AuditCiclo24GatewayHardeningTest extends LTMS_Unit_Test_Case {
 
 	public function test_stripe_handler_has_double_capture_prevention_meta(): void {
 		$this->assertFileExists( self::STRIPE_HANDLER_PATH );
-		$source = file_get_contents( self::STRIPE_HANDLER_PATH );
+		$this->assertFileExists( self::STRIPE_UTILS_PATH );
+		$handler = file_get_contents( self::STRIPE_HANDLER_PATH );
+		$utils   = file_get_contents( self::STRIPE_UTILS_PATH );
 
-		// AUDIT-GATEWAY-STRIPE-002 P0-3: meta _ltms_stripe_payment_captured
-		// previene doble payment_complete() si process_payment ya capturo sync.
+		// MONEY-E2E-STRIPE-CAPTURE-FLAG-001: el webhook delega en el finalizador
+		// compartido; el meta y el lock viven en una única frontera atómica.
 		$this->assertStringContainsString(
-			"_ltms_stripe_payment_captured",
-			$source,
-			'Stripe handler debe tener meta _ltms_stripe_payment_captured (AUDIT-GATEWAY-STRIPE-002 P0-3) para prevenir double-capture.'
+			'LTMS_Utils::finalize_stripe_capture(',
+			$handler,
+			'Stripe handler debe delegar la finalización en LTMS_Utils.'
 		);
+		$this->assertStringContainsString( '_ltms_stripe_payment_captured', $utils );
+		$this->assertStringContainsString( 'SELECT GET_LOCK', $utils );
 	}
 
 	// ====================================================================

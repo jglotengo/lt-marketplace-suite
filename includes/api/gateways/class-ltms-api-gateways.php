@@ -323,6 +323,34 @@ class LTMS_Api_Gateway_Openpay extends WC_Payment_Gateway {
             LTMS_Api_Factory::reset( 'openpay' );
 
             $client  = LTMS_Api_Factory::get( 'openpay' );
+
+            // MONEY-E2E-OPENPAY-CHARGE-001: jamás cobrar dos veces una orden.
+            if ( $order->is_paid() ) {
+                return [
+                    'result'   => 'success',
+                    'redirect' => $this->get_return_url( $order ),
+                ];
+            }
+
+            $existing_txn_id = (string) $order->get_meta( '_openpay_transaction_id' );
+            if ( $existing_txn_id !== '' ) {
+                try {
+                    $existing_charge = $client->get_charge( $existing_txn_id );
+                    if ( ( $existing_charge['status'] ?? '' ) === 'completed' && $order->needs_payment() ) {
+                        $order->payment_complete( $existing_txn_id );
+                    }
+                } catch ( \Throwable $e ) {
+                    // Sin respuesta del proveedor no se emite otro cargo: queda on-hold.
+                }
+                if ( $order->needs_payment() ) {
+                    $order->update_status( 'on-hold', __( 'Cargo Openpay previo pendiente de conciliación; no se emitió otro cobro.', 'ltms' ) );
+                }
+                return [
+                    'result'   => 'success',
+                    'redirect' => $this->get_return_url( $order ),
+                ];
+            }
+
             // phpcs:ignore WordPress.Security.NonceVerification
             $token   = sanitize_text_field( wp_unslash( $_POST['openpay_token'] ?? '' ) );
             // phpcs:ignore WordPress.Security.NonceVerification
@@ -355,10 +383,23 @@ class LTMS_Api_Gateway_Openpay extends WC_Payment_Gateway {
                 return [ 'result' => 'failure', 'redirect' => '' ];
             }
 
+            // Claim único por orden antes del POST. Si otro proceso ya lo tomó,
+            // este checkout queda pendiente de la misma operación, nunca de otra.
+            $claim_added = add_post_meta( $order_id, '_ltms_openpay_charge_in_progress', time(), true );
+            if ( ! $claim_added ) {
+                if ( $order->needs_payment() ) {
+                    $order->update_status( 'on-hold', __( 'Ya existe un cargo Openpay en curso para este pedido.', 'ltms' ) );
+                }
+                return [
+                    'result'   => 'success',
+                    'redirect' => $this->get_return_url( $order ),
+                ];
+            }
+
             $result = $client->charge( [
                 'order_id'         => $order_id,
                 'amount'           => $order->get_total(),
-                'currency'         => get_woocommerce_currency(),
+                'currency'         => (string) $order->get_currency(),
                 'source_id'        => $token,
                 'device_session_id'=> $device,
                 'description'      => sprintf( __( 'Pedido #%s', 'ltms' ), $order->get_order_number() ),
@@ -379,7 +420,14 @@ class LTMS_Api_Gateway_Openpay extends WC_Payment_Gateway {
             //     (mismo patrón que el gateway Stripe, gateway-stripe.php:294-311)
             //   - cualquier otro estado     → error (no payment_complete)
             $charge_status = $result['status'] ?? '';
-            $charge_id     = $result['id'] ?? '';
+            $charge_id     = (string) ( $result['id'] ?? '' );
+
+            // Persistir el vínculo ANTES de payment_complete/listeners. Una
+            // excepción posterior ya no puede habilitar un segundo cargo.
+            if ( $charge_id !== '' ) {
+                $order->update_meta_data( '_openpay_transaction_id', $charge_id );
+                $order->save();
+            }
 
             if ( 'completed' !== $charge_status ) {
                 $redirect_url = $result['raw']['payment_method']['url'] ?? '';
@@ -394,6 +442,7 @@ class LTMS_Api_Gateway_Openpay extends WC_Payment_Gateway {
                     );
                     $order->update_meta_data( '_openpay_transaction_id', $charge_id );
                     $order->save();
+                    delete_post_meta( $order_id, '_ltms_openpay_charge_in_progress' );
 
                     return [
                         'result'   => 'success',
@@ -409,9 +458,10 @@ class LTMS_Api_Gateway_Openpay extends WC_Payment_Gateway {
                 );
             }
 
-            $order->payment_complete( $charge_id );
-            $order->update_meta_data( '_openpay_transaction_id', $charge_id );
-            $order->save();
+            if ( $order->payment_complete( $charge_id ) === false ) {
+                throw new \RuntimeException( __( 'El cobro fue recibido, pero no se pudo finalizar el pedido. Requiere conciliación.', 'ltms' ) );
+            }
+            delete_post_meta( $order_id, '_ltms_openpay_charge_in_progress' );
 
             WC()->cart->empty_cart();
 
@@ -422,7 +472,26 @@ class LTMS_Api_Gateway_Openpay extends WC_Payment_Gateway {
 
         } catch ( \Throwable $e ) {
             wc_add_notice( esc_html( $e->getMessage() ), 'error' ); // EXCMSG-FIX (AUDIT-EXCMSG-API-001, P0)
-            return [ 'result' => 'failure', 'redirect' => '' ];
+            if ( empty( $claim_added ) ) {
+                return [ 'result' => 'failure', 'redirect' => '' ];
+            }
+
+            $captured_id = (string) $order->get_meta( '_openpay_transaction_id' );
+            if ( $captured_id !== '' ) {
+                delete_post_meta( $order_id, '_ltms_openpay_charge_in_progress' );
+            }
+            // Sin ID la respuesta es indeterminada: conservar el claim bloquea
+            // un retry ciego. Con ID, el vínculo ya permite reconciliar sin recargar.
+            if ( $order->needs_payment() ) {
+                $order->update_status(
+                    'on-hold',
+                    sprintf( __( 'Cargo Openpay pendiente de conciliación: %s', 'ltms' ), $e->getMessage() )
+                );
+            }
+            return [
+                'result'   => 'success',
+                'redirect' => $this->get_return_url( $order ),
+            ];
         }
     }
 
@@ -442,16 +511,34 @@ class LTMS_Api_Gateway_Openpay extends WC_Payment_Gateway {
             return new WP_Error( 'no_txn', __( 'No se encontró la transacción Openpay para reembolsar.', 'ltms' ) );
         }
 
+        $operation_id = '';
+        $wc_refunds   = $order && is_callable( [ $order, 'get_refunds' ] ) ? $order->get_refunds() : [];
+        if ( ! empty( $wc_refunds ) ) {
+            $latest_refund = end( $wc_refunds );
+            if ( is_object( $latest_refund ) && is_callable( [ $latest_refund, 'get_id' ] ) ) {
+                $operation_id = (string) $latest_refund->get_id();
+            }
+        }
+
         try {
             $client = LTMS_Api_Factory::get( 'openpay' );
-            $resp   = $client->refund( $txn_id, (float) $amount, $reason );
+            $resp   = $client->refund( $txn_id, (float) $amount, $reason, $operation_id );
+
+            // MONEY-E2E-OPENPAY-REFUND-001: success=false o una respuesta sin
+            // id no prueba un reembolso; jamás devolver true a WooCommerce.
+            if ( ! is_array( $resp ) || ( array_key_exists( 'success', $resp ) && ! $resp['success'] ) || empty( $resp['id'] ) ) {
+                $error = is_array( $resp ) && ! empty( $resp['error'] )
+                    ? (string) $resp['error']
+                    : __( 'Openpay no confirmó el reembolso.', 'ltms' );
+                return new WP_Error( 'refund_failed', esc_html( $error ) );
+            }
 
             // E2E-BUYER-REFUND-RECORD (2026-11-20): registrar el id del refund
             // Openpay en meta — el webhook charge.refunded lo consulta para NO
             // crear un refund WC duplicado por dinero que el admin YA registró
             // (el loop admin→webhook duplicaba el refund y podía marcar el
             // pedido refunded con solo una parte realmente devuelta).
-            $refund_id = ( is_array( $resp ) && ! empty( $resp['id'] ) ) ? (string) $resp['id'] : '';
+            $refund_id = (string) $resp['id'];
             if ( $refund_id !== '' && $order ) {
                 $processed   = $order->get_meta( '_ltms_openpay_refund_events' );
                 $processed   = is_array( $processed ) ? $processed : [];
@@ -638,7 +725,7 @@ class LTMS_Api_Gateway_Addi extends WC_Payment_Gateway {
             $session = $client->create_application( [
                 'order_id'           => (string) $order_id,
                 'amount'             => (float) $order->get_total(),
-                'currency'           => get_woocommerce_currency(),
+                'currency'           => (string) $order->get_currency(),
                 'items'              => $items,
                 'client'             => [
                     'first_name' => $order->get_billing_first_name(),

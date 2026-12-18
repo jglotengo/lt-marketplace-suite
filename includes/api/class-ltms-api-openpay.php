@@ -403,7 +403,7 @@ final class LTMS_Api_Openpay extends LTMS_Abstract_API_Client {
      * @return array
      * @throws \RuntimeException Si el reembolso falla.
      */
-    public function create_refund( string $charge_id, float $amount = 0.0, string $description = '' ): array {
+    public function create_refund( string $charge_id, float $amount = 0.0, string $description = '', string $operation_id = '' ): array {
         // INTEGRATIONS-AUDIT P1 FIX: validate charge_id format (Openpay uses
         // tr_[a-z0-9]+ pattern) to prevent path traversal via /charges/{id}/refund.
         if ( ! preg_match( '/^[A-Za-z0-9_-]{1,64}$/', $charge_id ) ) {
@@ -433,7 +433,9 @@ final class LTMS_Api_Openpay extends LTMS_Abstract_API_Client {
             'POST',
             "/" . rawurlencode( $this->merchant_id ) . "/charges/" . $charge_id . "/refund",
             $payload,
-            [ 'Idempotency-Key' => 'ltms_refund_' . $charge_id . '_' . ( $amount > 0 ? (string) $amount : 'full' ) ],
+            // MONEY-E2E-OPENPAY-REFUND-IDEMPOTENCY-001: operaciones distintas
+            // del mismo importe no colisionan; sin operation_id se conserva legacy.
+            [ 'Idempotency-Key' => 'ltms_refund_' . $charge_id . '_' . ( $operation_id !== '' ? $operation_id : ( $amount > 0 ? (string) $amount : 'full' ) ) ],
             false
         );
     }
@@ -632,8 +634,8 @@ final class LTMS_Api_Openpay extends LTMS_Abstract_API_Client {
      * @param string $description Motivo.
      * @return array
      */
-    public function refund( string $charge_id, float $amount = 0.0, string $description = '' ): array {
-        return $this->create_refund( $charge_id, $amount, $description );
+    public function refund( string $charge_id, float $amount = 0.0, string $description = '', string $operation_id = '' ): array {
+        return $this->create_refund( $charge_id, $amount, $description, $operation_id );
     }
 
     /**

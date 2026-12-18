@@ -222,18 +222,8 @@ final class LTMS_Business_Wallet {
             throw new \InvalidArgumentException( 'LTMS Wallet: El monto a debitar debe ser positivo.' );
         }
 
-        $wallet = self::get_or_create( $vendor_id, $currency );
-
-        if ( (float) $wallet['balance'] < $amount ) {
-            throw new \InvalidArgumentException(
-                sprintf(
-                    'LTMS Wallet: Saldo insuficiente. Disponible: %s, Requerido: %s',
-                    $wallet['balance'],
-                    $amount
-                )
-            );
-        }
-
+        // execute_transaction valida saldo e idempotencia bajo SELECT FOR UPDATE.
+        // Un precheck aquí rompe replays cuyo saldo ya fue consumido.
         return self::execute_transaction( $vendor_id, 'debit', $amount, $description, $metadata, $order_id, $currency, $idempotency_key );
     }
 
@@ -554,19 +544,33 @@ final class LTMS_Business_Wallet {
         //   ALTER TABLE lt_wallet_transactions ADD INDEX idx_reference (`reference`);
         if ( ! empty( $idempotency_key ) ) {
             // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-            $existing_tx_id = $wpdb->get_var(
+            $existing_tx = $wpdb->get_row(
                 $wpdb->prepare(
-                    "SELECT id FROM `{$tx_table}` WHERE `reference` = %s LIMIT 1",
+                    "SELECT id, vendor_id, type, amount, currency FROM `{$tx_table}` WHERE `reference` = %s ORDER BY id ASC LIMIT 1",
                     $idempotency_key
-                )
+                ),
+                ARRAY_A
             );
-            if ( $existing_tx_id ) {
+            if ( $existing_tx ) {
+                $payload_matches = (int) $existing_tx['vendor_id'] === $vendor_id
+                    && (string) $existing_tx['type'] === $type
+                    && abs( (float) $existing_tx['amount'] - $amount ) < 0.01
+                    && (string) $existing_tx['currency'] === (string) $currency;
+                if ( ! $payload_matches ) {
+                    throw new \RuntimeException(
+                        sprintf(
+                            'WALLET_IDEMPOTENCY_CONFLICT: reference=%s ya existe con otro vendor/tipo/monto/moneda.',
+                            $idempotency_key
+                        )
+                    );
+                }
+                $existing_tx_id = (int) $existing_tx['id'];
                 LTMS_Core_Logger::info(
                     'WALLET_IDEMPOTENT_SKIP',
                     sprintf( 'Idempotency hit — tx with reference=%s already exists as id=%d, skipping new operation.', $idempotency_key, $existing_tx_id ),
-                    [ 'idempotency_key' => $idempotency_key, 'existing_tx_id' => (int) $existing_tx_id, 'vendor_id' => $vendor_id, 'type' => $type, 'amount' => $amount ]
+                    [ 'idempotency_key' => $idempotency_key, 'existing_tx_id' => $existing_tx_id, 'vendor_id' => $vendor_id, 'type' => $type, 'amount' => $amount ]
                 );
-                return (int) $existing_tx_id;
+                return $existing_tx_id;
             }
         }
 

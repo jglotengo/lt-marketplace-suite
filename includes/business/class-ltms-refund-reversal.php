@@ -142,6 +142,14 @@ final class LTMS_Business_Refund_Reversal {
 			$vendor_ratio  = (float) ( $vendor_ratios[ $vendor_id ] ?? 0.0 );
 			$rev_amount    = round( $vendor_net * $vendor_ratio, 2 );
 
+			// MONEY-E2E-REFUND-REMAINDER-001: al cerrar el 100% del vendor,
+			// revertir el remanente real y no una aproximación por evento.
+			$vendor_cumulative_ratio = self::resolve_vendor_cumulative_ratio( $order, $vendor_id, $vendors );
+			if ( $vendor_cumulative_ratio >= 0.999 ) {
+				$previous_reversed = self::get_reversed_debit_total( $order_id, $vendor_id, $refund_id );
+				$rev_amount = max( 0.0, round( $vendor_net - $previous_reversed, 2 ) );
+			}
+
 			if ( $vendor_id <= 0 ) {
 				continue;
 			}
@@ -152,7 +160,7 @@ final class LTMS_Business_Refund_Reversal {
 			// positivo, pero al 100% acumulado TODAS las filas originales
 			// deben evaluarse aunque este refund no afecte al vendor actual.
 			if ( $rev_amount > 0.0 && ! $wallet_handled ) {
-				$wallet_handled = self::reverse_wallet_for_vendor( $vendor_id, $order_id, $refund_id, $rev_amount );
+				$wallet_handled = self::reverse_wallet_for_vendor( $vendor_id, $order_id, $refund_id, $rev_amount, (string) $order->get_currency() );
 			}
 
 			$commission_handled = self::reverse_commission_rows( $vendor_id, $order_id, $is_full, $refund_id, $vendor_ratio );
@@ -171,7 +179,7 @@ final class LTMS_Business_Refund_Reversal {
 		// POST-01 fase 3: revertir también los créditos de REFERIDO del pedido
 		// (red MLM — distribute_commissions acredita vía Wallet::credit con
 		// metadata $.type='referral'), prorrateados al mismo ratio.
-		self::reverse_referral_credits( $order_id, $refund_id, $ratio );
+		self::reverse_referral_credits( $order_id, $refund_id, $ratio, $cumulative_ratio );
 
 		if ( empty( $reversed ) ) {
 			return;
@@ -389,6 +397,10 @@ final class LTMS_Business_Refund_Reversal {
 						sprintf( 'Vendor #%d tiene líneas reembolsadas pero gross_amount=0; se usa fallback global para ese vendor.', $vendor_id )
 					);
 				}
+				// MONEY-E2E-REFUND-GROSS-FALLBACK-001: conservar el fallback global
+				// en vez de dejar ratio/gross en cero y perder la reversión.
+				$allocations[ $vendor_id ]['ratio'] = $fallback_ratio;
+				$allocations[ $vendor_id ]['basis'] = 'global_fallback';
 				continue;
 			}
 			$allocations[ $vendor_id ] = [
@@ -401,6 +413,165 @@ final class LTMS_Business_Refund_Reversal {
 		}
 
 		return $allocations;
+	}
+
+	private static function resolve_vendor_cumulative_ratio( $order, int $vendor_id, array $vendors ): float {
+		$refunds = is_callable( [ $order, 'get_refunds' ] ) ? $order->get_refunds() : [];
+		$order_total = (float) $order->get_total();
+		if ( $order_total <= 0.0 || empty( $refunds ) ) {
+			return 0.0;
+		}
+
+		$ratio = 0.0;
+		foreach ( $refunds as $refund ) {
+			if ( is_numeric( $refund ) ) {
+				$refund = wc_get_order( (int) $refund );
+			}
+			if ( ! $refund || ! is_callable( [ $refund, 'get_amount' ] ) ) {
+				continue;
+			}
+			$amount = abs( (float) $refund->get_amount() );
+			$fallback = min( 1.0, $amount / $order_total );
+			$allocations = self::resolve_vendor_refund_allocations( $order, $refund, $vendors, $fallback );
+			$ratio += (float) ( $allocations[ $vendor_id ]['ratio'] ?? 0.0 );
+		}
+		return min( 1.0, $ratio );
+	}
+
+	private static function get_reversed_debit_total( int $order_id, int $vendor_id, int $exclude_refund_id ): float {
+		global $wpdb;
+		$total = $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT COALESCE(SUM(amount),0) FROM `{$wpdb->prefix}lt_wallet_transactions`
+				 WHERE order_id = %d AND vendor_id = %d AND type = 'debit'
+				   AND JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.type')) = 'refund_reversal'
+				   AND JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.referral_tx_id')) IS NULL
+				   AND JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.refund_id')) != %d",
+				$order_id,
+				$vendor_id,
+				$exclude_refund_id
+			)
+		);
+		return (float) $total;
+	}
+
+	private static function get_referral_reversed_total( int $order_id, int $referral_tx_id, int $exclude_refund_id ): float {
+		global $wpdb;
+		$total = $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT COALESCE(SUM(amount),0) FROM `{$wpdb->prefix}lt_wallet_transactions`
+				 WHERE order_id = %d AND type = 'debit'
+				   AND JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.type')) = 'refund_reversal'
+				   AND JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.referral_tx_id')) = %d
+				   AND JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.refund_id')) != %d",
+				$order_id,
+				$referral_tx_id,
+				$exclude_refund_id
+			)
+		);
+		return (float) $total;
+	}
+
+	private static function get_active_holds( int $vendor_id, int $order_id, bool $for_update = false ): array {
+		global $wpdb;
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT id, amount, status, reason FROM `{$wpdb->prefix}lt_wallet_holds`
+				 WHERE vendor_id = %d AND order_id = %d AND status IN ('held','frozen')
+				 ORDER BY id ASC" . ( $for_update ? ' FOR UPDATE' : '' ),
+				$vendor_id,
+				$order_id
+			)
+		);
+		return is_array( $rows ) ? $rows : [];
+	}
+
+	private static function summarize_holds( array $holds ): ?object {
+		if ( empty( $holds ) ) {
+			return null;
+		}
+		$amount = 0.0;
+		foreach ( $holds as $hold ) {
+			$amount += (float) $hold->amount;
+		}
+		$first = $holds[0];
+		return (object) [
+			'id' => (int) $first->id,
+			'amount' => $amount,
+			'status' => $first->status ?? 'held',
+			'reason' => $first->reason ?? '',
+		];
+	}
+
+	private static function update_holds_after_cancel( array $holds, float $rev_amount ): int {
+		global $wpdb;
+		if ( empty( $holds ) ) {
+			return 0;
+		}
+
+		$remaining = max( 0.0, $rev_amount );
+		foreach ( $holds as $hold ) {
+			$cancel_for_hold = min( $remaining, (float) $hold->amount );
+			$new_amount      = round( (float) $hold->amount - $cancel_for_hold, 2 );
+			if ( $new_amount <= self::EPSILON ) {
+				$data = [ 'status' => 'cancelled', 'released_at' => gmdate( 'Y-m-d H:i:s' ) ];
+				$formats = [ '%s', '%s' ];
+			} else {
+				$data = [ 'amount' => $new_amount, 'reason' => 'refund_reconciled' ];
+				$formats = [ '%f', '%s' ];
+			}
+			$updated = $wpdb->update(
+				"{$wpdb->prefix}lt_wallet_holds",
+				$data,
+				[ 'id' => (int) $hold->id, 'status' => $hold->status ?? 'held' ],
+				$formats,
+				[ '%d', '%s' ]
+			);
+			if ( $updated === false || $updated === 0 ) {
+				return 0;
+			}
+			$remaining = max( 0.0, $remaining - $cancel_for_hold );
+		}
+		return 1;
+	}
+
+	/**
+	 * MONEY-E2E-REFUND-CANCEL-NEG-001: congela TODOS los holds activos del
+	 * vendor/pedido tras un clawback de fallback exitoso. release_eligible_holds
+	 * solo procesa status='held'; un hold congelado no puede ser liberado por el
+	 * cron sobre dinero que el clawback ya revirtió (doble pago). Queda marcado
+	 * para reconciliación manual, igual que el caso legacy inconsistente.
+	 */
+	private static function freeze_holds_for_reconciliation( int $vendor_id, int $order_id, int $refund_id ): void {
+		global $wpdb;
+		$hold_rows = self::get_active_holds( $vendor_id, $order_id );
+		foreach ( $hold_rows as $hold ) {
+			// Los 'frozen' ya están fuera del alcance del cron; re-actualizarlos
+			// devolvería 0 filas cambiadas y un crítico falso.
+			if ( ( $hold->status ?? 'held' ) !== 'held' ) {
+				continue;
+			}
+			$frozen = $wpdb->update(
+				"{$wpdb->prefix}lt_wallet_holds",
+				[
+					'status'        => 'frozen',
+					'freeze_reason' => 'REFUND_RECONCILE_REQUIRED',
+				],
+				[ 'id' => (int) $hold->id, 'status' => $hold->status ?? 'held' ],
+				[ '%s', '%s' ],
+				[ '%d', '%s' ]
+			);
+			if ( $frozen === false || $frozen === 0 ) {
+				LTMS_Core_Logger::critical(
+					'REFUND_FALLBACK_FREEZE_FAILED',
+					sprintf(
+						'Reembolso #%d hold #%d: no se pudo congelar tras clawback de fallback; riesgo de doble liberación por cron.',
+						$refund_id,
+						(int) $hold->id
+					)
+				);
+			}
+		}
 	}
 
 	private static function get_refund_item_tax_total( $item ): ?float {
@@ -428,7 +599,7 @@ final class LTMS_Business_Refund_Reversal {
 	 * @param float  $rev_amount  Monto a revertir.
 	 * @return bool True si la operación wallet se aplicó (o ya estaba aplicada).
 	 */
-	public static function reverse_wallet_for_vendor( int $vendor_id, int $order_id, int $refund_id, float $rev_amount ): bool {
+	public static function reverse_wallet_for_vendor( int $vendor_id, int $order_id, int $refund_id, float $rev_amount, string $currency = '' ): bool {
 		global $wpdb;
 
 		// DR2-REVIEW-P1-REFUND-FALLBACK: serializar TODA la reversión, incluido
@@ -447,17 +618,23 @@ final class LTMS_Business_Refund_Reversal {
 		}
 
 		try {
-			return self::reverse_wallet_for_vendor_locked( $vendor_id, $order_id, $refund_id, $rev_amount );
+			return self::reverse_wallet_for_vendor_locked( $vendor_id, $order_id, $refund_id, $rev_amount, $currency );
 		} finally {
 			$wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock_name ) );
 		}
 	}
 
-	private static function reverse_wallet_for_vendor_locked( int $vendor_id, int $order_id, int $refund_id, float $rev_amount ): bool {
+	private static function reverse_wallet_for_vendor_locked( int $vendor_id, int $order_id, int $refund_id, float $rev_amount, string $currency = '' ): bool {
 		global $wpdb;
 
 		if ( ! class_exists( 'LTMS_Business_Wallet' ) ) {
 			return false;
+		}
+
+		// MONEY-E2E-REFUND-CURRENCY-001: on_order_refunded entrega la moneda
+		// original. El vacío conserva compatibilidad con llamadas legacy.
+		if ( $currency === '' ) {
+			$currency = (string) LTMS_Core_Config::get_currency();
 		}
 
 		$metadata = [
@@ -482,19 +659,22 @@ final class LTMS_Business_Refund_Reversal {
 			)
 		);
 
-		// 1. Hold activo → cancelar (release + debit atómicos).
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$hold = $wpdb->get_row(
+		// MONEY-E2E-REFUND-RELEASE-ONLY-001: release sin debit/clawback no es
+		// reversión completa. Solo débito confirmado permite dedup temprano.
+		$existing_debit_tx_id = (int) $wpdb->get_var(
 			$wpdb->prepare(
-				"SELECT id, amount, status, reason FROM `{$wpdb->prefix}lt_wallet_holds`
-				 WHERE vendor_id = %d AND order_id = %d AND status IN ( 'held', 'frozen' )
-				 ORDER BY id DESC LIMIT 1",
-				$vendor_id,
-				$order_id
+				"SELECT id FROM `{$wpdb->prefix}lt_wallet_transactions`
+				 WHERE `reference` IN (%s,%s) LIMIT 1",
+				$debit_key,
+				$clawback_key
 			)
 		);
 
-		if ( $existing_reversal_tx_id > 0 ) {
+		// 1. TODOS los holds activos del vendor/pedido, no solo el último.
+		$hold_rows = self::get_active_holds( $vendor_id, $order_id );
+		$hold      = self::summarize_holds( $hold_rows );
+
+		if ( $existing_reversal_tx_id > 0 && ( $existing_debit_tx_id > 0 || ( $hold && ( $hold->reason ?? '' ) !== 'refund_reconciled' ) ) ) {
 			// DR2-REVIEW-P1-REFUND-LEGACY: un hold activo ya reconciliado es
 			// replay de lectura. Un hold activo LEGACY sin esa marca puede estar
 			// inconsistente: congelarlo para revisión, no devolver éxito ni liberarlo.
@@ -502,6 +682,11 @@ final class LTMS_Business_Refund_Reversal {
 				return true;
 			}
 			if ( $hold ) {
+				if ( ( $hold->status ?? '' ) === 'frozen' ) {
+					// MONEY-E2E-REFUND-CANCEL-NEG-001: hold ya congelado por el
+					// fallback de esta misma reversión — replay idempotente.
+					return true;
+				}
 				$frozen = $wpdb->update(
 					"{$wpdb->prefix}lt_wallet_holds",
 					[
@@ -528,6 +713,60 @@ final class LTMS_Business_Refund_Reversal {
 			return true;
 		}
 
+		if ( $hold && $existing_reversal_tx_id > 0 && $existing_debit_tx_id <= 0 && ( $hold->reason ?? '' ) === 'refund_reconciled' ) {
+			// Release-only: pending ya pasó a disponible. Completar SOLO el débito
+			// faltante, sin liberar dos veces ni convertirlo en falso éxito.
+			try {
+				LTMS_Business_Wallet::prepare_transaction();
+				$started = $wpdb->query( 'START TRANSACTION' );
+				if ( $started === false ) {
+					throw new \RuntimeException( 'REFUND_RELEASE_ONLY_START_FAILED: ' . $wpdb->last_error );
+				}
+				$hold_rows = self::get_active_holds( $vendor_id, $order_id, true );
+				$hold      = self::summarize_holds( $hold_rows );
+				if ( ! $hold ) {
+					$wpdb->query( 'ROLLBACK' );
+					LTMS_Business_Wallet::rollback_transaction();
+				} else {
+					$cancel_amount = min( $rev_amount, (float) $hold->amount );
+					LTMS_Business_Wallet::execute_transaction(
+						$vendor_id,
+						'debit',
+						$cancel_amount,
+						sprintf( 'Reversión reembolso #%d (pedido #%d) — completar release-only hold #%d', $refund_id, $order_id, (int) $hold->id ),
+						$metadata,
+						$order_id,
+						$currency,
+						$debit_key,
+						true,
+						// MONEY-E2E-REFUND-CANCEL-NEG-001: el débito consume el release
+						// propio (neto cero en balance); una deuda previa (clawbacks de
+						// referido/disputas) no puede volver a romper la reversión.
+						true
+					);
+					$hold_updated = self::update_holds_after_cancel( $hold_rows, $rev_amount );
+					if ( $hold_updated === false || $hold_updated === 0 ) {
+						throw new \RuntimeException( 'REFUND_RELEASE_ONLY_HOLD_UPDATE_FAILED: ' . $wpdb->last_error );
+					}
+					$committed = $wpdb->query( 'COMMIT' );
+					if ( $committed === false ) {
+						throw new \RuntimeException( 'REFUND_RELEASE_ONLY_COMMIT_UNKNOWN' );
+					}
+					LTMS_Business_Wallet::commit_transaction();
+					return true;
+				}
+			} catch ( \Throwable $e ) {
+				$wpdb->query( 'ROLLBACK' );
+				LTMS_Business_Wallet::rollback_transaction();
+				LTMS_Core_Logger::critical(
+					'REFUND_RELEASE_ONLY_FAILED',
+					sprintf( 'Reembolso #%d vendor #%d: no se pudo completar release-only: %s', $refund_id, $vendor_id, $e->getMessage() ),
+					[ 'order_id' => $order_id, 'refund_id' => $refund_id ]
+				);
+				return false;
+			}
+		}
+
 		if ( $hold ) {
 			try {
 				LTMS_Business_Wallet::prepare_transaction();
@@ -536,30 +775,22 @@ final class LTMS_Business_Refund_Reversal {
 					throw new \RuntimeException( 'REFUND_CANCEL_START_FAILED: ' . $wpdb->last_error );
 				}
 
-				// DR2-REVIEW-P1-REFUND-CONCURRENCY: releer el hold bloqueado
+				// DR2-REVIEW-P1-REFUND-CONCURRENCY: releer TODOS los holds bloqueados
 				// antes de calcular el remanente. Dos parciales nunca usan el monto viejo.
-				$hold = $wpdb->get_row(
-					$wpdb->prepare(
-						"SELECT id, amount, status, reason FROM `{$wpdb->prefix}lt_wallet_holds`
-						 WHERE vendor_id = %d AND order_id = %d AND status IN ('held','frozen')
-						 ORDER BY id DESC LIMIT 1 FOR UPDATE",
-						$vendor_id,
-						$order_id
-					)
-				);
+				$hold_rows = self::get_active_holds( $vendor_id, $order_id, true );
+				$hold      = self::summarize_holds( $hold_rows );
 				// DR2-REVIEW-P1-REFUND-CONCURRENCY: revalidar dedup DESPUÉS
 				// del lock y TAMBIÉN cuando el ganador ya canceló el hold,
 				// antes de permitir cualquier fallback con otra idempotency key.
-				$existing_reversal_tx_id = (int) $wpdb->get_var(
+				$existing_debit_tx_id = (int) $wpdb->get_var(
 					$wpdb->prepare(
 						"SELECT id FROM `{$wpdb->prefix}lt_wallet_transactions`
-						 WHERE `reference` IN (%s,%s,%s) LIMIT 1",
-						$release_key,
+						 WHERE `reference` IN (%s,%s) LIMIT 1",
 						$debit_key,
 						$clawback_key
 					)
 				);
-				if ( $existing_reversal_tx_id > 0 ) {
+				if ( $existing_debit_tx_id > 0 ) {
 					$wpdb->query( 'ROLLBACK' );
 					LTMS_Business_Wallet::rollback_transaction();
 					return true;
@@ -583,7 +814,7 @@ final class LTMS_Business_Refund_Reversal {
 					sprintf( 'Reversión reembolso #%d (pedido #%d) — liberación de hold #%d', $refund_id, $order_id, (int) $hold->id ),
 					$metadata,
 					$order_id,
-					'',
+					$currency,
 					$release_key,
 					true
 				);
@@ -594,30 +825,18 @@ final class LTMS_Business_Refund_Reversal {
 					sprintf( 'Reversión reembolso #%d (pedido #%d) — cancelación de hold #%d', $refund_id, $order_id, (int) $hold->id ),
 					$metadata,
 					$order_id,
-					'',
+					$currency,
 					$debit_key,
+					true,
+					// MONEY-E2E-REFUND-CANCEL-NEG-001: mismo neto cero que el release
+					// de arriba; el saldo puede quedar negativo por deuda previa sin
+					// abortar la cancelación del hold (POST-01: saldo negativo permitido).
 					true
 				);
 
-				// DR2-REVIEW-P1-REFUND: actualizar el hold en la MISMA transacción.
-				if ( $rev_amount >= $hold_amount - self::EPSILON ) {
-					$hold_row_updated = $wpdb->update(
-						"{$wpdb->prefix}lt_wallet_holds",
-						[ 'status' => 'cancelled', 'released_at' => gmdate( 'Y-m-d H:i:s' ) ],
-						[ 'id' => (int) $hold->id, 'status' => $hold->status ?? 'held' ],
-						[ '%s', '%s' ],
-						[ '%d', '%s' ]
-					);
-				} else {
-					$remaining_amount = round( $hold_amount - $cancel_amount, 2 );
-					$hold_row_updated = $wpdb->update(
-						"{$wpdb->prefix}lt_wallet_holds",
-						[ 'amount' => $remaining_amount, 'reason' => 'refund_reconciled' ],
-						[ 'id' => (int) $hold->id, 'status' => $hold->status ?? 'held' ],
-						[ '%f', '%s' ],
-						[ '%d', '%s' ]
-					);
-				}
+				// DR2-REVIEW-P1-REFUND: actualizar TODAS las filas de hold en la
+				// MISMA transacción, distribuyendo el monto revertido.
+				$hold_row_updated = self::update_holds_after_cancel( $hold_rows, $rev_amount );
 				if ( $hold_row_updated === false || $hold_row_updated === 0 ) {
 					throw new \RuntimeException( 'REFUND_HOLD_ROW_UPDATE_FAILED: ' . $wpdb->last_error );
 				}
@@ -641,16 +860,15 @@ final class LTMS_Business_Refund_Reversal {
 				// DR2-REVIEW-P1-REFUND-FALLBACK: revalidar también tras el rollback.
 				// Otro worker pudo completar release+debit mientras este fallaba;
 				// clawback usa otra key y duplicaría el débito si no se consulta.
-				$existing_reversal_tx_id = (int) $wpdb->get_var(
+				$existing_debit_tx_id = (int) $wpdb->get_var(
 					$wpdb->prepare(
 						"SELECT id FROM `{$wpdb->prefix}lt_wallet_transactions`
-						 WHERE `reference` IN (%s,%s,%s) LIMIT 1",
-						$release_key,
+						 WHERE `reference` IN (%s,%s) LIMIT 1",
 						$debit_key,
 						$clawback_key
 					)
 				);
-				if ( $existing_reversal_tx_id > 0 ) {
+				if ( $existing_debit_tx_id > 0 ) {
 					return true;
 				}
 
@@ -665,9 +883,14 @@ final class LTMS_Business_Refund_Reversal {
 						sprintf( 'Clawback reembolso #%d (pedido #%d) — fallback tras fallo de cancel-hold', $refund_id, $order_id ),
 						$metadata,
 						$order_id,
-						'',
+						$currency,
 						sprintf( 'refund_clawback_r%d_v%d', $refund_id, $vendor_id )
 					);
+					// MONEY-E2E-REFUND-CANCEL-NEG-001: el clawback cubrió el monto,
+					// pero el hold sigue 'held' y release_eligible_holds (cron diario,
+					// solo status='held') lo liberaría después → doble pago al vendor.
+					// Congelar para reconciliación manual (patrón REFUND_LEGACY_HOLD_FROZEN).
+					self::freeze_holds_for_reconciliation( $vendor_id, $order_id, $refund_id );
 					if ( class_exists( 'LTMS_Core_Logger' ) ) {
 						LTMS_Core_Logger::warning(
 							'REFUND_HOLD_CANCEL_FELL_BACK_TO_CLAWBACK',
@@ -707,16 +930,15 @@ final class LTMS_Business_Refund_Reversal {
 		// 2. Sin hold activo (ya liberado o nunca existió) → clawback, pero solo
 		// después de revalidar dedup en esta rama externa. El winner pudo cancelar
 		// entre la primera dedup y el SELECT inicial: no duplicar con otra key.
-		$existing_reversal_tx_id = (int) $wpdb->get_var(
+		$existing_debit_tx_id = (int) $wpdb->get_var(
 			$wpdb->prepare(
 				"SELECT id FROM `{$wpdb->prefix}lt_wallet_transactions`
-				 WHERE `reference` IN (%s,%s,%s) LIMIT 1",
-				$release_key,
+				 WHERE `reference` IN (%s,%s) LIMIT 1",
 				$debit_key,
 				$clawback_key
 			)
 		);
-		if ( $existing_reversal_tx_id > 0 ) {
+		if ( $existing_debit_tx_id > 0 ) {
 			return true;
 		}
 
@@ -727,7 +949,7 @@ final class LTMS_Business_Refund_Reversal {
 				sprintf( 'Clawback reembolso #%d (pedido #%d) — vendor_net reversado', $refund_id, $order_id ),
 				$metadata,
 				$order_id,
-				'',
+				$currency,
 				$clawback_key
 			);
 		} catch ( \Throwable $e ) {
@@ -1184,7 +1406,7 @@ final class LTMS_Business_Refund_Reversal {
 	 * @param float $ratio     Fracción reembolsada (este refund).
 	 * @return float Total revertido.
 	 */
-	public static function reverse_referral_credits( int $order_id, int $refund_id, float $ratio ): float {
+	public static function reverse_referral_credits( int $order_id, int $refund_id, float $ratio, ?float $cumulative_ratio = null ): float {
 		global $wpdb;
 
 		if ( ! class_exists( 'LTMS_Business_Wallet' ) || $ratio <= 0.0 ) {
@@ -1194,9 +1416,9 @@ final class LTMS_Business_Refund_Reversal {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$referral_txs = $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT id, vendor_id, amount FROM `{$wpdb->prefix}lt_wallet_transactions`
+				"SELECT id, vendor_id, amount, currency FROM `{$wpdb->prefix}lt_wallet_transactions`
 				 WHERE order_id = %d AND type = 'credit' AND status = 'completed'
-				   AND JSON_UNQUOTE( JSON_EXTRACT( metadata, '$.type' ) ) = 'referral'",
+				   AND JSON_UNQUOTE( JSON_EXTRACT( metadata, '$.type' ) ) IN ('referral','referral_commission')",
 				$order_id
 			)
 		);
@@ -1208,7 +1430,12 @@ final class LTMS_Business_Refund_Reversal {
 		$total = 0.0;
 
 		foreach ( $referral_txs as $tx ) {
-			$rev = round( ( (float) $tx->amount ) * $ratio, 2 );
+			if ( null !== $cumulative_ratio && $cumulative_ratio >= 0.999 ) {
+				$previous_reversed = self::get_referral_reversed_total( $order_id, (int) $tx->id, $refund_id );
+				$rev = max( 0.0, round( (float) $tx->amount - $previous_reversed, 2 ) );
+			} else {
+				$rev = round( ( (float) $tx->amount ) * $ratio, 2 );
+			}
 			if ( $rev <= 0.0 ) {
 				continue;
 			}
@@ -1225,7 +1452,7 @@ final class LTMS_Business_Refund_Reversal {
 						'refund_id'      => $refund_id,
 					],
 					$order_id,
-					'',
+					(string) ( $tx->currency ?? '' ),
 					sprintf( 'referral_reversal_r%d_t%d', $refund_id, (int) $tx->id )
 				);
 				$total += $rev;

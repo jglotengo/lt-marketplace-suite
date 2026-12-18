@@ -2,14 +2,15 @@
 
 Checklist paso a paso para desplegar de forma segura en producción.
 
-> **Estado actual (2026-12-14):** `67dafff6` desplegado en GitHub `main` y
-> SiteGround; incluye `03151307` (CDATA + envío gratis) y el route fix de
-> Google Shopping. Reload `DONE`, home HTTP 200, clases cargadas y lint OK.
-> `/shopping-feed.xml` entrega XML válido con 2,046 ítems y envío 0 COP en
-> todos, coherente con el modo global `free_absorbed`. CDATA sintético válido;
-> foco SG **6 / 21**. Migración DB 2.9.23 confirmada con respaldo, columna,
-> índice único, cero duplicados y log INFO; RSS meta-only: 0 vendors excluidos.
-> Suite local **5,962 / 14,260 / 3 skipped — OK**. Detalle: `QA_REPORT.md` §0.52.
+> **Estado actual (2026-12-17):** CICLO-PAGOS-001 desplegado en GitHub `main` y
+> SiteGround: hardening E2E de cobros, reembolsos y payouts (Stripe COP 2 decimales,
+> captura bajo lock MySQL, webhooks crash-safe, OpenPay anti-doble-cargo, Addi
+> server-side verify, wallet idempotency con payload, payouts con identidad de
+> wallet) + P0 `MONEY-E2E-REFUND-CANCEL-NEG-001` (cancel-hold con saldo negativo
+> permitido y freeze de holds tras clawback fallback — evita doble pago por cron).
+> Suite local **6,027 / 14,480 / 3 skipped — OK**; foco pagos **688 / 1,460**.
+> Detalle: `QA_REPORT.md` §0.53. Estado previo de feeds (`dd6159bb`, §0.52) sigue
+> vigente: `/shopping-feed.xml` 2,046 ítems con envío 0 COP (`free_absorbed`).
 >
 > **Seguridad pendiente:** rotar la contraseña SSH y el PAT de GitHub expuestos
 > en salidas de chat; no reutilizar valores históricos.

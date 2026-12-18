@@ -1099,6 +1099,28 @@ class WalletTest extends LTMS_Unit_Test_Case {
         $this->assertFalse( $this->wallet->is_valid_transaction_type( "credit\n" ) );
     }
 
+    public function test_debit_idempotent_replay_skips_balance_precheck(): void {
+        $GLOBALS['wpdb'] = $this->make_wallet_wpdb(
+            balance: 20.0,
+            existing_tx: [ 'id' => 99, 'vendor_id' => 1, 'type' => 'debit', 'amount' => 80.0, 'currency' => 'COP' ]
+        );
+
+        $result = \LTMS_Business_Wallet::debit( 1, 80.0, 'replay', [], 0, 'COP', 'debit-key-1' );
+
+        $this->assertSame( 99, $result );
+    }
+
+    public function test_idempotency_rejects_same_key_for_other_vendor(): void {
+        $GLOBALS['wpdb'] = $this->make_wallet_wpdb(
+            balance: 100.0,
+            existing_tx: [ 'id' => 99, 'vendor_id' => 1, 'type' => 'debit', 'amount' => 80.0, 'currency' => 'COP' ]
+        );
+
+        $this->expectException( \RuntimeException::class );
+        $this->expectExceptionMessage( 'WALLET_IDEMPOTENCY_CONFLICT' );
+        \LTMS_Business_Wallet::debit( 2, 80.0, 'conflict', [], 0, 'COP', 'debit-key-1' );
+    }
+
     // ════════════════════════════════════════════════════════════════════════
     // Helper: stub de $wpdb para Wallet (del original + campo is_frozen + insert_result)
     // ════════════════════════════════════════════════════════════════════════
@@ -1109,9 +1131,10 @@ class WalletTest extends LTMS_Unit_Test_Case {
         bool  $return_null     = false,
         mixed $update_result   = 1,
         int   $is_frozen       = 0,
-        int   $insert_result   = 1
+        int   $insert_result   = 1,
+        ?array $existing_tx    = null
     ): object {
-        return new class( $balance, $balance_pending, $return_null, $update_result, $is_frozen, $insert_result ) {
+        return new class( $balance, $balance_pending, $return_null, $update_result, $is_frozen, $insert_result, $existing_tx ) {
             public string $prefix     = 'wp_';
             public string $last_error = '';
             public int    $insert_id;
@@ -1123,12 +1146,16 @@ class WalletTest extends LTMS_Unit_Test_Case {
                 private bool  $return_null,
                 private mixed $update_result,
                 private int   $is_frozen,
-                private int   $insert_result_val
+                private int   $insert_result_val,
+                private ?array $existing_tx
             ) {
                 $this->insert_id = $insert_result_val;
             }
 
             public function get_row( mixed $q = null, string $output = 'OBJECT', int $y = 0 ): mixed {
+                if ( $this->existing_tx !== null && is_string( $q ) && str_contains( $q, 'reference' ) ) {
+                    return $output === ARRAY_A ? $this->existing_tx : (object) $this->existing_tx;
+                }
                 if ( $this->return_null ) {
                     return null;
                 }

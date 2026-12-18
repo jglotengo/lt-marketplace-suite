@@ -220,9 +220,17 @@ class LTMS_Api_Gateway_Openpay_MX extends WC_Payment_Gateway {
         $charge_id = $order->get_meta( '_ltms_openpay_mx_charge_id', true );
         if ( empty( $charge_id ) ) { return new WP_Error( 'ltms_openpay_mx_refund', __( 'No se encontró el cargo de Openpay MX.', 'ltms' ) ); }
         // AUDIT-FUNNEL-PAY-07 FIX: misma instanciación correcta que process_payment.
+        $operation_id = '';
+        $wc_refunds   = is_callable( [ $order, 'get_refunds' ] ) ? $order->get_refunds() : [];
+        if ( ! empty( $wc_refunds ) ) {
+            $latest_refund = end( $wc_refunds );
+            if ( is_object( $latest_refund ) && is_callable( [ $latest_refund, 'get_id' ] ) ) {
+                $operation_id = (string) $latest_refund->get_id();
+            }
+        }
         try {
             $openpay = LTMS_Api_Factory::get( 'openpay' );
-            $result = $openpay->create_refund( $charge_id, $amount ?? (float) $order->get_total(), $reason ?: 'Reembolso solicitado' );
+            $result = $openpay->create_refund( $charge_id, $amount ?? (float) $order->get_total(), $reason ?: 'Reembolso solicitado', $operation_id );
         } catch ( \Throwable $e ) {
             return new WP_Error( 'ltms_openpay_mx_refund', esc_html( $e->getMessage() ) );
         }

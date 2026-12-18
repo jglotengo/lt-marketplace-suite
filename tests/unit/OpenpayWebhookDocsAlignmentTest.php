@@ -233,7 +233,7 @@ class OpenpayWebhookDocsAlignmentTest extends LTMS_Unit_Test_Case {
 		$order = Mockery::mock( \WC_Order::class );
 		$order->shouldReceive( 'get_total' )->once()->andReturn( 100.0 );
 		$order->shouldReceive( 'get_meta' )->once()->andReturn( [ 'tr_refund_dup' ] );
-		$order->shouldReceive( 'get_total_refunded' )->never();
+		$order->shouldReceive( 'get_total_refunded' )->once()->andReturn( 0.0 );
 		$order->shouldReceive( 'update_status' )->never();
 		$order->shouldReceive( 'add_order_note' )->never();
 
@@ -258,7 +258,7 @@ class OpenpayWebhookDocsAlignmentTest extends LTMS_Unit_Test_Case {
 		$this->assertSame( 200, $response->get_status() );
 	}
 
-	public function test_refund_wc_create_failure_is_fail_safe(): void {
+	public function test_refund_wc_create_failure_returns_500_and_allows_retry(): void {
 		\LTMS_Core_Config::set( 'ltms_openpay_CO_private_key', 'sk_test_abc' );
 
 		$order = Mockery::mock( \WC_Order::class );
@@ -278,6 +278,37 @@ class OpenpayWebhookDocsAlignmentTest extends LTMS_Unit_Test_Case {
 				'type'        => 'charge.refunded',
 				'transaction' => [
 					'id'       => 'tr_refund_fail',
+					'order_id' => '123',
+					'amount'   => 100,
+				],
+			]
+		);
+		$signature = 'sha256=' . hash_hmac( 'sha256', $payload, 'sk_test_abc' );
+
+		$response = \LTMS_Openpay_Webhook_Handler::handle( $this->make_request( $payload, $signature ) );
+
+		$this->assertSame( 500, $response->get_status() );
+	}
+
+	public function test_duplicate_full_refund_reconciles_status_without_recreating_refund(): void {
+		\LTMS_Core_Config::set( 'ltms_openpay_CO_private_key', 'sk_test_abc' );
+
+		$order = Mockery::mock( \WC_Order::class );
+		$order->shouldReceive( 'get_total' )->once()->andReturn( 100.0 );
+		$order->shouldReceive( 'get_meta' )->once()->andReturn( [ 'tr_refund_dup_full' ] );
+		$order->shouldReceive( 'get_total_refunded' )->once()->andReturn( 100.0 );
+		$order->shouldReceive( 'has_status' )->once()->with( 'refunded' )->andReturn( false );
+		$order->shouldReceive( 'update_status' )->once()->with( 'refunded', Mockery::type( 'string' ) )->andReturn( true );
+
+		Functions\when( 'wc_get_order' )->justReturn( $order );
+		Functions\expect( 'wc_create_refund' )->never();
+		Functions\when( 'is_wp_error' )->alias( static fn( $x ) => $x instanceof \WP_Error );
+
+		$payload   = wp_json_encode(
+			[
+				'type'        => 'charge.refunded',
+				'transaction' => [
+					'id'       => 'tr_refund_dup_full',
 					'order_id' => '123',
 					'amount'   => 100,
 				],
@@ -310,6 +341,34 @@ class OpenpayWebhookDocsAlignmentTest extends LTMS_Unit_Test_Case {
 					'id'       => 'tr_amount_ok',
 					'order_id' => '123',
 					'amount'   => 100,
+				],
+			]
+		);
+		$signature = 'sha256=' . hash_hmac( 'sha256', $payload, 'sk_test_abc' );
+
+		$response = \LTMS_Openpay_Webhook_Handler::handle( $this->make_request( $payload, $signature ) );
+
+		$this->assertSame( 200, $response->get_status() );
+	}
+
+	public function test_charge_succeeded_rounded_cop_amount_completes_order(): void {
+		\LTMS_Core_Config::set( 'ltms_openpay_CO_private_key', 'sk_test_abc' );
+
+		$order = Mockery::mock( \WC_Order::class );
+		$order->shouldReceive( 'needs_payment' )->once()->andReturn( true );
+		$order->shouldReceive( 'get_total' )->once()->andReturn( 100.50 );
+		$order->shouldReceive( 'payment_complete' )->once()->with( 'tr_amount_rounded' )->andReturn( true );
+		$order->shouldReceive( 'add_order_note' )->once()->with( Mockery::type( 'string' ) );
+
+		Functions\when( 'wc_get_order' )->justReturn( $order );
+
+		$payload   = wp_json_encode(
+			[
+				'type'        => 'charge.succeeded',
+				'transaction' => [
+					'id'       => 'tr_amount_rounded',
+					'order_id' => '123',
+					'amount'   => 101,
 				],
 			]
 		);
@@ -364,6 +423,57 @@ class OpenpayWebhookDocsAlignmentTest extends LTMS_Unit_Test_Case {
 				'type'        => 'charge.succeeded',
 				'transaction' => [
 					'id'       => 'tr_amount_none',
+					'order_id' => '123',
+				],
+			]
+		);
+		$signature = 'sha256=' . hash_hmac( 'sha256', $payload, 'sk_test_abc' );
+
+		$response = \LTMS_Openpay_Webhook_Handler::handle( $this->make_request( $payload, $signature ) );
+
+		$this->assertSame( 200, $response->get_status() );
+	}
+
+	public function test_transaction_expired_cancels_pending_order(): void {
+		\LTMS_Core_Config::set( 'ltms_openpay_CO_private_key', 'sk_test_abc' );
+
+		$order = Mockery::mock( \WC_Order::class );
+		$order->shouldReceive( 'needs_payment' )->once()->andReturn( true );
+		$order->shouldReceive( 'update_status' )->once()->with( 'cancelled', Mockery::type( 'string' ) )->andReturn( true );
+
+		Functions\when( 'wc_get_order' )->justReturn( $order );
+
+		$payload   = wp_json_encode(
+			[
+				'type'        => 'transaction.expired',
+				'transaction' => [
+					'id'       => 'tr_expired_pending',
+					'order_id' => '123',
+				],
+			]
+		);
+		$signature = 'sha256=' . hash_hmac( 'sha256', $payload, 'sk_test_abc' );
+
+		$response = \LTMS_Openpay_Webhook_Handler::handle( $this->make_request( $payload, $signature ) );
+
+		$this->assertSame( 200, $response->get_status() );
+	}
+
+	public function test_transaction_expired_does_not_cancel_paid_order(): void {
+		\LTMS_Core_Config::set( 'ltms_openpay_CO_private_key', 'sk_test_abc' );
+
+		$order = Mockery::mock( \WC_Order::class );
+		$order->shouldReceive( 'needs_payment' )->once()->andReturn( false );
+		$order->shouldReceive( 'update_status' )->never();
+		$order->shouldReceive( 'add_order_note' )->once()->with( Mockery::type( 'string' ) );
+
+		Functions\when( 'wc_get_order' )->justReturn( $order );
+
+		$payload   = wp_json_encode(
+			[
+				'type'        => 'transaction.expired',
+				'transaction' => [
+					'id'       => 'tr_expired_paid',
 					'order_id' => '123',
 				],
 			]
@@ -797,6 +907,19 @@ class OpenpayWebhookDocsAlignmentTest extends LTMS_Unit_Test_Case {
 
 			public function get_row( mixed $query = null, string $output = 'OBJECT', int $y = 0 ): mixed {
 				$q = (string) $query;
+				if ( str_contains( $q, 'lt_wallet_transactions' ) ) {
+					if ( $this->was_rejected && str_contains( $q, 'payout_failed_release_' ) ) {
+						$tx = [
+							'id' => 999,
+							'vendor_id' => (int) ( $this->row['vendor_id'] ?? 0 ),
+							'type' => 'release',
+							'amount' => (float) ( $this->row['amount'] ?? 0.0 ),
+							'currency' => 'COP',
+						];
+						return $output === ARRAY_A ? $tx : (object) $tx;
+					}
+					return null;
+				}
 				if ( str_contains( $q, 'lt_vendor_wallets' ) ) {
 					$wallet = [
 						'id' => 1,

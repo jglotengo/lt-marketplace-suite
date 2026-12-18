@@ -558,7 +558,7 @@ class AuditCiclo30FiscalAnnualCloseFixesTest extends LTMS_Unit_Test_Case {
 			'payout-scheduler.php sigue disparando ltms_payout_completed.'
 		);
 		$this->assertStringContainsString(
-			'$payout[\'vendor_id\'], (float) $payout[\'amount\'], $payout_id',
+			'$payout[\'vendor_id\'], $net_payout_amount, $payout_id',
 			$source,
 			'payout-scheduler.php dispara con 3 args (vendor_id, amount, payout_id).'
 		);

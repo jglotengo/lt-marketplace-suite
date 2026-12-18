@@ -245,6 +245,51 @@ class ConsumerProtectionTest extends LTMS_Unit_Test_Case {
         $this->assertEqualsWithDelta(100.0, $GLOBALS['wpdb']->wallet['balance_pending'], 0.01, var_export($GLOBALS['wpdb']->wallet, true));
     }
 
+    public function test_hold_commission_uses_explicit_order_currency(): void {
+        $self = $this;
+        $GLOBALS['wpdb'] = new class($self) {
+            public $prefix = 'wp_';
+            public $insert_id = 1;
+            private $test;
+            public array $wallet = [
+                'id' => 1, 'vendor_id' => 1, 'balance' => '0.00', 'balance_pending' => '0.00',
+                'balance_reserved' => '0.00', 'currency' => 'USD', 'is_frozen' => 0,
+                'total_earned' => '0.00', 'total_withdrawn' => '0.00',
+            ];
+            public function __construct($test) { $this->test = $test; }
+            public function prepare($sql, ...$args) { return $sql; }
+            public function query($sql) { $this->test->queries[] = $sql; return true; }
+            public function get_var($sql) { return null; }
+            public function get_row($sql, $o = OBJECT) {
+                return str_contains($sql, 'lt_vendor_wallets') ? $this->wallet : null;
+            }
+            public function get_results($sql, $o = OBJECT) { return []; }
+            public function insert($t, $d, $f = null) {
+                $this->test->inserts[] = ['table' => $t, 'data' => $d];
+                return 1;
+            }
+            public function update($t, $d, $w, $f = null, $wf = null) {
+                $this->test->updates[] = ['table' => $t, 'data' => $d, 'where' => $w];
+                if (str_contains($t, 'lt_vendor_wallets')) {
+                    $this->wallet = array_merge($this->wallet, $d);
+                }
+                return 1;
+            }
+            public function get_charset_collate() { return 'utf8mb4 utf8mb4_unicode_ci'; }
+        };
+
+        $this->assertTrue( \LTMS_Business_Consumer_Protection::hold_commission(1, 100.0, 100, 'USD') );
+
+        $txs = array_values( array_filter(
+            $this->inserts,
+            static fn( array $insert ): bool => str_contains( $insert['table'], 'lt_wallet_transactions' )
+        ) );
+        $this->assertNotEmpty( $txs );
+        foreach ( $txs as $tx ) {
+            $this->assertSame( 'USD', $tx['data']['currency'] );
+        }
+    }
+
     // ── DR2-P0-05 — caller-managed transaction ───────────────────────────
 
     public function test_hold_commission_within_transaction_existing_hold_does_not_rollback_caller(): void {

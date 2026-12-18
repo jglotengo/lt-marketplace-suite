@@ -251,9 +251,9 @@ class LTMS_Gateway_Stripe extends WC_Payment_Gateway {
             return [ 'result' => 'fail' ];
         }
 
-        $stripe  = $this->get_stripe_client();
-        $amount  = (float) $order->get_total();
-        $currency = strtolower( get_woocommerce_currency() );
+        $stripe   = $this->get_stripe_client();
+        $amount   = (float) $order->get_total();
+        $currency = strtolower( (string) $order->get_currency() );
 
         // Metadatos para trazabilidad.
         $metadata = [
@@ -321,15 +321,37 @@ class LTMS_Gateway_Stripe extends WC_Payment_Gateway {
         // AUDIT-GATEWAY-STRIPE-002 (Ciclo 1.4 P0-3): previene doble stock reduce
         // y note duplicado cuando webhook y process_payment corren casi en paralelo.
         if ( $pi_status === 'succeeded' ) {
-            if ( ! $this->mark_payment_captured_atomic( $order, $intent_id ) ) {
-                // Ya capturado por webhook en race — no llamar payment_complete() de nuevo.
-                LTMS_Core_Logger::info(
-                    'STRIPE_PROCESS_PAYMENT_ALREADY_CAPTURED',
-                    sprintf( 'Pedido #%d ya marcado como capturado por webhook. PI: %s', $order_id, $intent_id ),
-                    [ 'order_id' => $order_id, 'intent_id' => $intent_id ]
+            $capture_result = LTMS_Utils::finalize_stripe_capture(
+                $order,
+                $intent_id,
+                $intent['amount_received'] ?? null,
+                $intent['currency'] ?? null
+            );
+            if ( 'mismatch' === $capture_result ) {
+                LTMS_Core_Logger::error(
+                    'STRIPE_PROCESS_PAYMENT_AMOUNT_MISMATCH',
+                    sprintf( 'Pedido #%d no marcado pagado: PaymentIntent %s no coincide en monto o moneda.', $order_id, $intent_id ),
+                    [ 'order_id' => $order_id, 'payment_intent' => $intent_id ]
                 );
-            } else {
-                $order->payment_complete( $intent_id );
+                $order->update_status(
+                    'on-hold',
+                    __( 'Pago recibido con monto o moneda distintos del pedido. Requiere conciliación manual; no reintentar el cobro.', 'ltms' )
+                );
+            } elseif ( 'terminal' === $capture_result ) {
+                LTMS_Core_Logger::critical(
+                    'STRIPE_PROCESS_PAYMENT_TERMINAL_REPLAY',
+                    sprintf( 'Pedido #%d: evento succeeded histórico ignorado por estado terminal. PI: %s', $order_id, $intent_id ),
+                    [ 'order_id' => $order_id, 'payment_intent' => $intent_id ]
+                );
+            } elseif ( 'retry' === $capture_result ) {
+                // Dinero recibido, finalización indeterminada: no invitar a otro
+                // cobro ni degradar una orden que otro worker pudo completar.
+                LTMS_Core_Logger::critical(
+                    'STRIPE_PROCESS_PAYMENT_COMPLETION_PENDING',
+                    sprintf( 'Pedido #%d: captura recibida pero finalización pendiente de retry/reconciliación. PI: %s', $order_id, $intent_id ),
+                    [ 'order_id' => $order_id, 'payment_intent' => $intent_id ]
+                );
+            } elseif ( 'completed' === $capture_result ) {
                 $order->add_order_note(
                     sprintf(
                         /* translators: %s: PaymentIntent ID */
@@ -503,37 +525,5 @@ class LTMS_Gateway_Stripe extends WC_Payment_Gateway {
         return $this->get_option( 'testmode', 'yes' ) === 'yes';
     }
 
-    /**
-     * Marca atómicamente el pedido como "capturado" para evitar doble
-     * payment_complete() entre process_payment() y el webhook
-     * payment_intent.succeeded.
-     *
-     * AUDIT-GATEWAY-STRIPE-002 (Ciclo 1.4 P0-3):
-     *   - Lee el meta `_ltms_stripe_payment_captured`; si ya es 'yes',
-     *     retorna false (otro camino ya capturó).
-     *   - Si no, lo setea a 'yes' y guarda el pedido ANTES de llamar a
-     *     payment_complete(), para que un webhook concurrente vea el flag
-     *     al hacer su propio check.
-     *   - No es un lock DB real (SELECT FOR UPDATE) pero WC_Order meta +
-     *     save() es lo suficientemente atómico a nivel de proceso PHP para
-     *     la ventana de carrera típica (< 100ms entre process_payment y el
-     *     webhook async de Stripe). Para paralelismo cross-process más
-     *     estricto, ver TODO más abajo.
-     *
-     * @param WC_Order $order     Pedido a marcar.
-     * @param string   $intent_id PaymentIntent ID (trazabilidad en meta).
-     * @return bool True si este caller ganó el flag (puede proceder a
-     *              payment_complete). False si otro camino ya lo marcó.
-     */
-    private function mark_payment_captured_atomic( \WC_Order $order, string $intent_id ): bool {
-        $already = $order->get_meta( '_ltms_stripe_payment_captured', true );
-        if ( 'yes' === $already ) {
-            return false;
-        }
-        $order->update_meta_data( '_ltms_stripe_payment_captured', 'yes' );
-        $order->update_meta_data( '_ltms_stripe_captured_intent_id', $intent_id );
-        $order->save();
-        return true;
-    }
 }
 } // End of class_exists guard. AUDIT-GATEWAY-STRIPE-001 (Ciclo 1.4 P0-2).

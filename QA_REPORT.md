@@ -1,11 +1,39 @@
 # LT Marketplace Suite — QA Report
 
 **Version:** 2.9.454
-**Report Date:** 2026-12-14
+**Report Date:** 2026-12-17
 **Environment:** Ubuntu 22.04 · PHP 8.2 · MySQL 8.0 · WordPress 6.3+ · WooCommerce 8.0+
-**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06, PROD-CRON-HOTFIX-2026-12-06, PUBLIC-UX-POLISH-2026-12-09, DROPI-CRON-META-2026-12-09, PRIVACY-SCHEMA-2026-12-09, RETENTION-LOG-SWEPT-AT-2026-12-09, TRIB-E2E-2026-12-09, PRIVACY-REFERENCE-UNIQUE-2026-12-10, TRIB-REFUND-LINE-TAX-2026-12-11, AVE-AUTH-DUAL-2026-12-11, 99ENVIOS-B2B-SUBCLIENTS-2026-12-12, FEED-COMMISSION-AUDIT-2026-12-12, COMMISSION-UNIQUE-DEDUP-2026-12-13, FEED-XML-CDATA-001, SHOPPING-FEED-SHIPPING-001, SHOPPING-FEED-ROUTE-001)
-**Commits:** `main`/GitHub `main` y SiteGround en `67dafff6`. Incluye `03151307` (CDATA + envío gratis), `67dafff6` (route Google Shopping) y el ciclo COMMISSION-UNIQUE-DEDUP-2026-12-13 (`c75cb355`). El intento histórico `495f246a` falló con el índice funcional y fue sustituido por la columna generada.
+**Tester:** Automated CI + Manual Review + 34+ Audits (REG-AUDIT-001, DEEP-AUDIT-002, UIUX-AUDIT-001, AUDIT-FUNNEL-2026-10-28, TAIWAN-MIRROR-2026-11-10, AUDIT-E2E-PAY-2026-11-17, AUDIT-E2E-PAY-2026-11-17-QA-CHECKOUT, integrations, core security, financial business-logic, regression, Plaza Viva, shop/cart cards UX, E2E-BUYER-QV-HARDEN-2026-11-24, E2E-BUYER-CHECKOUT-POLISH-2026-11-24, E2E-BUYER-QV-MANUAL-HIDE-2026-11-24, TRIB-2026-11-26, POST-2026-11-27, KYC-AUDIT3-2026-11-27, LOG-E2E-2026-11-27, AVE-AUDIT-2026-11-27, LOG-MQ-2026-11-27, PAY-SWEEP-2026-11-27, FIN-E2E-2026-11-27, MAIL-AUDIT-2026-11-27, CRON-AUDIT-2026-12-01, PRODUCTS-E2E-2026-12-01, VENDOR-PANEL-AUDIT-2026-12-01, PERF-AUDIT-2026-12-01, INFRA-AUDIT-2026-12-01, DEEP-REVIEW-2026-12-03, DEEP-REVIEW-FIX-2026-12-04, SSH-VALIDATION-2026-12-04, SSH-DEPLOY-VALIDATION-2026-12-04, DR2-BACKLOG-2026-12-05, CRON-AUDIT-2026-12-05, FULL-QA-2026-12-06, PROD-CRON-HOTFIX-2026-12-06, PUBLIC-UX-POLISH-2026-12-09, DROPI-CRON-META-2026-12-09, PRIVACY-SCHEMA-2026-12-09, RETENTION-LOG-SWEPT-AT-2026-12-09, TRIB-E2E-2026-12-09, PRIVACY-REFERENCE-UNIQUE-2026-12-10, TRIB-REFUND-LINE-TAX-2026-12-11, AVE-AUTH-DUAL-2026-12-11, 99ENVIOS-B2B-SUBCLIENTS-2026-12-12, FEED-COMMISSION-AUDIT-2026-12-12, COMMISSION-UNIQUE-DEDUP-2026-12-13, FEED-XML-CDATA-001, SHOPPING-FEED-SHIPPING-001, SHOPPING-FEED-ROUTE-001, CICLO-PAGOS-001)
+**Commits:** `main`/GitHub `main` y SiteGround en `dd6159bb` (cierre documental de feeds) más el hardening financiero CICLO-PAGOS-001. El intento histórico `495f246a` falló con el índice funcional y fue sustituido por la columna generada.
 **Audits completed:** 40+ ciclos históricos; lote financiero y backlog DR2 revisados en dos pasadas independientes.
+
+---
+
+## 0.53. CICLO-PAGOS-001 — Auditoría y hardening E2E de cobros, reembolsos y payouts
+
+**Scope:** auditoría del change set financiero en vuelo (sin commitear) — Stripe/Addi/OpenPay (APIs, webhooks, gateways), wallet, order-split, payout-scheduler, refund-reversal, consumer-protection y order-paid-listener — con loop Auditoría → Fix → Re-auditoría y segunda pasada obligatoria por módulos financieros.
+
+### Hallazgos y correcciones
+
+- **PAY-001 (P0, tag `MONEY-E2E-REFUND-CANCEL-NEG-001`):** en reversión de reembolsos, el débito dentro de cancel-hold lanzaba "Saldo insuficiente" cuando el balance tenía deuda previa (clawbacks de referido/disputas) → rollback completo → el clawback de fallback revirtió el dinero PERO dejaba el hold `'held'`; el cron `release_eligible_holds` (solo `status='held'`) lo liberaba después = doble pago al vendor. Fix: débito con `allow_negative_balance=true` (neto cero con su release propio) + congelación de todos los holds activos tras clawback de fallback exitoso (`frozen` + `REFUND_RECONCILE_REQUIRED`), con replay idempotente para holds ya congelados.
+- **PAY-002 (P1):** 4 `var_dump()` de debug (`LTMS_REFUND_DEBUG`) eliminados del código financiero de producción.
+- **PAY-003 (P2):** `update_holds_after_cancel(): int` retornaba `false` (TypeError bajo strict_types); ahora retorna `0`.
+- **PAY-004 (P2):** bloque sobre-indentado en `handle_payment_intent_succeeded` reindentado (solo whitespace).
+- **Regresión del change set en vuelo:** `RediReversalTest` (7 tests) fallaba porque la lectura de holds migró de `get_row` a `get_active_holds` (`get_results`) y el mock no lo implementaba; el cancel-hold ReDi degradaba a clawback solo en el harness. Patch del mock; en producción el comportamiento nunca estuvo roto.
+- **Verificado sin hallazgos:** corrección de unidades COP en Stripe (el código anterior cobraba 100× menos; PIs antiguos quedan en `mismatch` fail-safe), dedup crash-safe de webhooks, anti-doble-cargo OpenPay, verificación server-side Addi, identidad de wallet en payouts (columnas `wallet_id`/`currency`/`transaction_id` ya existentes en esquema), `ltms_payout_completed` con neto (contrato ya esperado por Alegra) y protocolo v2 del order-paid listener.
+
+### Verificación
+
+- Regresión nueva `RefundReversalTest::test_fallback_clawback_freezes_active_holds_for_reconciliation` con fidelidad InnoDB en el mock (undo de inserts al ROLLBACK, opt-in). El test `test_cumulative_thirds_close_wallet_and_referral_remainders` del change set pasó de rojo a verde con PAY-001a.
+- Foco pagos (16 clases): **688 tests / 1,460 assertions — OK**. `RefundReversalTest` **39 / 39**. `RediReversalTest` **7 / 7**.
+- Suite completa local: **6,027 tests / 14,480 assertions / 3 skipped — OK** en 4:15.
+- `php -l` limpio en todos los archivos tocados. Nota operativa: `phpunit.bat` pierde comillas con `|` en `--filter` bajo PowerShell; usar `php vendor\phpunit\phpunit\phpunit` directamente.
+
+### Pendientes
+
+- Rotación de contraseña SSH y PAT de GitHub (heredado, acción del owner).
+- 99Envíos bloqueado hasta credenciales/permisos reales y piloto controlado.
+- Triage de errores históricos de `php_errorlog` (Dropi `set_meta`, retención/duplicados, migrations antiguas) sigue sin tarea dedicada.
 
 ---
 

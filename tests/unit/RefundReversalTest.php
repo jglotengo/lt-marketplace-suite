@@ -41,6 +41,9 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 	public ?object $hold_row;
 	public ?object $commission_row;
 	public ?int $existing_tx_id;
+	public ?array $existing_references = null;
+	public ?int $current_referral_tx_id = null;
+	public array $other_hold_rows = [];
 	public array $referral_rows = [];
 	public ?array $commission_adjustment_rows = [];
 	public int $dedup_after = 0;
@@ -49,6 +52,9 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 	public int $existing_on_rollback = 0;
 	public bool $fail_hold_update_once = false;
 	public bool $fail_commission_insert_once = false;
+	/** MONEY-E2E-REFUND-CANCEL-NEG-001: deshacer inserts de tx al ROLLBACK (fidelidad InnoDB). */
+	public bool $undo_tx_inserts_on_rollback = false;
+	public int $tx_inserts_checkpoint = 0;
 	private object $original_wpdb;
 
 	protected function setUp(): void {
@@ -80,6 +86,8 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 		$this->existing_on_rollback = 0;
 		$this->fail_hold_update_once = false;
 		$this->fail_commission_insert_once = false;
+		$this->undo_tx_inserts_on_rollback = false;
+		$this->tx_inserts_checkpoint = 0;
 
 		$this->original_wpdb = $GLOBALS['wpdb'];
 
@@ -108,13 +116,49 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 			}
 			public function query( $sql ) {
 				$this->test->queries[] = $sql;
-				if ( $sql === 'ROLLBACK' && $this->test->existing_on_rollback > 0 ) {
-					$this->test->existing_tx_id = $this->test->existing_on_rollback;
+				if ( is_string( $sql ) && str_contains( $sql, 'START TRANSACTION' ) ) {
+					$this->test->tx_inserts_checkpoint = count( $this->test->inserts );
+				}
+				if ( $sql === 'ROLLBACK' ) {
+					// MONEY-E2E-REFUND-CANCEL-NEG-001: en InnoDB un ROLLBACK elimina
+					// los INSERT de la transacción. Opt-in para no alterar tests que
+					// modelan al worker ganador concurrente.
+					if ( $this->test->undo_tx_inserts_on_rollback ) {
+						array_splice( $this->test->inserts, $this->test->tx_inserts_checkpoint );
+					}
+					if ( $this->test->existing_on_rollback > 0 ) {
+						$this->test->existing_tx_id = $this->test->existing_on_rollback;
+					}
 				}
 				return true;
 			}
 			public function get_var( $sql ) {
 				$this->test->queries[] = $sql;
+				if ( is_string( $sql ) && str_contains( $sql, 'SUM(amount)' ) && str_contains( $sql, 'lt_wallet_transactions' ) ) {
+					$excluded_refund_id = preg_match( '/!= (\d+)/', $sql, $matches ) ? (int) $matches[1] : 0;
+					$sum = 0.0;
+					foreach ( $this->test->inserts as $insert ) {
+						$data = $insert['data'];
+						if ( ( $data['type'] ?? '' ) !== 'debit' ) {
+							continue;
+						}
+						$metadata = json_decode( (string) ( $data['metadata'] ?? '{}' ), true );
+						if ( ( $metadata['type'] ?? '' ) !== 'refund_reversal' || (int) ( $metadata['refund_id'] ?? 0 ) === $excluded_refund_id ) {
+							continue;
+						}
+						if ( preg_match( '/vendor_id = (\d+)/', $sql, $vendor_matches ) && (int) ( $data['vendor_id'] ?? 0 ) !== (int) $vendor_matches[1] ) {
+							continue;
+						}
+						if ( str_contains( $sql, 'IS NULL' ) && isset( $metadata['referral_tx_id'] ) ) {
+							continue;
+						}
+						if ( ! str_contains( $sql, 'IS NULL' ) && $this->test->current_referral_tx_id !== null && (int) ( $metadata['referral_tx_id'] ?? 0 ) !== $this->test->current_referral_tx_id ) {
+							continue;
+						}
+					$sum += (float) ( $data['amount'] ?? 0.0 );
+					}
+					return $sum;
+				}
 				if ( is_string( $sql ) && str_contains( $sql, 'GET_LOCK' ) ) {
 					return $this->test->lock_result;
 				}
@@ -129,6 +173,13 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 					}
 				}
 				if ( is_string( $sql ) && str_contains( $sql, 'reference' ) && str_contains( $sql, 'lt_wallet_transactions' ) ) {
+					if ( $this->test->existing_references !== null ) {
+						$wants_debit = str_contains( $sql, 'refund_debit_' ) || str_contains( $sql, 'refund_clawback_' );
+						if ( $wants_debit && substr_count( $sql, 'refund_' ) < 3 ) {
+							return null;
+						}
+						return $this->test->existing_tx_id;
+					}
 					if ( $this->test->dedup_after > 0 ) {
 						$this->test->dedup_probe++;
 						if ( $this->test->dedup_probe < $this->test->dedup_after ) {
@@ -189,7 +240,17 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 			}
 			public function get_results( $sql, $o = OBJECT ) {
 				$this->test->queries[] = $sql;
+				if ( is_string( $sql ) && str_contains( $sql, 'lt_wallet_holds' ) ) {
+					$active = $this->test->hold_row && in_array( $this->test->hold_row->status ?? 'held', [ 'held', 'frozen' ], true );
+					return $active ? array_merge( [ $this->test->hold_row ], $this->test->other_hold_rows ) : $this->test->other_hold_rows;
+				}
 				if ( is_string( $sql ) && str_contains( $sql, 'lt_wallet_transactions' ) && str_contains( $sql, 'referral' ) ) {
+					if ( ! str_contains( $sql, 'referral_commission' ) ) {
+						return array_values( array_filter(
+							$this->test->referral_rows,
+							static fn( object $row ): bool => ( $row->type ?? 'referral' ) === 'referral'
+						) );
+					}
 					return $this->test->referral_rows;
 				}
 				if ( is_string( $sql ) && str_contains( $sql, 'lt_commissions' ) && str_contains( $sql, 'refund_adjustment' ) ) {
@@ -224,9 +285,13 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 						}
 					}
 				}
-				if ( is_string( $t ) && str_contains( $t, 'lt_wallet_holds' ) && is_object( $this->test->hold_row ) ) {
-					foreach ( $d as $k => $v ) {
-						$this->test->hold_row->$k = $v;
+				if ( is_string( $t ) && str_contains( $t, 'lt_wallet_holds' ) ) {
+					foreach ( array_merge( [ $this->test->hold_row ], $this->test->other_hold_rows ) as $hold ) {
+						if ( is_object( $hold ) && (int) $hold->id === (int) ( $w['id'] ?? 0 ) ) {
+							foreach ( $d as $k => $v ) {
+								$hold->$k = $v;
+							}
+						}
 					}
 				}
 				if ( is_string( $t ) && str_contains( $t, 'lt_commissions' ) && is_array( $this->test->commission_adjustment_rows ) ) {
@@ -273,12 +338,15 @@ class RefundReversalTest extends LTMS_Unit_Test_Case {
 
 	// ── Helpers ──────────────────────────────────────────────────────────
 
-	private function make_order( int $id, array $meta, float $total, array $items = [] ): object {
-		return new class( $id, $meta, $total, $items ) {
+	private function make_order( int $id, array $meta, float $total, array $items = [], string $currency = 'COP' ): object {
+		return new class( $id, $meta, $total, $items, $currency ) {
 			public array $updated_meta = [];
 			public float $refunded     = 0.0;
 			public array $refund_rows  = [];
-			public function __construct( private int $id, private array $meta, private float $total, private array $items ) {}
+			public function __construct( private int $id, private array $meta, private float $total, private array $items, private string $currency ) {}
+			public function get_currency(): string {
+				return $this->currency;
+			}
 			public function get_id(): int {
 				return $this->id;
 			}
@@ -466,6 +534,47 @@ $order->refunded = 100.0; // el hook dispara post-persistencia del refund comple
 		$this->assertContains( 'refund_clawback_r56_v7', $refs );
 	}
 
+	public function test_clawback_uses_order_currency_not_active_config(): void {
+		$order  = $this->make_order( 100, [ '_ltms_vendor_id' => 7, '_ltms_vendor_net' => 80.0 ], 100.0, [], 'USD' );
+		$refund = $this->make_refund( 60, 100.0 );
+		$this->register( $order, $refund );
+		$this->hold_row   = null;
+		$this->wallet_row = [ 'id' => 5, 'vendor_id' => 7, 'balance' => 0.0, 'balance_pending' => 0.0, 'balance_reserved' => 0.0, 'currency' => 'USD', 'is_frozen' => 0, 'total_earned' => 80.0, 'total_withdrawn' => 80.0 ];
+		$order->refunded = 100.0;
+
+		\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 60 );
+
+		$txs = $this->tx_inserts();
+		$this->assertNotEmpty( $txs );
+		$this->assertSame( 'USD', $txs[0]['data']['currency'] );
+	}
+
+	public function test_referral_clawback_uses_original_transaction_currency(): void {
+		$this->wallet_row = [ 'id' => 5, 'vendor_id' => 7, 'balance' => 0.0, 'balance_pending' => 0.0, 'balance_reserved' => 0.0, 'currency' => 'USD', 'is_frozen' => 0, 'total_earned' => 10.0, 'total_withdrawn' => 10.0 ];
+		$this->referral_rows = [ (object) [ 'id' => 99, 'vendor_id' => 7, 'amount' => 10.0, 'currency' => 'USD' ] ];
+
+		$total = \LTMS_Business_Refund_Reversal::reverse_referral_credits( 100, 61, 1.0 );
+
+		$this->assertSame( 10.0, $total );
+		$txs = $this->tx_inserts();
+		$this->assertNotEmpty( $txs );
+		$this->assertSame( 'USD', $txs[0]['data']['currency'] );
+	}
+
+	public function test_coupon_referral_commission_is_reversed(): void {
+		$this->wallet_row = [ 'id' => 5, 'vendor_id' => 7, 'balance' => 0.0, 'balance_pending' => 0.0, 'balance_reserved' => 0.0, 'currency' => 'COP', 'is_frozen' => 0, 'total_earned' => 10.0, 'total_withdrawn' => 10.0 ];
+		$this->referral_rows = [ (object) [ 'id' => 100, 'vendor_id' => 7, 'amount' => 10.0, 'currency' => 'COP', 'type' => 'referral_commission' ] ];
+
+		$total = \LTMS_Business_Refund_Reversal::reverse_referral_credits( 100, 62, 1.0 );
+
+		$this->assertSame( 10.0, $total );
+		$referral_queries = array_filter(
+			$this->queries,
+			static fn( $query ): bool => is_string( $query ) && str_contains( $query, 'referral_commission' )
+		);
+		$this->assertNotEmpty( $referral_queries );
+	}
+
 	// ── 3. Tope de clawback ──────────────────────────────────────────────
 
 	public function test_clawback_respects_configured_floor(): void {
@@ -523,6 +632,67 @@ $order->refunded = 100.0; // el hook dispara post-persistencia del refund comple
 			static fn( $q ) => is_string( $q ) && str_contains( $q, "status = 'reversed'" )
 		);
 		$this->assertEmpty( $reversal_queries, 'Parcial: filas de comisión sin revertir (fase 2).' );
+	}
+
+	public function test_itemized_legacy_split_without_gross_uses_global_ratio(): void {
+		$original = $this->make_line( 10, 100.0, 0.0, 501, 501 );
+		$refunded = $this->make_line( 10, -50.0, 0.0, 601, 501 );
+		$order = $this->make_order(
+			100,
+			[ '_ltms_vendor_split_breakdown' => [ 7 => [ 'vendor_net' => 80.0 ] ] ],
+			100.0,
+			[ $original ]
+		);
+		$refund = $this->make_refund( 91, 50.0, [ $refunded ] );
+		$this->register( $order, $refund );
+		$this->hold_row = null;
+		$this->wallet_row = [ 'id' => 5, 'vendor_id' => 7, 'balance' => 0.0, 'balance_pending' => 0.0, 'balance_reserved' => 0.0, 'currency' => 'COP', 'is_frozen' => 0, 'total_earned' => 80.0, 'total_withdrawn' => 0.0 ];
+		\Brain\Monkey\Functions\when( 'get_post_meta' )->justReturn( 7 );
+		\Brain\Monkey\Functions\when( 'get_post_field' )->justReturn( 0 );
+
+		\LTMS_Business_Refund_Reversal::on_order_refunded( 100, 91 );
+
+		$txs = $this->tx_inserts();
+		$this->assertNotEmpty( $txs );
+		$this->assertEqualsWithDelta( 40.0, (float) $txs[0]['data']['amount'], 0.01 );
+		$adjustments = $this->adjustment_inserts();
+		$this->assertNotEmpty( $adjustments );
+		$this->assertSame( -50.0, $adjustments[0]['data']['gross_amount'] );
+		$this->assertSame( -40.0, $adjustments[0]['data']['vendor_amount'] );
+	}
+
+	public function test_cumulative_thirds_close_wallet_and_referral_remainders(): void {
+		$order = $this->make_order( 100, [ '_ltms_vendor_id' => 7, '_ltms_vendor_net' => 80.0 ], 100.0 );
+		$this->register( $order, $this->make_refund( 70, 33.33 ) );
+		$this->hold_row = (object) [ 'id' => 9, 'amount' => 80.0, 'status' => 'held', 'reason' => 'consumer_protection' ];
+		$this->wallet_row = [ 'id' => 5, 'vendor_id' => 7, 'balance' => 0.0, 'balance_pending' => 80.0, 'balance_reserved' => 0.0, 'currency' => 'COP', 'is_frozen' => 0, 'total_earned' => 80.0, 'total_withdrawn' => 0.0 ];
+		$this->referral_rows = [ (object) [ 'id' => 100, 'vendor_id' => 7, 'amount' => 10.0, 'currency' => 'COP', 'type' => 'referral' ] ];
+		$this->current_referral_tx_id = 100;
+
+		foreach ( [ 70 => 33.33, 71 => 33.33, 72 => 33.34 ] as $refund_id => $amount ) {
+			$refund = $this->make_refund( (int) $refund_id, (float) $amount );
+			$this->register( $order, $refund );
+			$order->refund_rows[] = $refund;
+			$order->refunded = (float) array_sum( array_map( static fn( $r ): float => abs( (float) $r->get_amount() ), $order->refund_rows ) );
+			\LTMS_Business_Refund_Reversal::on_order_refunded( 100, (int) $refund_id );
+		}
+
+		$vendor_debits = array_values( array_filter(
+			$this->tx_inserts(),
+			static fn( array $tx ): bool => ( $tx['data']['type'] ?? '' ) === 'debit'
+				&& empty( json_decode( (string) ( $tx['data']['metadata'] ?? '{}' ), true )['referral_tx_id'] )
+		) );
+		$vendor_total = array_sum( array_map( static fn( array $tx ): float => (float) $tx['data']['amount'], $vendor_debits ) );
+		$referral_debits = array_values( array_filter(
+			$this->tx_inserts(),
+			static fn( array $tx ): bool => ( $tx['data']['type'] ?? '' ) === 'debit'
+				&& ! empty( json_decode( (string) ( $tx['data']['metadata'] ?? '{}' ), true )['referral_tx_id'] )
+		) );
+		$referral_total = array_sum( array_map( static fn( array $tx ): float => (float) $tx['data']['amount'], $referral_debits ) );
+
+		$this->assertEqualsWithDelta( 80.0, $vendor_total, 0.001, 'Los tercios no pueden dejar un centavo sin revertir: ' . implode( ',', array_map( static fn( array $tx ): float => (float) $tx['data']['amount'], $vendor_debits ) ) );
+		$this->assertEqualsWithDelta( 10.0, $referral_total, 0.001, 'El referido también cierra su remanente.' );
+		$this->assertSame( 'cancelled', $this->hold_row->status, var_export( $this->hold_updates(), true ) );
 	}
 
 	public function test_itemized_multivendor_refund_only_reverses_affected_vendor(): void {
@@ -863,6 +1033,40 @@ $order->refunded = 100.0; // el hook dispara post-persistencia del refund comple
 
 	// ── 5b. Re-disparo parcial y parciales concurrentes ──────────────────
 
+	public function test_refund_cancels_all_active_holds_for_vendor_order(): void {
+		$this->hold_row = (object) [ 'id' => 9, 'amount' => 30.0, 'status' => 'held', 'reason' => 'consumer_protection' ];
+		$this->other_hold_rows = [ (object) [ 'id' => 10, 'amount' => 50.0, 'status' => 'held', 'reason' => 'consumer_protection' ] ];
+		$this->wallet_row = [ 'id' => 5, 'vendor_id' => 7, 'balance' => 0.0, 'balance_pending' => 80.0, 'balance_reserved' => 0.0, 'currency' => 'COP', 'is_frozen' => 0, 'total_earned' => 80.0, 'total_withdrawn' => 0.0 ];
+
+		$result = \LTMS_Business_Refund_Reversal::reverse_wallet_for_vendor( 7, 100, 55, 80.0 );
+
+		$this->assertTrue( $result );
+		$this->assertSame( 'cancelled', $this->hold_row->status );
+		$this->assertSame( 'cancelled', $this->other_hold_rows[0]->status );
+		$types = array_map(
+			static fn( array $tx ): string => (string) ( $tx['data']['type'] ?? '' ),
+			$this->tx_inserts()
+		);
+		$this->assertContains( 'release', $types );
+		$this->assertContains( 'debit', $types );
+	}
+
+	public function test_release_only_is_completed_with_debit_not_second_release(): void {
+		$this->existing_tx_id = 55;
+		$this->existing_references = [ 'refund_release_r55_v7' ];
+		$this->hold_row = (object) [ 'id' => 9, 'amount' => 80.0, 'status' => 'held', 'reason' => 'refund_reconciled' ];
+		$this->wallet_row = [ 'id' => 5, 'vendor_id' => 7, 'balance' => 80.0, 'balance_pending' => 0.0, 'balance_reserved' => 0.0, 'currency' => 'COP', 'is_frozen' => 0, 'total_earned' => 80.0, 'total_withdrawn' => 0.0 ];
+
+		$result = \LTMS_Business_Refund_Reversal::reverse_wallet_for_vendor( 7, 100, 55, 80.0 );
+
+		$this->assertTrue( $result );
+		$types = array_column( $this->tx_inserts(), 'data' );
+		$types = array_map( static fn( array $data ): string => (string) ( $data['type'] ?? '' ), $types );
+		$this->assertContains( 'debit', $types );
+		$this->assertNotContains( 'release', $types, 'release-only no debe liberar dos veces.' );
+		$this->assertSame( 'cancelled', $this->hold_row->status );
+	}
+
 	public function test_same_partial_refund_replay_does_not_reduce_or_cancel_hold_twice(): void {
 		$this->hold_row = (object) [ 'id' => 9, 'amount' => 80.0, 'status' => 'held' ];
 
@@ -931,6 +1135,29 @@ $order->refunded = 100.0; // el hook dispara post-persistencia del refund comple
 		$references = array_column( $this->tx_inserts(), 'data' );
 		$this->assertCount( 2, $references, 'No debe añadirse un clawback después del release+debit del ganador.' );
 		$this->assertStringNotContainsString( 'refund_clawback_', implode( '|', array_column( $references, 'reference' ) ) );
+	}
+
+	public function test_fallback_clawback_freezes_active_holds_for_reconciliation(): void {
+		// MONEY-E2E-REFUND-CANCEL-NEG-001: cancel-hold falla (update de hold),
+		// rollback limpio (sin worker ganador) → el clawback de fallback revierte
+		// el dinero y el hold activo queda CONGELADO. El cron release_eligible_holds
+		// solo procesa status='held': sin el freeze liberaría el hold y pagaría dos veces.
+		$order  = $this->make_order( 100, [ '_ltms_vendor_id' => 7, '_ltms_vendor_net' => 80.0 ], 100.0 );
+		$refund = $this->make_refund( 58, 80.0 );
+		$this->register( $order, $refund );
+		$this->hold_row = (object) [ 'id' => 9, 'amount' => 80.0, 'status' => 'held', 'reason' => 'consumer_protection' ];
+		$this->fail_hold_update_once = true;
+		$this->undo_tx_inserts_on_rollback = true;
+
+		$this->assertTrue( \LTMS_Business_Refund_Reversal::reverse_wallet_for_vendor( 7, 100, 58, 80.0 ) );
+
+		$refs = array_map(
+			static fn( array $insert ): string => (string) ( $insert['data']['reference'] ?? '' ),
+			$this->tx_inserts()
+		);
+		$this->assertContains( 'refund_clawback_r58_v7', $refs, 'El clawback de fallback debe ejecutarse tras el rollback limpio.' );
+		$this->assertSame( 'frozen', $this->hold_row->status, 'El hold debe congelarse: el cron no puede liberar dinero ya revertido.' );
+		$this->assertSame( 'REFUND_RECONCILE_REQUIRED', $this->hold_row->freeze_reason );
 	}
 
 	public function test_reversal_acquires_and_releases_vendor_order_lock(): void {

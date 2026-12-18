@@ -107,10 +107,9 @@ class LTMS_Stripe_Webhook_Handler {
         }
 
         // API-BUG-11 FIX: event_id idempotency. Stripe may deliver the same event
-        // 2-3 times (especially on 30s timeout). Without dedup, payment_complete()
-        // could fire multiple times. The transient marks the event as "seen" for 1h.
-        // API-BUG-18 FIX: return 200 immediately if the event was already processed,
-        // so Stripe stops retrying. (Full async migration is a documented follow-up.)
+        // 2-3 times. El transient se escribe SOLO tras procesar con éxito: un crash
+        // antes/durante dispatch no puede convertir el retry en un falso 200.
+        // API-BUG-18 FIX: return 200 immediately if the event was already processed.
         $event_id = $event->id ?? ( $event->type ?? 'unknown' ) . '_' . md5( $body );
         $seen_key = 'ltms_wh_seen_stripe_' . md5( $event_id );
         if ( get_transient( $seen_key ) ) {
@@ -121,8 +120,6 @@ class LTMS_Stripe_Webhook_Handler {
             );
             return new WP_REST_Response( [ 'message' => 'Already processed' ], 200 );
         }
-        set_transient( $seen_key, 1, HOUR_IN_SECONDS );
-
         $event_type = $event->type ?? 'unknown';
         $event_data = $event->data->object ?? null;
 
@@ -133,8 +130,10 @@ class LTMS_Stripe_Webhook_Handler {
         try {
             self::dispatch_event( $event_type, $event_data );
 
-            // Marcar log como procesado.
+            // Marcar log y dedup SOLO tras procesar. Si PHP muere antes, el
+            // reintento no encuentra un falso "Already processed" (MONEY-E2E).
             self::update_webhook_log( $log_id, 'processed' );
+            set_transient( $seen_key, 1, HOUR_IN_SECONDS );
 
         } catch ( \Throwable $e ) {
             LTMS_Core_Logger::error(
@@ -227,34 +226,56 @@ class LTMS_Stripe_Webhook_Handler {
 
         $order = self::find_order_by_payment_intent( $pi_id );
         if ( ! $order ) {
-            LTMS_Core_Logger::warning(
+            $order = self::recover_order_from_intent_metadata( $intent, $pi_id );
+        }
+        if ( ! $order ) {
+            LTMS_Core_Logger::critical(
                 'STRIPE_WEBHOOK_ORDER_NOT_FOUND',
-                sprintf( 'No se encontró pedido para PaymentIntent %s (succeeded).', $pi_id )
+                sprintf( 'No se encontró pedido para PaymentIntent %s (succeeded); se requiere retry.', $pi_id ),
+                [ 'payment_intent' => $pi_id ]
+            );
+            throw new \RuntimeException( 'STRIPE_WEBHOOK_ORDER_NOT_FOUND: order lookup requires retry.' );
+        }
+
+        $amount_raw = is_array( $intent ) ? ( $intent['amount_received'] ?? null ) : ( $intent->amount_received ?? null );
+        $currency   = is_array( $intent ) ? ( $intent['currency'] ?? null ) : ( $intent->currency ?? null );
+        $capture_result = LTMS_Utils::finalize_stripe_capture( $order, $pi_id, $amount_raw, $currency );
+
+        if ( 'mismatch' === $capture_result ) {
+            LTMS_Core_Logger::error(
+                'STRIPE_PAYMENT_AMOUNT_MISMATCH',
+                sprintf( 'Pedido #%d no marcado pagado: PaymentIntent %s no coincide en monto, moneda o identidad.', $order->get_id(), $pi_id ),
+                [
+                    'order_id' => $order->get_id(),
+                    'payment_intent' => $pi_id,
+                    'amount_received_minor_units' => is_scalar( $amount_raw ) ? (string) $amount_raw : null,
+                    'currency' => is_scalar( $currency ) ? (string) $currency : null,
+                ]
+            );
+            $order->add_order_note(
+                __( 'Pago NO confirmado por Stripe webhook: el monto o la moneda del PaymentIntent no coincide con el pedido. Requiere conciliación manual.', 'ltms' )
             );
             return;
         }
-
-        if ( ! $order->is_paid() ) {
-            // AUDIT-GATEWAY-STRIPE-002 (Ciclo 1.4 P0-3): respetar el flag meta
-            // _ltms_stripe_payment_captured escrito por process_payment() cuando
-            // el PI se confirmó sincrónicamente (sin 3DS). Si process_payment ya
-            // llamó payment_complete(), este webhook solo registra log de confirmación.
-            $already_captured = $order->get_meta( '_ltms_stripe_payment_captured', true );
-            if ( 'yes' === $already_captured ) {
-                LTMS_Core_Logger::info(
-                    'STRIPE_WEBHOOK_ALREADY_CAPTURED',
-                    sprintf( 'Pedido #%d ya capturado por process_payment. PI: %s', $order->get_id(), $pi_id )
-                );
-            } else {
-                $order->payment_complete( $pi_id );
-                $order->add_order_note(
-                    sprintf(
-                        /* translators: %s: PaymentIntent ID */
-                        __( 'Pago confirmado por Stripe webhook. PaymentIntent: %s', 'ltms' ),
-                        $pi_id
-                    )
-                );
-            }
+        if ( 'terminal' === $capture_result ) {
+            LTMS_Core_Logger::critical(
+                'STRIPE_PAYMENT_TERMINAL_REPLAY',
+                sprintf( 'Pedido #%d: succeeded histórico ignorado por estado reembolsado/cancelado. PI: %s', $order->get_id(), $pi_id ),
+                [ 'order_id' => $order->get_id(), 'payment_intent' => $pi_id ]
+            );
+            return;
+        }
+        if ( 'retry' === $capture_result ) {
+            throw new \RuntimeException( 'STRIPE_CAPTURE_FINALIZATION_PENDING: payment completion requires retry.' );
+        }
+        if ( 'completed' === $capture_result ) {
+            $order->add_order_note(
+                sprintf(
+                    /* translators: %s: PaymentIntent ID */
+                    __( 'Pago confirmado por Stripe webhook. PaymentIntent: %s', 'ltms' ),
+                    $pi_id
+                )
+            );
         }
 
         LTMS_Core_Logger::info(
@@ -285,8 +306,11 @@ class LTMS_Stripe_Webhook_Handler {
             return;
         }
 
-        $order->update_status(
-            'failed',
+        // MONEY-E2E-STRIPE-FAILED-001: revalidar bajo el mismo lock que la
+        // captura para que un fallo viejo no pise un pago concurrente.
+        $failure_result = LTMS_Utils::fail_stripe_payment(
+            $order,
+            $pi_id,
             sprintf(
                 /* translators: 1: PaymentIntent ID, 2: failure message */
                 __( 'Pago fallido en Stripe. PI: %1$s | Motivo: %2$s', 'ltms' ),
@@ -294,6 +318,19 @@ class LTMS_Stripe_Webhook_Handler {
                 $failure_message
             )
         );
+        if ( 'retry' === $failure_result ) {
+            throw new \RuntimeException( 'STRIPE_PAYMENT_FAILURE_PENDING: status transition requires retry.' );
+        }
+        if ( 'already_paid' === $failure_result ) {
+            LTMS_Core_Logger::warning(
+                'STRIPE_PAYMENT_FAILED_IGNORED',
+                sprintf( 'Fallo tardío ignorado para pedido #%d: ya no requiere pago (status=%s).', $order->get_id(), $order->get_status() )
+            );
+            $order->add_order_note(
+                __( 'Webhook Stripe: payment_intent.payment_failed ignorado porque el pedido ya no requiere pago.', 'ltms' )
+            );
+            return;
+        }
 
         LTMS_Core_Logger::warning(
             'STRIPE_PAYMENT_FAILED',
@@ -323,9 +360,8 @@ class LTMS_Stripe_Webhook_Handler {
         }
 
         // Convertir de unidad mínima Stripe a moneda local.
-        $display_amount = strtoupper( $currency ) === 'COP'
-            ? (int) $amount
-            : round( $amount / 100, 2 );
+        // MONEY-E2E-STRIPE-COP-001: las notas usan la misma unidad que el cargo.
+        $display_amount = LTMS_Utils::amount_from_stripe_units( $amount, (string) $currency );
 
         $order->add_order_note(
             sprintf(
@@ -479,9 +515,8 @@ class LTMS_Stripe_Webhook_Handler {
             return;
         }
 
-        $display_amount = strtoupper( $currency ) === 'COP'
-            ? (int) $amount
-            : round( $amount / 100, 2 );
+        // MONEY-E2E-STRIPE-COP-001: las notas usan la misma unidad que el cargo.
+        $display_amount = LTMS_Utils::amount_from_stripe_units( $amount, (string) $currency );
 
         $order->add_order_note(
             sprintf(
@@ -498,6 +533,42 @@ class LTMS_Stripe_Webhook_Handler {
             'STRIPE_TRANSFER_CREATED',
             sprintf( 'Transfer %s creado para pedido #%d.', $transfer_id, $order->get_id() )
         );
+    }
+
+    /**
+     * Recupera el vínculo PI→orden si el proceso murió tras confirmar el cobro
+     * pero antes de guardar el meta. La metadata firmada por Stripe es la fuente.
+     */
+    private static function recover_order_from_intent_metadata( mixed $intent, string $pi_id ): ?WC_Order {
+        $metadata = is_array( $intent ) ? ( $intent['metadata'] ?? [] ) : ( $intent->metadata ?? null );
+        $order_id = is_array( $metadata ) ? (int) ( $metadata['order_id'] ?? 0 ) : (int) ( $metadata->order_id ?? 0 );
+        if ( $order_id <= 0 ) {
+            return null;
+        }
+
+        $order = wc_get_order( $order_id );
+        if ( ! $order instanceof WC_Order ) {
+            return null;
+        }
+
+        $expected_key = is_array( $metadata ) ? (string) ( $metadata['order_key'] ?? '' ) : (string) ( $metadata->order_key ?? '' );
+        if ( $expected_key === '' || ! is_callable( [ $order, 'get_order_key' ] ) || ! hash_equals( $expected_key, (string) $order->get_order_key() ) ) {
+            LTMS_Core_Logger::critical(
+                'STRIPE_METADATA_ORDER_KEY_MISMATCH',
+                sprintf( 'PaymentIntent %s rechazado: order_key no coincide con pedido #%d.', $pi_id, $order_id ),
+                [ 'order_id' => $order_id, 'payment_intent' => $pi_id ]
+            );
+            return null;
+        }
+
+        $order->update_meta_data( '_ltms_stripe_payment_intent_id', $pi_id );
+        $order->save();
+        LTMS_Core_Logger::warning(
+            'STRIPE_ORDER_LINK_RECOVERED',
+            sprintf( 'Vínculo PaymentIntent %s recuperado desde metadata para pedido #%d.', $pi_id, $order_id ),
+            [ 'order_id' => $order_id, 'payment_intent' => $pi_id ]
+        );
+        return $order;
     }
 
     /**

@@ -87,22 +87,25 @@ class LTMS_Business_Consumer_Protection {
      * @param int   $order_id   ID del pedido asociado.
      * @return bool
      */
-    public static function hold_commission( int $vendor_id, float $amount, int $order_id ): bool {
+    public static function hold_commission( int $vendor_id, float $amount, int $order_id, string $currency = '' ): bool {
         if ( class_exists( 'LTMS_Business_Wallet' ) ) {
             LTMS_Business_Wallet::prepare_transaction();
         }
-        return self::hold_commission_internal( $vendor_id, $amount, $order_id, false );
+        return self::hold_commission_internal( $vendor_id, $amount, $order_id, false, $currency );
     }
 
     /**
      * DR2-P0-05: variante para Order_Split. No abre/cierra transacciones ni
      * compensa por fuera; propaga errores para que el caller revierta TODO.
      */
-    public static function hold_commission_within_transaction( int $vendor_id, float $amount, int $order_id ): bool {
-        return self::hold_commission_internal( $vendor_id, $amount, $order_id, true );
+    public static function hold_commission_within_transaction( int $vendor_id, float $amount, int $order_id, string $currency = '' ): bool {
+        return self::hold_commission_internal( $vendor_id, $amount, $order_id, true, $currency );
     }
 
-    private static function hold_commission_internal( int $vendor_id, float $amount, int $order_id, bool $managed_externally ): bool {
+    private static function hold_commission_internal( int $vendor_id, float $amount, int $order_id, bool $managed_externally, string $currency = '' ): bool {
+        if ( $currency === '' ) {
+            $currency = (string) LTMS_Core_Config::get_currency();
+        }
         // P2 FIX: validate amount — NaN passes <= 0.0 check, negative credits
         // negative balances. is_finite() rejects NaN and INF.
         if ( ! is_finite( $amount ) || $amount <= 0.0 ) {
@@ -306,7 +309,7 @@ class LTMS_Business_Consumer_Protection {
                             sprintf( 'Comision pedido #%d - en retencion (proteccion al consumidor)', $order_id ),
                             [ 'type' => 'commission', 'order_id' => $order_id, 'held_until' => $release_at ],
                             $order_id,
-                            '',
+                            $currency,
                             $credit_idem_key
                         );
                     } catch ( \Throwable $credit_e ) {
@@ -322,7 +325,7 @@ class LTMS_Business_Consumer_Protection {
                             sprintf( 'Retencion Ley 1480 - pedido #%d, libera: %s', $order_id, $release_at ),
                             [ 'type' => 'consumer_protection', 'order_id' => $order_id, 'release_at' => $release_at ],
                             0,
-                            '',
+                            $currency,
                             $hold_idem_key
                         );
                     } catch ( \Throwable $hold_e ) {

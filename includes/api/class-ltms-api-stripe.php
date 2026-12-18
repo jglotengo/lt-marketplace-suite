@@ -153,7 +153,7 @@ final class LTMS_Api_Stripe extends LTMS_Abstract_API_Client {
     /**
      * Crea un PaymentIntent en Stripe.
      *
-     * @param float  $amount         Monto en moneda local (COP enteros, MXN con 2 decimales).
+     * @param float  $amount         Monto en moneda local; COP/MXN se convierten a minor units.
      * @param string $currency       Código ISO 4217 en minúsculas ('cop' o 'mxn').
      * @param string $customer_email Email del cliente para el recibo.
      * @param array  $metadata       Metadatos adicionales (ej: order_id, vendor_id).
@@ -306,9 +306,9 @@ final class LTMS_Api_Stripe extends LTMS_Abstract_API_Client {
             }
 
             // AUDIT-API-STRIPE-001 (Ciclo 1.4 P1): antes el currency estaba
-            // hardcodeado a 'cop', rompiendo los reembolsos de pedidos MXN
-            // (Stripe cobra comisión ×100 al interpretar MXN como zero-decimal).
-            // Ahora el caller puede pasar la currency del PI; si no lo hace,
+            // hardcodeado a 'cop' y los reembolsos MXN usaban una conversión
+            // de unidades incorrecta. Ahora el caller puede pasar la currency
+            // del PI; si no lo hace,
             // se usa la currency configurada del país (CO→cop, MX→mxn).
             // No se hace PaymentIntent::retrieve() para preservar el TOCTOU guard.
             if ( '' === $currency ) {
@@ -603,29 +603,15 @@ final class LTMS_Api_Stripe extends LTMS_Abstract_API_Client {
     /**
      * Convierte un monto en moneda local a la unidad mínima que espera Stripe.
      *
-     * COP: Stripe requiere el monto en pesos enteros (0 decimales en Stripe).
-     *      Se pasa el valor tal como viene (redondear a entero).
-     * MXN: Stripe requiere centavos (monto × 100).
+     * MONEY-E2E-STRIPE-COP-001: COP usa dos decimales en cargos Stripe;
+     * centralizar la conversión evita divergencias con refunds/transfers.
      *
      * @param float  $amount   Monto en moneda local.
      * @param string $currency Código ISO 4217 en cualquier capitalización.
      * @return int Monto en la unidad mínima de la moneda para Stripe.
      */
     private function convert_amount_to_stripe_units( float $amount, string $currency ): int {
-        // INTEGRATIONS-AUDIT P1 FIX: guard against NaN/INF. (int)NAN = 0 on
-        // most platforms → silent zero-value PaymentIntent.
-        if ( ! is_finite( $amount ) ) {
-            throw new \InvalidArgumentException( '[stripe] convert_amount: monto no finito.' );
-        }
-        $currency_upper = strtoupper( $currency );
-
-        // COP no tiene sub-unidades en Stripe (zero-decimal currency).
-        if ( $currency_upper === 'COP' ) {
-            return (int) round( $amount );
-        }
-
-        // MXN y otras monedas de 2 decimales → centavos.
-        return (int) round( $amount * 100 );
+        return LTMS_Utils::amount_to_stripe_units( $amount, $currency );
     }
 
     /**

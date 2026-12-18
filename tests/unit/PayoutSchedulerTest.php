@@ -1024,9 +1024,11 @@ class PayoutSchedulerTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
         float   $balance_pending = 0.0,
         bool    $fail_payout_insert = false,
         bool    $fail_gateway_ref_update = false,
-        bool    $fail_next_release = false
+        bool    $fail_next_release = false,
+        int     $is_frozen = 0,
+        string  $currency = 'COP'
     ): object {
-        return new class( $balance, $pending_count, $insert_id, $results, $payout_row, $balance_pending, $fail_payout_insert, $fail_gateway_ref_update, $fail_next_release ) {
+        return new class( $balance, $pending_count, $insert_id, $results, $payout_row, $balance_pending, $fail_payout_insert, $fail_gateway_ref_update, $fail_next_release, $is_frozen, $currency ) {
             public string $prefix     = 'wp_';
             public string $last_error = '';
             public mixed  $last_result = null;
@@ -1043,7 +1045,9 @@ class PayoutSchedulerTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
                 private float   $balance_pending,
                 private bool    $fail_payout_insert,
                 private bool    $fail_gateway_ref_update,
-                private bool    $fail_next_release
+                private bool    $fail_next_release,
+                private int     $is_frozen,
+                private string  $currency
             ) {}
 
             public function get_row( mixed $q = null, string $output = 'OBJECT', int $y = 0 ): mixed {
@@ -1054,8 +1058,8 @@ class PayoutSchedulerTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
                         'balance'           => (string) $this->balance,
                         'balance_pending'   => (string) $this->balance_pending,
                         'balance_reserved'  => '0.00',
-                        'currency'          => 'COP',
-                        'is_frozen'         => 0,
+                        'currency'          => $this->currency,
+                        'is_frozen'         => $this->is_frozen,
                         'total_earned'      => '0.00',
                         'total_withdrawn'   => '0.00',
                         'created_at'        => '2026-01-01 00:00:00',
@@ -1118,6 +1122,171 @@ class PayoutSchedulerTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
             public function esc_like( string $text ): string { return addcslashes( $text, '_%\\' ); }
             public function get_charset_collate(): string { return 'DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'; }
         };
+    }
+
+    public function test_approve_blocks_disbursement_when_wallet_frozen_after_request(): void {
+        LTMS_Core_Config::set( 'ltms_kyc_required_for_payout', 'no' );
+        Functions\when( '__' )->returnArg();
+        Functions\expect( 'wp_mail' )->never();
+        $payout = [
+            'id' => 91, 'vendor_id' => 10, 'amount' => '100000.00', 'net_amount' => '100000.00',
+            'status' => 'pending', 'method' => 'bank_transfer', 'gateway_ref' => '', 'notes' => '',
+        ];
+        $GLOBALS['wpdb'] = $this->make_payout_wpdb(
+            balance: 400000.0,
+            balance_pending: 100000.0,
+            payout_row: $payout,
+            is_frozen: 1
+        );
+
+        $result = LTMS_Payout_Scheduler::approve( 91, 1 );
+
+        $this->assertFalse( $result['success'] );
+        $this->assertSame( 'pending', $GLOBALS['wpdb']->get_row( 'lt_payout_requests', ARRAY_A )['status'] );
+        $this->assertSame( '', $GLOBALS['wpdb']->get_row( 'lt_payout_requests', ARRAY_A )['gateway_ref'] );
+    }
+
+    public function test_create_request_persists_wallet_identity(): void {
+        LTMS_Core_Config::set( 'ltms_kyc_required_for_payout', 'no' );
+        Functions\when( '__' )->returnArg();
+        Functions\when( 'sanitize_text_field' )->returnArg();
+        $GLOBALS['wpdb'] = $this->make_payout_wpdb( balance: 500000.0, insert_id: 90 );
+
+        $result = LTMS_Payout_Scheduler::create_request( 10, 100000.0, 'acct_ok' );
+
+        $this->assertTrue( $result['success'] );
+        $payout_inserts = array_values( array_filter(
+            $GLOBALS['wpdb']->inserts,
+            static fn( array $insert ): bool => str_contains( $insert['table'], 'lt_payout_requests' )
+        ) );
+        $this->assertCount( 1, $payout_inserts );
+        $this->assertSame( 1, $payout_inserts[0]['data']['wallet_id'] );
+        $this->assertSame( 'COP', $payout_inserts[0]['data']['currency'] );
+    }
+
+    public function test_complete_uses_payout_currency_not_active_config(): void {
+        Functions\when( '__' )->returnArg();
+        Functions\when( 'get_userdata' )->justReturn( false );
+        $payout = [
+            'id' => 92, 'vendor_id' => 10, 'amount' => '500.00', 'net_amount' => '500.00',
+            'status' => 'processing', 'method' => 'bank_transfer', 'currency' => 'MXN',
+            'wallet_id' => 1, 'gateway_ref' => 'MAN-92', 'notes' => '',
+        ];
+        $GLOBALS['wpdb'] = $this->make_payout_wpdb(
+            balance: 0.0,
+            balance_pending: 500.0,
+            payout_row: $payout,
+            currency: 'MXN'
+        );
+
+        $result = LTMS_Payout_Scheduler::complete( 92, 1, 'MAN-92' );
+
+        $this->assertTrue( $result['success'], var_export( $result, true ) );
+        $currencies = array_values( array_map(
+            static fn( array $insert ): string => (string) ( $insert['data']['currency'] ?? '' ),
+            array_filter(
+                $GLOBALS['wpdb']->inserts,
+                static fn( array $insert ): bool => str_contains( $insert['table'], 'lt_wallet_transactions' )
+            )
+        ) );
+        $this->assertNotEmpty( $currencies );
+        $this->assertContains( 'MXN', $currencies );
+        $this->assertNotContains( 'COP', $currencies );
+        $this->assertSame( 1, $GLOBALS['wpdb']->get_row( 'lt_payout_requests', ARRAY_A )['transaction_id'] );
+    }
+
+    public function test_fail_releases_hold_in_payout_currency(): void {
+        Functions\when( '__' )->returnArg();
+        $payout = [
+            'id' => 93, 'vendor_id' => 10, 'amount' => '500.00', 'net_amount' => '500.00',
+            'status' => 'processing', 'method' => 'openpay', 'currency' => 'MXN',
+            'wallet_id' => 1, 'gateway_ref' => 'op-93', 'notes' => '',
+        ];
+        $GLOBALS['wpdb'] = $this->make_payout_wpdb(
+            balance: 0.0,
+            balance_pending: 500.0,
+            payout_row: $payout,
+            currency: 'MXN'
+        );
+
+        $result = LTMS_Payout_Scheduler::fail( 93, 'Cuenta destino rechazada', 'op-93' );
+
+        $this->assertTrue( $result['success'], var_export( $result, true ) );
+        $releases = array_values( array_filter(
+            $GLOBALS['wpdb']->inserts,
+            static fn( array $insert ): bool => str_contains( $insert['table'], 'lt_wallet_transactions' )
+                && ( $insert['data']['type'] ?? '' ) === 'release'
+        ) );
+        $this->assertCount( 1, $releases );
+        $this->assertSame( 'MXN', $releases[0]['data']['currency'] );
+    }
+
+    public function test_complete_hook_publishes_net_amount_not_gross(): void {
+        Functions\when( '__' )->returnArg();
+        Functions\when( 'get_userdata' )->justReturn( false );
+        $actions = [];
+        Functions\when( 'do_action' )->alias(
+            static function( string $tag, ...$args ) use ( &$actions ): void {
+                $actions[] = [ $tag, $args ];
+            }
+        );
+        $payout = [
+            'id' => 94, 'vendor_id' => 10, 'amount' => '100000.00', 'net_amount' => '95000.00',
+            'fee' => '5000.00', 'status' => 'processing', 'method' => 'bank_transfer',
+            'currency' => 'COP', 'wallet_id' => 1, 'gateway_ref' => 'MAN-94', 'notes' => '',
+        ];
+        $GLOBALS['wpdb'] = $this->make_payout_wpdb(
+            balance: 0.0,
+            balance_pending: 100000.0,
+            payout_row: $payout
+        );
+
+        $result = LTMS_Payout_Scheduler::complete( 94, 1, 'MAN-94' );
+
+        $this->assertTrue( $result['success'], var_export( $result, true ) );
+        $completed = array_values( array_filter( $actions, static fn( array $action ): bool => $action[0] === 'ltms_payout_completed' ) );
+        $this->assertCount( 1, $completed );
+        $this->assertSame( 95000.0, $completed[0][1][1] );
+    }
+
+    public function test_negative_payout_fee_clamps_to_zero(): void {
+        LTMS_Core_Config::set( 'ltms_kyc_required_for_payout', 'no' );
+        LTMS_Core_Config::set( 'ltms_payout_fee_bank_transfer', -10000.0 );
+        Functions\when( '__' )->returnArg();
+        Functions\when( 'sanitize_text_field' )->returnArg();
+        $GLOBALS['wpdb'] = $this->make_payout_wpdb( balance: 500000.0, insert_id: 95 );
+
+        $result = LTMS_Payout_Scheduler::create_request( 10, 100000.0, 'acct_ok' );
+
+        $this->assertTrue( $result['success'] );
+        $payout_inserts = array_values( array_filter(
+            $GLOBALS['wpdb']->inserts,
+            static fn( array $insert ): bool => str_contains( $insert['table'], 'lt_payout_requests' )
+        ) );
+        $this->assertSame( 0.0, $payout_inserts[0]['data']['fee'] );
+        $this->assertSame( 100000.0, $payout_inserts[0]['data']['net_amount'] );
+    }
+
+    public function test_create_request_rounds_amount_to_two_decimals(): void {
+        LTMS_Core_Config::set( 'ltms_kyc_required_for_payout', 'no' );
+        Functions\when( '__' )->returnArg();
+        Functions\when( 'sanitize_text_field' )->returnArg();
+        $GLOBALS['wpdb'] = $this->make_payout_wpdb( balance: 500000.0, insert_id: 96 );
+
+        $result = LTMS_Payout_Scheduler::create_request( 10, 50000.005, 'acct_ok' );
+
+        $this->assertTrue( $result['success'] );
+        $payout_inserts = array_values( array_filter(
+            $GLOBALS['wpdb']->inserts,
+            static fn( array $insert ): bool => str_contains( $insert['table'], 'lt_payout_requests' )
+        ) );
+        $this->assertSame( 50000.01, $payout_inserts[0]['data']['amount'] );
+        $this->assertSame( 50000.01, $payout_inserts[0]['data']['net_amount'] );
+        $holds = array_values( array_filter(
+            $GLOBALS['wpdb']->inserts,
+            static fn( array $insert ): bool => str_contains( $insert['table'], 'lt_wallet_transactions' )
+        ) );
+        $this->assertSame( 50000.01, $holds[0]['data']['amount'] );
     }
 
     // -----------------------------------------------------------------------

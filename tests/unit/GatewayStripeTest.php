@@ -31,10 +31,14 @@ use ReflectionMethod;
  */
 class GatewayStripeTest extends TestCase
 {
+    private mixed $previous_wpdb = null;
+
     protected function setUp(): void
     {
         parent::setUp();
         Monkey\setUp();
+        $this->previous_wpdb = $GLOBALS['wpdb'] ?? null;
+        $this->mock_finalizer_lock();
 
         Functions\stubs([
             'sanitize_text_field'    => static fn(string $s): string => $s,
@@ -48,13 +52,20 @@ class GatewayStripeTest extends TestCase
             'update_option'          => static fn(): bool => true,
             'get_woocommerce_currency' => static fn(): string => 'COP',
         ]);
+        Functions\when( 'get_post_meta' )->justReturn( 'yes' );
+        Functions\stubs( [
+            'clean_post_cache' => null,
+            'wp_cache_delete'  => true,
+        ] );
 
         \LTMS_Core_Config::flush_cache();
     }
 
     protected function tearDown(): void
     {
+        \Stripe\ApiRequestor::setHttpClient( null );
         \LTMS_Core_Config::flush_cache();
+        $GLOBALS['wpdb'] = $this->previous_wpdb;
         Monkey\tearDown();
         parent::tearDown();
     }
@@ -81,6 +92,75 @@ class GatewayStripeTest extends TestCase
         ], $settings));
 
         return $gateway;
+    }
+
+    private function fake_stripe_payment_intent( array $response ): object
+    {
+        $client = new class( $response ) implements \Stripe\HttpClient\ClientInterface {
+            public array $params = [];
+            public function __construct( private array $response ) {}
+            public function request( $method, $absUrl, $headers, $params, $hasFile ) {
+                $this->params = $params;
+                return [ json_encode( $this->response ), 200, [] ];
+            }
+        };
+        \Stripe\ApiRequestor::setHttpClient( $client );
+
+        Functions\stubs( [
+            'sanitize_key'   => static fn( string $key ): string => strtolower( preg_replace( '/[^a-z0-9_\-]/', '', $key ) ),
+            'sanitize_email' => static fn( string $email ): string => $email,
+            'absint'         => static fn( mixed $value ): int => (int) $value,
+            'get_site_url'   => static fn(): string => 'https://example.test',
+        ] );
+
+        return $client;
+    }
+
+    private function mock_finalizer_lock( int $result = 1 ): void
+    {
+        $GLOBALS['wpdb'] = new class( $result ) {
+            public string $last_error = '';
+            public function __construct( private int $result ) {}
+            public function prepare( string $query, mixed ...$args ): string { return $query; }
+            public function get_var( mixed $query = null ): mixed { return $this->result; }
+            public function query( string $query ): int|bool { return 1; }
+        };
+    }
+
+    private function make_capture_order( string $captured = 'no', int $captured_at = 0, bool $paid = false, bool $complete_result = true ): \WC_Order
+    {
+        return new class( $captured, $captured_at, $paid, $complete_result ) extends \WC_Order {
+            public array $meta;
+            public bool $paid;
+            public string $status = 'pending';
+            public float $total = 100.0;
+            public int $payment_complete_calls = 0;
+            public function __construct( string $captured, int $captured_at, bool $paid, private bool $complete_result ) {
+                $this->meta = [
+                    '_ltms_stripe_payment_captured' => $captured,
+                    '_ltms_stripe_payment_captured_at' => $captured_at,
+                ];
+                $this->paid = $paid;
+            }
+            public function is_paid(): bool { return $this->paid; }
+            public function has_status( $status ): bool { return in_array( $this->status, (array) $status, true ); }
+            public function get_total(): float { return $this->total; }
+            public function get_currency(): string { return 'MXN'; }
+            public function get_order_number(): string { return '1'; }
+            public function get_shipping_methods(): array { return []; }
+            public function get_shipping_tax(): float { return 0.0; }
+            public function get_meta( string $key, bool $single = true ): mixed { return $this->meta[ $key ] ?? ''; }
+            public function update_meta_data( string $key, mixed $value ): void { $this->meta[ $key ] = $value; }
+            public function save(): int { return 1; }
+            public function payment_complete( $transaction_id = '' ): bool {
+                $this->payment_complete_calls++;
+                if ( $this->complete_result ) {
+                    $this->paid = true;
+                    $this->status = 'processing';
+                }
+                return $this->complete_result;
+            }
+        };
     }
 
     // ── Section 1: is_testmode() ──────────────────────────────────────────────
@@ -347,6 +427,119 @@ class GatewayStripeTest extends TestCase
         unset($_POST);
     }
 
+    // ── Section 5b: MONEY-E2E-STRIPE-AMOUNT-001 / orden real ────────────────
+
+    /**
+     * @test
+     * Un succeeded síncrono con cobro parcial no puede completar la orden ni
+     * invitar a otro intento: queda on-hold para conciliación y conserva el PI.
+     */
+    public function test_process_payment_does_not_complete_partial_capture(): void
+    {
+        $gateway = $this->make_gateway();
+        $_POST = [ '_ltms_stripe_payment_method' => 'pm_test_partial' ];
+
+        $order = new class extends \WC_Order {
+            public array $meta = [];
+            public bool $payment_complete_called = false;
+            public ?string $new_status = null;
+            public function is_paid(): bool { return false; }
+            public function get_total(): float { return 100.0; }
+            public function get_currency(): string { return 'COP'; }
+            public function get_order_key(): string { return 'wc_order_test'; }
+            public function get_billing_email(): string { return 'buyer@example.test'; }
+            public function get_checkout_order_received_url(): string { return 'https://example.test/order-received/1'; }
+            public function get_meta( string $key, bool $single = true ): mixed { return $this->meta[ $key ] ?? ''; }
+            public function update_meta_data( string $key, mixed $value ): void { $this->meta[ $key ] = $value; }
+            public function save(): int { return 1; }
+            public function payment_complete( $transaction_id = '' ): bool {
+                $this->payment_complete_called = true;
+                return true;
+            }
+            public function update_status( string $status, string $note = '' ): bool {
+                $this->new_status = $status;
+                return true;
+            }
+        };
+
+        $cart = new class {
+            public bool $emptied = false;
+            public function empty_cart(): void { $this->emptied = true; }
+        };
+        $wc = new \stdClass();
+        $wc->cart = $cart;
+
+        Functions\when( 'wc_get_order' )->justReturn( $order );
+        Functions\when( 'wp_unslash' )->returnArg();
+        Functions\when( 'WC' )->alias( static fn() => $wc );
+        $this->fake_stripe_payment_intent( [
+            'id'              => 'pi_partial_sync',
+            'status'          => 'succeeded',
+            'amount'          => 10000,
+            'amount_received' => 5000,
+            'currency'        => 'cop',
+        ] );
+
+        $result = $gateway->process_payment( 1 );
+
+        $this->assertFalse( $order->payment_complete_called );
+        $this->assertSame( 'on-hold', $order->new_status );
+        $this->assertSame( 'pi_partial_sync', $order->meta['_ltms_stripe_payment_intent_id'] );
+        $this->assertSame( 'success', $result['result'], 'No debe invitar a pagar de nuevo un cobro ya recibido.' );
+        $this->assertTrue( $cart->emptied );
+
+        unset( $_POST );
+    }
+
+    /** @test */
+    public function test_process_payment_uses_order_currency_not_store_default(): void
+    {
+        $gateway = $this->make_gateway();
+        $_POST = [ '_ltms_stripe_payment_method' => 'pm_test_mxn' ];
+
+        $order = new class extends \WC_Order {
+            public bool $payment_complete_called = false;
+            public bool $paid = false;
+            public function get_total(): float { return 100.0; }
+            public function get_currency(): string { return 'MXN'; }
+            public function get_order_key(): string { return 'wc_order_mxn'; }
+            public function get_billing_email(): string { return 'buyer@example.test'; }
+            public function get_checkout_order_received_url(): string { return 'https://example.test/order-received/1'; }
+            public function is_paid(): bool { return $this->paid; }
+            public function update_meta_data( string $key, mixed $value ): void {}
+            public function save(): int { return 1; }
+            public function payment_complete( $transaction_id = '' ): bool {
+                $this->payment_complete_called = true;
+                $this->paid = true;
+                return true;
+            }
+        };
+
+        $cart = new class { public function empty_cart(): void {} };
+        $wc = new \stdClass();
+        $wc->cart = $cart;
+
+        Functions\when( 'wc_get_order' )->justReturn( $order );
+        Functions\when( 'wp_unslash' )->returnArg();
+        Functions\when( 'WC' )->alias( static fn() => $wc );
+        Functions\when( 'get_woocommerce_currency' )->justReturn( 'COP' );
+        $httpClient = $this->fake_stripe_payment_intent( [
+            'id'              => 'pi_mxn_sync',
+            'status'          => 'succeeded',
+            'amount'          => 10000,
+            'amount_received' => 10000,
+            'currency'        => 'mxn',
+        ] );
+
+        $result = $gateway->process_payment( 1 );
+
+        $this->assertSame( 'mxn', $httpClient->params['currency'] );
+        $this->assertTrue( $order->payment_complete_called );
+        $this->assertSame( 'success', $result['result'] );
+
+        unset( $_POST );
+    }
+
     // ── Section 6: init_form_fields() ─────────────────────────────────────────
 
     /**
@@ -464,76 +657,125 @@ class GatewayStripeTest extends TestCase
         );
     }
 
-    // ── Section 9: AUDIT-GATEWAY-STRIPE-002 (Ciclo 1.4 P0-3): mark_payment_captured_atomic ─
+    // ── Section 9: MONEY-E2E-STRIPE-CAPTURE-FLAG-001: finalizador atómico ────
 
-    /**
-     * @test
-     * AUDIT-GATEWAY-STRIPE-002 (P0-3): mark_payment_captured_atomic() debe
-     * retornar true la PRIMERA vez (ganó el flag) y false la SEGUNDA vez
-     * (otro camino ya capturó). Verifica el lock anti-doble payment_complete().
-     */
-    public function test_mark_payment_captured_atomic_first_call_returns_true(): void
+    /** @test */
+    public function test_finalizer_completes_initial_capture(): void
     {
-        $gateway = $this->make_gateway();
+        $order = $this->make_capture_order();
+        Functions\when( 'wc_get_order' )->justReturn( $order );
 
-        $order = new class extends \WC_Order {
-            private array $meta = [];
-            public function get_meta( string $key, bool $single = true ): mixed {
-                return $this->meta[ $key ] ?? '';
-            }
-            public function update_meta_data( string $key, $value ): void {
-                $this->meta[ $key ] = $value;
-            }
-            public function save(): int { return 1; }
-        };
+        $result = \LTMS_Utils::finalize_stripe_capture( $order, 'pi_test_123', 10000, 'mxn' );
 
-        $ref = new \ReflectionMethod( $gateway, 'mark_payment_captured_atomic' );
-        $ref->setAccessible( true );
-
-        $result = $ref->invoke( $gateway, $order, 'pi_test_123' );
-
-        $this->assertTrue( $result, 'Primera llamada debe retornar true (ganó el flag)' );
+        $this->assertSame( 'completed', $result );
+        $this->assertSame( 1, $order->payment_complete_calls );
         $this->assertSame( 'yes', $order->get_meta( '_ltms_stripe_payment_captured' ) );
         $this->assertSame( 'pi_test_123', $order->get_meta( '_ltms_stripe_captured_intent_id' ) );
+        $this->assertGreaterThan( 0, (int) $order->get_meta( '_ltms_stripe_payment_captured_at' ) );
     }
 
-    /**
-     * @test
-     * AUDIT-GATEWAY-STRIPE-002 (P0-3): segunda llamada retorna false si el meta
-     * ya está en 'yes' — segundo camino_SYNC o webhook async no debe volver a
-     * llamar payment_complete().
-     */
-    public function test_mark_payment_captured_atomic_second_call_returns_false(): void
+    /** @test */
+    public function test_finalizer_skips_order_paid_while_waiting_for_lock(): void
     {
-        $gateway = $this->make_gateway();
+        $order = $this->make_capture_order( 'yes', time(), true );
+        Functions\when( 'wc_get_order' )->justReturn( $order );
 
-        $order = new class extends \WC_Order {
-            private array $meta = [ '_ltms_stripe_payment_captured' => 'yes' ];
-            public function get_meta( string $key, bool $single = true ): mixed {
-                return $this->meta[ $key ] ?? '';
-            }
-            public function update_meta_data( string $key, $value ): void {
-                $this->meta[ $key ] = $value;
-            }
-            public function save(): int { return 1; }
-        };
+        $result = \LTMS_Utils::finalize_stripe_capture( $order, 'pi_test_paid', 10000, 'mxn' );
 
-        $ref = new \ReflectionMethod( $gateway, 'mark_payment_captured_atomic' );
-        $ref->setAccessible( true );
-
-        $result = $ref->invoke( $gateway, $order, 'pi_test_456' );
-
-        $this->assertFalse( $result, 'Segunda llamada debe retornar false (ya capturado)' );
+        $this->assertSame( 'already_paid', $result );
+        $this->assertSame( 0, $order->payment_complete_calls );
     }
 
-    /**
-     * @test
-     * AUDIT-GATEWAY-STRIPE-002 (P0-3): mark_payment_captured_atomic es private.
-     */
-    public function test_mark_payment_captured_atomic_is_private(): void
+    /** @test */
+    public function test_finalizer_does_not_acknowledge_incomplete_paid_effects(): void
     {
-        $ref = new \ReflectionMethod( \LTMS_Gateway_Stripe::class, 'mark_payment_captured_atomic' );
-        $this->assertTrue( $ref->isPrivate() );
+        $order = $this->make_capture_order( 'yes', time(), true );
+        Functions\when( 'wc_get_order' )->justReturn( $order );
+        Functions\when( 'get_post_meta' )->justReturn( '' );
+        Functions\when( 'current_filter' )->justReturn( 'woocommerce_payment_complete' );
+
+        $result = \LTMS_Utils::finalize_stripe_capture( $order, 'pi_test_paid_effects', 10000, 'mxn' );
+
+        $this->assertSame( 'retry', $result );
+        $this->assertSame( 0, $order->payment_complete_calls );
+    }
+
+    /** @test */
+    public function test_finalizer_retries_fresh_unpaid_capture_without_completing(): void
+    {
+        $order = $this->make_capture_order( 'yes', time(), false );
+        Functions\when( 'wc_get_order' )->justReturn( $order );
+
+        $result = \LTMS_Utils::finalize_stripe_capture( $order, 'pi_test_fresh', 10000, 'mxn' );
+
+        $this->assertSame( 'retry', $result );
+        $this->assertSame( 0, $order->payment_complete_calls );
+    }
+
+    /** @test */
+    public function test_finalizer_recovers_stale_unpaid_capture_once(): void
+    {
+        $order = $this->make_capture_order( 'yes', time() - 600, false );
+        Functions\when( 'wc_get_order' )->justReturn( $order );
+
+        $result = \LTMS_Utils::finalize_stripe_capture( $order, 'pi_test_stale', 10000, 'mxn' );
+
+        $this->assertSame( 'completed', $result );
+        $this->assertSame( 1, $order->payment_complete_calls );
+        $this->assertTrue( $order->is_paid() );
+    }
+
+    /** @test */
+    public function test_finalizer_revalidates_amount_inside_lock(): void
+    {
+        $order = $this->make_capture_order();
+        $order->total = 200.0;
+        Functions\when( 'wc_get_order' )->justReturn( $order );
+
+        $result = \LTMS_Utils::finalize_stripe_capture( $order, 'pi_test_changed_total', 10000, 'mxn' );
+
+        $this->assertSame( 'mismatch', $result );
+        $this->assertSame( 0, $order->payment_complete_calls );
+    }
+
+    /** @test */
+    public function test_finalizer_does_not_reopen_refunded_order(): void
+    {
+        $order = $this->make_capture_order( 'yes', time() - 600, false );
+        $order->status = 'refunded';
+        Functions\when( 'wc_get_order' )->justReturn( $order );
+
+        $result = \LTMS_Utils::finalize_stripe_capture( $order, 'pi_test_refunded', 10000, 'mxn' );
+
+        $this->assertSame( 'terminal', $result );
+        $this->assertSame( 0, $order->payment_complete_calls );
+        $this->assertSame( 'refunded', $order->status );
+    }
+
+    /** @test */
+    public function test_finalizer_fails_closed_when_lock_is_not_acquired(): void
+    {
+        $this->mock_finalizer_lock( 0 );
+        $order = $this->make_capture_order();
+        Functions\when( 'wc_get_order' )->justReturn( $order );
+
+        $result = \LTMS_Utils::finalize_stripe_capture( $order, 'pi_test_lock', 10000, 'mxn' );
+
+        $this->assertSame( 'retry', $result );
+        $this->assertSame( 0, $order->payment_complete_calls );
+    }
+
+    /** @test */
+    public function test_finalizer_returns_retry_when_payment_complete_fails(): void
+    {
+        $order = $this->make_capture_order( 'no', 0, false, false );
+        Functions\when( 'wc_get_order' )->justReturn( $order );
+
+        $result = \LTMS_Utils::finalize_stripe_capture( $order, 'pi_test_failed', 10000, 'mxn' );
+
+        $this->assertSame( 'retry', $result );
+        $this->assertSame( 1, $order->payment_complete_calls );
+        $this->assertFalse( $order->is_paid() );
     }
 }
 

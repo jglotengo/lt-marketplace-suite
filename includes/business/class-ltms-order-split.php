@@ -267,7 +267,8 @@ final class LTMS_Business_Order_Split {
                     $r['held'] = LTMS_Business_Consumer_Protection::hold_commission_within_transaction(
                         $vendor_id,
                         (float) $r['vendor_net'],
-                        $order->get_id()
+                        $order->get_id(),
+                        (string) $order->get_currency()
                     );
                     if ( ! $r['held'] ) {
                         throw new \RuntimeException( sprintf( 'ORDER_SPLIT_HOLD_FAILED vendor=%d', $vendor_id ) );

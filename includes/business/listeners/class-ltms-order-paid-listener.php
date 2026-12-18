@@ -63,13 +63,49 @@ final class LTMS_Order_Paid_Listener {
         return in_array( (string) $order->get_payment_method(), [ 'cod', 'bacs', 'cheque' ], true );
     }
 
+    /** Indica si split y todos los efectos posteriores terminaron. */
+    public static function is_order_processing_complete( int $order_id ): bool {
+        return get_post_meta( $order_id, '_ltms_order_paid_effects_completed', true ) === 'yes';
+    }
+
+    /**
+     * Evidencia durable de split/crédito. Cualquier fila o error de consulta
+     * bloquea el reclaim stale: la ausencia de prueba nunca habilita dinero nuevo.
+     */
+    private static function stale_claim_has_financial_evidence( int $order_id ): bool {
+        global $wpdb;
+
+        $wallet_evidence = (int) $wpdb->get_var( $wpdb->prepare(
+            "SELECT id FROM `{$wpdb->prefix}lt_wallet_transactions`
+             WHERE order_id = %d AND status = 'completed'
+               AND (reference LIKE %s OR reference LIKE %s OR reference LIKE %s OR reference = %s)
+             LIMIT 1",
+            $order_id,
+            'os_credit_o' . $order_id . '_v%',
+            'cp_hold_credit_o' . $order_id . '_v%',
+            'cp_hold_hold_o' . $order_id . '_v%',
+            'cp_hold_credit_o' . $order_id
+        ) );
+        if ( $wallet_evidence > 0 || (string) ( $wpdb->last_error ?? '' ) !== '' ) {
+            return true;
+        }
+
+        $commission_evidence = (int) $wpdb->get_var( $wpdb->prepare(
+            "SELECT id FROM `{$wpdb->prefix}lt_commissions`
+             WHERE order_id = %d AND status IN ('paid','approved') AND type != 'refund_adjustment'
+             ORDER BY id ASC LIMIT 1",
+            $order_id
+        ) );
+        return $commission_evidence > 0 || (string) ( $wpdb->last_error ?? '' ) !== '';
+    }
+
     /**
      * Manejador principal del pago completado.
      *
      * @param int $order_id ID del pedido de WooCommerce.
      * @return void
      */
-    public static function on_order_paid( int $order_id ): void {
+    public static function on_order_paid( int $order_id, string $hook = '' ): void {
         $order = wc_get_order( $order_id );
         if ( ! $order instanceof \WC_Order ) {
             return;
@@ -87,7 +123,7 @@ final class LTMS_Order_Paid_Listener {
         // estándar ES marcar manualmente (el admin confirma la entrega del dinero).
         // El check corre ANTES del claim atómico: si bloquea, el flag queda en '0'
         // y el trigger legítimo posterior (webhook → payment_complete) procesa.
-        if ( ! self::should_process_paid_order( $order ) ) {
+        if ( ! self::should_process_paid_order( $order, $hook ) ) {
             LTMS_Core_Logger::critical(
                 'ORDER_PAID_UNPAID_ORDER_BLOCKED',
                 sprintf(
@@ -97,6 +133,15 @@ final class LTMS_Order_Paid_Listener {
                 ),
                 [ 'order_id' => $order_id ]
             );
+            return;
+        }
+
+        // MONEY-E2E-PAID-EFFECTS-001: un replay ya finalizado es no-op. Un
+        // COMMIT indeterminado exige conciliación y nunca se reintenta ciego.
+        if ( self::is_order_processing_complete( $order_id ) ) {
+            return;
+        }
+        if ( get_post_meta( $order_id, '_ltms_commissions_processed', true ) === 'indeterminate' ) {
             return;
         }
 
@@ -114,10 +159,108 @@ final class LTMS_Order_Paid_Listener {
         // row count; the others see 0 and bail.
         global $wpdb;
         add_post_meta( $order_id, '_ltms_commissions_processed', '0', true );
+
+        // Un worker vivo conserva el lock aunque supere 300s. Solo un crash
+        // (que libera la conexión) permite recuperar su claim stale.
+        $lock_name = 'ltms_order_paid_' . $order_id;
+        $locked    = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 10)', $lock_name ) );
+        if ( (int) $locked !== 1 ) {
+            LTMS_Core_Logger::critical(
+                'ORDER_PAID_LOCK_FAILED',
+                sprintf( 'Pedido #%d: no se pudo adquirir el lock del pipeline de efectos.', $order_id ),
+                [ 'order_id' => $order_id ]
+            );
+            return;
+        }
+
+        try {
+        if ( self::is_order_processing_complete( $order_id ) ) {
+            return;
+        }
+        // Lectura autoritativa bajo lock: post_meta cache puede conservar '0'
+        // mientras DB ya contiene un token stale recuperable.
+        $existing_claim = $wpdb->get_var( $wpdb->prepare(
+            "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s LIMIT 1",
+            $order_id,
+            '_ltms_commissions_processed'
+        ) );
+        if ( null === $existing_claim && (string) ( $wpdb->last_error ?? '' ) !== '' ) {
+            LTMS_Core_Logger::critical(
+                'ORDER_PAID_CLAIM_READ_FAILED',
+                sprintf( 'Pedido #%d: no se pudo leer el claim autoritativo. last_error=%s', $order_id, $wpdb->last_error ),
+                [ 'order_id' => $order_id ]
+            );
+            return;
+        }
+        $existing_claim = null === $existing_claim ? '0' : (string) $existing_claim;
+        if ( $existing_claim === 'indeterminate' ) {
+            return;
+        }
+        if ( $existing_claim === '1' ) {
+            $claim_protocol = $wpdb->get_var( $wpdb->prepare(
+                "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s LIMIT 1",
+                $order_id,
+                '_ltms_order_paid_claim_protocol'
+            ) );
+            if ( null === $claim_protocol && (string) ( $wpdb->last_error ?? '' ) !== '' ) {
+                LTMS_Core_Logger::critical(
+                    'ORDER_PAID_PROTOCOL_READ_FAILED',
+                    sprintf( 'Pedido #%d: no se pudo leer el protocolo del claim.', $order_id ),
+                    [ 'order_id' => $order_id ]
+                );
+                return;
+            }
+            if ( $claim_protocol === 'v2' ) {
+                // Protocolo nuevo: claim=1 se escribió tras TODO el pipeline.
+                update_post_meta( $order_id, '_ltms_order_paid_effects_completed', 'yes' );
+                return;
+            }
+            // Legacy: claim=1 se escribía ANTES del split. No hay evidencia
+            // suficiente para marcarlo completo ni para reejecutarlo a ciegas.
+            $wpdb->query( $wpdb->prepare(
+                "UPDATE {$wpdb->postmeta} SET meta_value = 'indeterminate' WHERE post_id = %d AND meta_key = %s AND meta_value = '1'",
+                $order_id,
+                '_ltms_commissions_processed'
+            ) );
+            LTMS_Core_Logger::critical(
+                'ORDER_PAID_LEGACY_CLAIM_NEEDS_RECONCILIATION',
+                sprintf( 'Pedido #%d: claim=1 heredado sin protocolo v2 ni marcador de efectos. Revisión manual obligatoria.', $order_id ),
+                [ 'order_id' => $order_id ]
+            );
+            return;
+        }
+
+        $claim_token  = (int) floor( microtime( true ) * 1000000 );
+        $stale_before = (int) floor( ( microtime( true ) - 300 ) * 1000000 );
+        if (
+            is_numeric( $existing_claim )
+            && (int) $existing_claim > 1
+            && (int) $existing_claim < $stale_before
+            && self::stale_claim_has_financial_evidence( $order_id )
+        ) {
+            // Un COMMIT_UNKNOWN que dejó evidencia, o evidencia parcial, jamás
+            // se reintenta: solo ausencia total de split permite reclaim automático.
+            $wpdb->query( $wpdb->prepare(
+                "UPDATE {$wpdb->postmeta} SET meta_value = 'indeterminate' WHERE post_id = %d AND meta_key = %s AND meta_value = %d",
+                $order_id,
+                '_ltms_commissions_processed',
+                (int) $existing_claim
+            ) );
+            LTMS_Core_Logger::critical(
+                'ORDER_PAID_STALE_EVIDENCE_NEEDS_RECONCILIATION',
+                sprintf( 'Pedido #%d: claim stale con evidencia financiera persistida. Retry automático bloqueado.', $order_id ),
+                [ 'order_id' => $order_id ]
+            );
+            return;
+        }
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
         $claimed = $wpdb->query( $wpdb->prepare(
-            "UPDATE {$wpdb->postmeta} SET meta_value = '1' WHERE post_id = %d AND meta_key = %s AND (meta_value IS NULL OR meta_value != '1')",
-            $order_id, '_ltms_commissions_processed'
+            // MONEY-E2E-PAID-EFFECTS-001: token propietario = procesamiento.
+            "UPDATE {$wpdb->postmeta} SET meta_value = %d WHERE post_id = %d AND meta_key = %s AND (meta_value IS NULL OR meta_value = '0' OR (meta_value NOT IN ('1','indeterminate') AND CAST(meta_value AS UNSIGNED) > 0 AND CAST(meta_value AS UNSIGNED) < %d))",
+            $claim_token,
+            $order_id,
+            '_ltms_commissions_processed',
+            $stale_before
         ) );
         // CICLO17-P1-OP-046 FIX: el check `if ( ! $claimed )` original
         // no distinguia entre 0 (filas afectadas = ya reclamado por otro
@@ -162,14 +305,29 @@ final class LTMS_Order_Paid_Listener {
         // comisiones comprometidas. Los errores post-commit no resetean el claim.
         $commission_result = self::process_commissions( $order );
         if ( $commission_result === null ) {
-            // COMMIT/ROLLBACK indeterminado: sin hooks, sin reset y sin retry ciego.
+            // COMMIT/ROLLBACK indeterminado: solo el propietario puede marcarlo
+            // y el estado debe verificarse para no ocultar un fallo de escritura.
+            $indeterminate = $wpdb->query( $wpdb->prepare(
+                "UPDATE {$wpdb->postmeta} SET meta_value = 'indeterminate' WHERE post_id = %d AND meta_key = %s AND meta_value = %d",
+                $order_id,
+                '_ltms_commissions_processed',
+                $claim_token
+            ) );
+            if ( false === $indeterminate || ( 0 === (int) $indeterminate && get_post_meta( $order_id, '_ltms_commissions_processed', true ) !== 'indeterminate' ) ) {
+                LTMS_Core_Logger::critical(
+                    'ORDER_PAID_INDETERMINATE_MARK_FAILED',
+                    sprintf( 'Pedido #%d: no se pudo persistir indeterminate. NO reintentar automáticamente; reconciliación manual urgente.', $order_id ),
+                    [ 'order_id' => $order_id, 'last_error' => $wpdb->last_error ?: '(sin error)' ]
+                );
+            }
             return;
         }
         if ( $commission_result === false ) {
             $reset = $wpdb->query( $wpdb->prepare(
-                "UPDATE {$wpdb->postmeta} SET meta_value = '0' WHERE post_id = %d AND meta_key = %s AND meta_value = '1'",
+                "UPDATE {$wpdb->postmeta} SET meta_value = '0' WHERE post_id = %d AND meta_key = %s AND meta_value = %d",
                 $order_id,
-                '_ltms_commissions_processed'
+                '_ltms_commissions_processed',
+                $claim_token
             ) );
             if ( false === $reset || 0 === (int) $reset ) {
                 LTMS_Core_Logger::critical(
@@ -193,11 +351,49 @@ final class LTMS_Order_Paid_Listener {
         // en el ledger del marketplace (Lo Tengo) para conciliación.
         self::record_carrier_shipping_cost( $order );
 
+        // Marcar completado solo después de TODO el pipeline. v2 distingue los
+        // claims nuevos de los 1 heredados que se escribían antes del split.
+        $protocol_written = update_post_meta( $order_id, '_ltms_order_paid_claim_protocol', 'v2' );
+        if ( false === $protocol_written ) {
+            LTMS_Core_Logger::critical(
+                'ORDER_PAID_PROTOCOL_MARK_FAILED',
+                sprintf( 'Pedido #%d: no se pudo persistir el protocolo v2 del claim.', $order_id ),
+                [ 'order_id' => $order_id ]
+            );
+            return;
+        }
+        $completed = $wpdb->query( $wpdb->prepare(
+            "UPDATE {$wpdb->postmeta} SET meta_value = '1' WHERE post_id = %d AND meta_key = %s AND meta_value = %d",
+            $order_id,
+            '_ltms_commissions_processed',
+            $claim_token
+        ) );
+        if ( false === $completed || ( 0 === (int) $completed && get_post_meta( $order_id, '_ltms_commissions_processed', true ) !== '1' ) ) {
+            LTMS_Core_Logger::critical(
+                'ORDER_PAID_COMPLETION_CLAIM_FAILED',
+                sprintf( 'Pedido #%d: pipeline ejecutado pero no se pudo marcar el claim como completado. Retry requerido.', $order_id ),
+                [ 'order_id' => $order_id, 'last_error' => $wpdb->last_error ?: '(sin error)' ]
+            );
+            return;
+        }
+        $effects_written = update_post_meta( $order_id, '_ltms_order_paid_effects_completed', 'yes' );
+        if ( false === $effects_written && ! self::is_order_processing_complete( $order_id ) ) {
+            LTMS_Core_Logger::critical(
+                'ORDER_PAID_EFFECTS_MARK_FAILED',
+                sprintf( 'Pedido #%d: no se pudo persistir el marcador de efectos completos.', $order_id ),
+                [ 'order_id' => $order_id ]
+            );
+            return;
+        }
+
         LTMS_Core_Logger::info(
             'ORDER_PAID_PROCESSED',
             sprintf( 'Pedido #%s procesado por LTMS', $order->get_order_number() ),
             [ 'order_id' => $order_id, 'total' => $order->get_total() ]
         );
+        } finally {
+            $wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock_name ) );
+        }
     }
 
     /**
@@ -234,13 +430,14 @@ final class LTMS_Order_Paid_Listener {
             }
 
             if ( str_starts_with( $e->getMessage(), 'ORDER_SPLIT_POST_COMMIT_FAILED:' ) ) {
-                // El COMMIT ya ocurrió: no resetear el claim ni reintentar dinero.
+                // El split ya es idempotente; NO marcar efectos completos si una
+                // fase posterior falló. Reset del token propio para retry controlado.
                 LTMS_Core_Logger::critical(
                     'COMMISSION_POST_COMMIT_ERROR',
                     sprintf( 'Pedido #%d: error posterior al COMMIT del split: %s', $order->get_id(), $e->getMessage() ),
-                    [ 'order_id' => $order->get_id() ]
+                    [ 'order_id' => $order_id ]
                 );
-                return true;
+                return false;
             }
 
             // TX_FAILED y cualquier excepción previa a esa frontera permiten retry.

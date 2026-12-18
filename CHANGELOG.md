@@ -4,6 +4,47 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-17
+
+### Fixed — CICLO-PAGOS-001 / `MONEY-E2E-REFUND-CANCEL-NEG-001` (hardening E2E de cobros, reembolsos y payouts)
+
+> Auditoría del change set financiero en vuelo (31 archivos + `AddiWebhookHandlerTest`)
+> con fixes 1:1 y segunda pasada por tratarse de módulos financieros.
+>
+> - **Stripe:** COP ya no se trata como zero-decimal (usa 2 decimales según docs de
+>   Stripe; el código anterior cobraba 100× menos). Captura y fallo bajo lock MySQL
+>   (`finalize_stripe_capture` / `fail_stripe_payment` en `LTMS_Utils`) con validación
+>   de monto/moneda/identidad dentro del lock, estados terminales protegidos y
+>   ventana de recuperación de 300s. Los PIs antiguos con unidades viejas quedan en
+>   `mismatch` fail-safe (conciliación manual, nunca cobro ni marca errónea).
+> - **Webhooks:** dedup crash-safe (transient solo tras éxito); recuperación del
+>   vínculo PI→orden desde metadata firmada con `order_key` (`hash_equals`).
+> - **OpenPay:** anti-doble-cargo (claim por orden + persistencia de txn antes de
+>   `payment_complete`), reembolsos con `operation_id` y confirmación fail-closed.
+> - **Addi:** verificación server-side de aplicación/monto/moneda antes de aprobar.
+> - **Wallet:** dedup por idempotency key valida payload (vendor/tipo/monto/moneda);
+>   `debit()` sin precheck fuera de la transacción.
+> - **Payouts:** `wallet_id`/`currency` persistidos, identidad verificada al aprobar/
+>   fallar/rechazar, precisión 2 decimales y `ltms_payout_completed` con neto.
+> - **Order-paid listener:** protocolo v2 (lock MySQL, claims stale con evidencia
+>   financiera, marcador `_ltms_order_paid_effects_completed`).
+>
+> **P0 fijado en el ciclo (`MONEY-E2E-REFUND-CANCEL-NEG-001`):** el débito de
+> cancel-hold en reversión de reembolsos fallaba con deuda previa (clawbacks de
+> referido/disputas) → rollback → el clawback de fallback revertía el dinero pero
+> dejaba el hold `'held'` y el cron lo liberaba después (doble pago al vendor).
+> Ahora el débito pasa `allow_negative_balance` (neto cero con su release) y el
+> fallback congela los holds activos (`frozen` + `REFUND_RECONCILE_REQUIRED`), que
+> `release_eligible_holds` no toca. Además: `var_dump` de debug eliminados,
+> `update_holds_after_cancel` retorna `int` y regresión nueva
+> `test_fallback_clawback_freezes_active_holds_for_reconciliation` con fidelidad
+> InnoDB en el mock (undo de inserts al ROLLBACK); mock de `RediReversalTest`
+> actualizado a la lectura de holds vía `get_results`.
+>
+> Verificación: suite completa **6,027 tests / 14,480 assertions / 3 skipped — OK**,
+> foco pagos **688 / 1,460**, `RefundReversalTest` **39 / 39**, `RediReversalTest`
+> **7 / 7** y lint OK en todos los archivos tocados.
+
 ## [Unreleased] — 2026-12-14
 
 ### Fixed — `FEED-XML-CDATA-001` / `SHOPPING-FEED-SHIPPING-001` / `SHOPPING-FEED-ROUTE-001` (`03151307`, `67dafff6`)

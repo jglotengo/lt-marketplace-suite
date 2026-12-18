@@ -72,23 +72,23 @@ class StripeApiTest extends LTMS_Unit_Test_Case {
         return $this->refSanitize->invoke( $this->stripe, $metadata );
     }
 
-    // ── convert_amount_to_stripe_units: COP (zero-decimal) ───────────────────
+    // ── convert_amount_to_stripe_units: COP (minor units ×100) ─────────────
 
     public function test_cop_rounds_to_integer(): void {
-        $this->assertSame( 50000, $this->convert( 50000.0, 'cop' ) );
+        $this->assertSame( 5_000_000, $this->convert( 50000.0, 'cop' ) );
     }
 
     public function test_cop_uppercase_works(): void {
-        $this->assertSame( 150000, $this->convert( 150000.0, 'COP' ) );
+        $this->assertSame( 15_000_000, $this->convert( 150000.0, 'COP' ) );
     }
 
     public function test_cop_rounds_fractional_amount(): void {
-        $this->assertSame( 50001, $this->convert( 50000.6, 'COP' ) );
-        $this->assertSame( 50000, $this->convert( 50000.4, 'COP' ) );
+        $this->assertSame( 5_000_060, $this->convert( 50000.6, 'COP' ) );
+        $this->assertSame( 5_000_040, $this->convert( 50000.4, 'COP' ) );
     }
 
     public function test_cop_mixed_case_currency(): void {
-        $this->assertSame( 10000, $this->convert( 10000.0, 'Cop' ) );
+        $this->assertSame( 1_000_000, $this->convert( 10000.0, 'Cop' ) );
     }
 
     public function test_cop_zero_amount(): void {
@@ -96,7 +96,7 @@ class StripeApiTest extends LTMS_Unit_Test_Case {
     }
 
     public function test_cop_large_amount(): void {
-        $this->assertSame( 5_000_000, $this->convert( 5_000_000.0, 'COP' ) );
+        $this->assertSame( 500_000_000, $this->convert( 5_000_000.0, 'COP' ) );
     }
 
     // ── convert_amount_to_stripe_units: MXN (centavos ×100) ──────────────────
@@ -131,6 +131,16 @@ class StripeApiTest extends LTMS_Unit_Test_Case {
     public function test_unknown_currency_treated_as_decimal(): void {
         $this->assertSame( 1000, $this->convert( 10.0, 'usd' ) );
         $this->assertSame( 1000, $this->convert( 10.0, 'eur' ) );
+    }
+
+    public function test_zero_decimal_currency_uses_major_units(): void {
+        $this->assertSame( 500, $this->convert( 500.0, 'JPY' ) );
+    }
+
+    public function test_historical_two_decimal_currencies_use_minor_units(): void {
+        // Stripe exige dos decimales para ISK y UGX por compatibilidad histórica.
+        $this->assertSame( 50000, $this->convert( 500.0, 'ISK' ) );
+        $this->assertSame( 50000, $this->convert( 500.0, 'UGX' ) );
     }
 
     // ── sanitize_metadata: límites de Stripe ─────────────────────────────────
@@ -211,12 +221,12 @@ class StripeApiTest extends LTMS_Unit_Test_Case {
 
     public static function cop_amounts_provider(): array {
         return [
-            'minimum'       => [ 1.0,        1       ],
-            'round_down'    => [ 999.4,       999     ],
-            'round_up'      => [ 999.5,       1000    ],
-            'ten_thousand'  => [ 10000.0,     10000   ],
-            'half_million'  => [ 500000.0,    500000  ],
-            'two_million'   => [ 2000000.0,   2000000 ],
+            'minimum'       => [ 1.0,        100       ],
+            'round_down'    => [ 999.4,       99940    ],
+            'round_up'      => [ 999.5,       99950    ],
+            'ten_thousand'  => [ 10000.0,     1000000  ],
+            'half_million'  => [ 500000.0,    50000000 ],
+            'two_million'   => [ 2000000.0,   200000000 ],
         ];
     }
 
@@ -258,11 +268,11 @@ class StripeApiTest extends LTMS_Unit_Test_Case {
 
     public static function currency_case_provider(): array {
         return [
-            'cop_lower'  => [ 'cop', 10000.0, 10000 ],
-            'cop_upper'  => [ 'COP', 10000.0, 10000 ],
-            'cop_mixed'  => [ 'Cop', 10000.0, 10000 ],
-            'mxn_lower'  => [ 'mxn', 100.0,   10000 ],
-            'mxn_upper'  => [ 'MXN', 100.0,   10000 ],
+            'cop_lower'  => [ 'cop', 10000.0, 1000000 ],
+            'cop_upper'  => [ 'COP', 10000.0, 1000000 ],
+            'cop_mixed'  => [ 'Cop', 10000.0, 1000000 ],
+            'mxn_lower'  => [ 'mxn', 100.0,   10000   ],
+            'mxn_upper'  => [ 'MXN', 100.0,   10000   ],
         ];
     }
 

@@ -139,7 +139,7 @@ class AuditCiclo17OrderPaidListenerFixesTest extends LTMS_Unit_Test_Case {
 		$this->assertNotFalse( $method_pos, 'on_order_paid debe existir.' );
 
 		// on_order_paid mide ~9,000 bytes post-fix.
-		$method_block = substr( $source, $method_pos, 9500 );
+		$method_block = substr( $source, $method_pos, 16000 );
 
 		$this->assertStringContainsString(
 			'false === $claimed',
@@ -158,7 +158,7 @@ class AuditCiclo17OrderPaidListenerFixesTest extends LTMS_Unit_Test_Case {
 		$method_pos = strpos( $source, 'function on_order_paid' );
 		$this->assertNotFalse( $method_pos, 'on_order_paid debe existir.' );
 
-		$method_block = substr( $source, $method_pos, 9500 );
+		$method_block = substr( $source, $method_pos, 16000 );
 
 		$this->assertStringContainsString(
 			'0 === (int) $claimed',
@@ -177,7 +177,7 @@ class AuditCiclo17OrderPaidListenerFixesTest extends LTMS_Unit_Test_Case {
 		$method_pos = strpos( $source, 'function on_order_paid' );
 		$this->assertNotFalse( $method_pos, 'on_order_paid debe existir.' );
 
-		$method_block = substr( $source, $method_pos, 9500 );
+		$method_block = substr( $source, $method_pos, 16000 );
 
 		// Buscar el token critico.
 		$token_pos = strpos( $method_block, "'ORDER_PAID_ATOMIC_CLAIM_DB_FAILED'," );
@@ -578,6 +578,24 @@ class AuditCiclo17OrderPaidListenerFixesTest extends LTMS_Unit_Test_Case {
 		);
 	}
 
+	public function test_paid_effects_claim_is_crash_resumable(): void {
+		$this->assertFileExists( self::OP_PATH );
+		$source = file_get_contents( self::OP_PATH );
+
+		$this->assertStringContainsString( 'MONEY-E2E-PAID-EFFECTS-001', $source );
+		$this->assertStringContainsString( '$claim_token', $source );
+		$this->assertStringContainsString( '$stale_before', $source );
+		$this->assertStringContainsString( 'SET meta_value = %d WHERE post_id = %d', $source );
+		$this->assertStringContainsString( 'CAST(meta_value AS UNSIGNED) < %d', $source );
+		$this->assertStringContainsString( 'SELECT GET_LOCK', $source );
+		$this->assertStringContainsString( "SET meta_value = 'indeterminate'", $source );
+		$this->assertStringContainsString( "SET meta_value = '1'", $source );
+		$this->assertStringContainsString( '_ltms_order_paid_effects_completed', $source );
+		$this->assertStringContainsString( '_ltms_order_paid_claim_protocol', $source );
+		$this->assertStringContainsString( 'function stale_claim_has_financial_evidence', $source );
+		$this->assertStringContainsString( 'function is_order_processing_complete', $source );
+	}
+
 	/**
 	 * Cross-check: los hooks init deben seguir registrados (regresion
 	 * guard - los fixes del Ciclo 17 no tocan init).
@@ -604,7 +622,7 @@ class AuditCiclo17OrderPaidListenerFixesTest extends LTMS_Unit_Test_Case {
 
 		$this->assertStringContainsString( 'if ( $commission_result === false )', $source );
 		$this->assertStringContainsString( 'if ( $commission_result === null )', $source );
-		$this->assertStringContainsString( "meta_value = '0' WHERE post_id = %d AND meta_key = %s AND meta_value = '1'", $source );
+		$this->assertStringContainsString( "meta_value = '0' WHERE post_id = %d AND meta_key = %s AND meta_value = %d", $source );
 		$this->assertStringContainsString( 'COMMISSION_CLAIM_RESET_FAILED', $source );
 		$this->assertStringContainsString( 'COMMISSION_POST_COMMIT_ERROR', $source );
 		$this->assertStringContainsString( 'return false;', $source, 'El split transaccional fallido debe propagar false para habilitar retry.' );

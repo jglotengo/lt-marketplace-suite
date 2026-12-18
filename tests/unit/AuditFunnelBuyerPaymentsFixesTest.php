@@ -92,8 +92,10 @@ class AuditFunnelBuyerPaymentsFixesTest extends LTMS_Unit_Test_Case {
 	}
 
 	protected function tearDown(): void {
-		\LTMS_Core_Config::flush_cache();
-		parent::tearDown();
+        \LTMS_Api_Factory::register( 'openpay', \LTMS_Api_Openpay::class );
+        \LTMS_Api_Factory::reset_all();
+        \LTMS_Core_Config::flush_cache();
+        parent::tearDown();
 	}
 
 	// ════════════════════════════════════════════════════════════════════
@@ -312,6 +314,22 @@ class AuditFunnelBuyerPaymentsFixesTest extends LTMS_Unit_Test_Case {
 		$this->assertStringContainsString( '500', $source );
 	}
 
+	public function test_stripe_seen_is_written_only_after_successful_dispatch(): void {
+		$this->assertFileExists( self::STRIPE_WH_PATH );
+		$source = file_get_contents( self::STRIPE_WH_PATH );
+
+		$dispatch_pos = strpos( $source, 'self::dispatch_event( $event_type, $event_data );' );
+		$seen_set_pos = strpos( $source, 'set_transient( $seen_key, 1, HOUR_IN_SECONDS );' );
+		$catch_pos    = strpos( $source, '} catch ( \\Throwable $e ) {' );
+
+		$this->assertNotFalse( $dispatch_pos );
+		$this->assertNotFalse( $seen_set_pos );
+		$this->assertNotFalse( $catch_pos );
+		$this->assertSame( 1, substr_count( $source, 'set_transient( $seen_key, 1, HOUR_IN_SECONDS );' ) );
+		$this->assertGreaterThan( $dispatch_pos, $seen_set_pos, 'Un crash antes/durante dispatch no puede dejar seen persistido.' );
+		$this->assertLessThan( $catch_pos, $seen_set_pos, 'seen debe escribirse en success path, antes del catch.' );
+	}
+
 	// ════════════════════════════════════════════════════════════════════
 	// E. Gateways WC — source-based
 	// ════════════════════════════════════════════════════════════════════
@@ -446,6 +464,7 @@ class AuditFunnelBuyerPaymentsFixesTest extends LTMS_Unit_Test_Case {
 			}
 		);
 
+		Functions\when( 'get_post_meta' )->justReturn( '' );
 		Functions\expect( 'add_post_meta' )->once()->andReturn( true );
 
 		$claimed = null;
@@ -644,6 +663,148 @@ class AuditFunnelBuyerPaymentsFixesTest extends LTMS_Unit_Test_Case {
 	// Helpers
 	// ════════════════════════════════════════════════════════════════════
 
+	public function test_openpay_co_process_refund_returns_wp_error_when_api_rejects(): void {
+		$client = new class extends \LTMS_Abstract_API_Client {
+			public function refund( string $charge_id, float $amount = 0.0, string $description = '' ): array {
+				return [ 'success' => false, 'error' => '[openpay] charge_id inválido.' ];
+			}
+			public function health_check(): array { return [ 'status' => 'ok' ]; }
+			public function get_provider_slug(): string { return 'openpay'; }
+		};
+		$property = new \ReflectionProperty( \LTMS_Api_Factory::class, 'instances' );
+		$property->setAccessible( true );
+		$property->setValue( null, [ 'openpay' => $client ] );
+
+		$order = new class extends \WC_Order {
+			public function get_meta( string $key, bool $single = true ): mixed {
+				return $key === '_openpay_transaction_id' ? 'tr_bad' : '';
+			}
+		};
+		Functions\when( 'wc_get_order' )->justReturn( $order );
+		$gateway = ( new \ReflectionClass( \LTMS_Api_Gateway_Openpay::class ) )->newInstanceWithoutConstructor();
+
+		$result = $gateway->process_refund( 1, 100.0, 'bad charge' );
+
+		$this->assertInstanceOf( \WP_Error::class, $result );
+	}
+
+	public function test_openpay_existing_transaction_reconciles_without_new_charge(): void {
+		$order = $this->make_openpay_order( [ '_openpay_transaction_id' => 'tr_existing' ] );
+		$client = $this->make_openpay_client();
+		$this->inject_factory_instance( 'openpay', $client );
+		$this->prepare_openpay_process( $order );
+
+		$result = $this->make_openpay_gateway()->process_payment( 1 );
+
+		$this->assertSame( 'success', $result['result'] );
+		$this->assertSame( 0, OpenpayProcessTestClient::$charge_calls );
+		$this->assertSame( 1, OpenpayProcessTestClient::$get_charge_calls );
+		$this->assertSame( 1, $order->payment_complete_calls );
+	}
+
+	public function test_openpay_exception_after_charge_keeps_id_and_blocks_retry(): void {
+		$order = $this->make_openpay_order();
+		$order->fail_payment = true;
+		$client = $this->make_openpay_client();
+		$this->inject_factory_instance( 'openpay', $client );
+		$this->prepare_openpay_process( $order );
+
+		$result = $this->make_openpay_gateway()->process_payment( 1 );
+
+		$this->assertSame( 'success', $result['result'] );
+		$this->assertSame( 'tr_new', $order->meta['_openpay_transaction_id'] );
+		$this->assertSame( 'on-hold', $order->new_status );
+		$this->assertSame( 1, OpenpayProcessTestClient::$charge_calls );
+	}
+
+	public function test_openpay_existing_claim_prevents_second_charge(): void {
+		$order = $this->make_openpay_order();
+		$client = $this->make_openpay_client();
+		$this->inject_factory_instance( 'openpay', $client );
+		$this->prepare_openpay_process( $order, false );
+
+		$result = $this->make_openpay_gateway()->process_payment( 1 );
+
+		$this->assertSame( 'success', $result['result'] );
+		$this->assertSame( 0, OpenpayProcessTestClient::$charge_calls );
+		$this->assertSame( 0, $order->payment_complete_calls );
+	}
+
+	public function test_openpay_new_charge_succeeds_and_persists_id(): void {
+		$order = $this->make_openpay_order();
+		$client = $this->make_openpay_client();
+		$this->inject_factory_instance( 'openpay', $client );
+		$this->prepare_openpay_process( $order );
+
+		$result = $this->make_openpay_gateway()->process_payment( 1 );
+
+		$this->assertSame( 'success', $result['result'] );
+		$this->assertSame( 1, OpenpayProcessTestClient::$charge_calls );
+		$this->assertSame( 1, $order->payment_complete_calls );
+		$this->assertSame( 'tr_new', $order->meta['_openpay_transaction_id'] );
+	}
+
+	private function make_openpay_gateway(): \LTMS_Api_Gateway_Openpay {
+		return new class extends \LTMS_Api_Gateway_Openpay {
+			public function get_return_url( $order = null ): string {
+				return 'https://example.test/order-received/1';
+			}
+		};
+	}
+
+	private function make_openpay_order( array $meta = [] ): \WC_Order {
+		return new class( $meta ) extends \WC_Order {
+			public array $meta;
+			public bool $paid = false;
+			public bool $fail_payment = false;
+			public int $payment_complete_calls = 0;
+			public ?string $new_status = null;
+			public function __construct( array $meta ) { $this->meta = $meta; }
+			public function get_id(): int { return 1; }
+			public function get_order_number(): string { return '1'; }
+			public function get_total(): float { return 100.0; }
+			public function get_billing_first_name(): string { return 'Juan'; }
+			public function get_billing_last_name(): string { return 'Pérez'; }
+			public function get_billing_email(): string { return 'buyer@example.test'; }
+			public function get_billing_phone(): string { return '3001234567'; }
+			public function needs_payment(): bool { return ! $this->paid; }
+			public function is_paid(): bool { return $this->paid; }
+			public function has_status( $status ): bool { return in_array( $this->new_status ?? 'pending', (array) $status, true ); }
+			public function get_meta( string $key, bool $single = true ): mixed { return $this->meta[ $key ] ?? ''; }
+			public function update_meta_data( string $key, mixed $value ): void { $this->meta[ $key ] = $value; }
+			public function save(): int { return 1; }
+			public function save_meta_data(): void {}
+			public function update_status( string $status, string $note = '' ): bool { $this->new_status = $status; return true; }
+			public function payment_complete( $transaction_id = '' ): bool {
+				if ( $this->fail_payment ) { throw new \RuntimeException( 'listener failed' ); }
+				$this->payment_complete_calls++;
+				$this->paid = true;
+				return true;
+			}
+		};
+	}
+
+	private function make_openpay_client(): object {
+		OpenpayProcessTestClient::$charge_calls = 0;
+		OpenpayProcessTestClient::$get_charge_calls = 0;
+		\LTMS_Api_Factory::register( 'openpay', OpenpayProcessTestClient::class );
+		return new OpenpayProcessTestClient();
+	}
+
+	private function prepare_openpay_process( \WC_Order $order, bool $claim_available = true ): void {
+		$_POST = [ 'openpay_token' => 'tok_test', 'openpay_device_session_id' => 'dev_test' ];
+		Functions\when( 'wc_get_order' )->justReturn( $order );
+		Functions\when( 'wp_unslash' )->returnArg();
+		Functions\when( 'sanitize_text_field' )->returnArg();
+		Functions\when( 'get_woocommerce_currency' )->justReturn( 'COP' );
+		Functions\when( 'add_post_meta' )->justReturn( $claim_available );
+		Functions\when( 'delete_post_meta' )->justReturn( true );
+		Functions\when( 'wc_add_notice' )->alias( static function(): void {} );
+		$wc = new \stdClass();
+		$wc->cart = new class { public function empty_cart(): void {} };
+		Functions\when( 'WC' )->alias( static fn() => $wc );
+	}
+
 	private function make_order( int $id = 1 ): \WC_Order {
 		return new class( $id ) extends \WC_Order {
 			public function __construct( private int $order_id ) {}
@@ -663,4 +824,22 @@ class AuditFunnelBuyerPaymentsFixesTest extends LTMS_Unit_Test_Case {
 		$instances[ $provider ] = $stub;
 		$prop->setValue( null, $instances );
 	}
+}
+
+final class OpenpayProcessTestClient extends \LTMS_Abstract_API_Client {
+    public static int $charge_calls = 0;
+    public static int $get_charge_calls = 0;
+
+    public function charge( array $data ): array {
+        self::$charge_calls++;
+        return [ 'id' => 'tr_new', 'status' => 'completed', 'amount' => 100.0, 'authorization' => 'AUTH', 'raw' => [] ];
+    }
+
+    public function get_charge( string $charge_id ): array {
+        self::$get_charge_calls++;
+        return [ 'id' => $charge_id, 'status' => 'completed', 'amount' => 100.0 ];
+    }
+
+    public function health_check(): array { return [ 'status' => 'ok' ]; }
+    public function get_provider_slug(): string { return 'openpay'; }
 }
