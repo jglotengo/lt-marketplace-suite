@@ -813,27 +813,14 @@ final class LTMS_Alegra_Sync {
     // ── Lógica de negocio principal ───────────────────────────────
 
     /**
-     * Crea la factura de COMISIÓN del marketplace para un pedido WooCommerce.
+     * AC-003 (AUDIT-CONTABLE-2026-12-18): resolución de vendor compartida por
+     * la factura de comisión y su pago. Orden: meta del pedido → meta del
+     * primer item con vendor → relectura desde BD (caché stale HPOS). El
+     * segundo valor es el pedido a usar en adelante (fresco si hubo relectura).
      *
-     * Modelo legal (M-201): el marketplace emite factura electrónica DIAN únicamente
-     * por su comisión de intermediación, dirigida al VENDEDOR como cliente Alegra.
-     * El vendedor emite por separado su propia factura del producto al comprador final
-     * (modelo "cada vendedor factura propio" — fuera del scope LTMS).
-     *
-     * Si el pedido no tiene vendor_id o platform_fee > 0, no se crea factura.
-     *
-     * @param \WC_Order $order Pedido completado.
-     * @return array Respuesta de la API Alegra (con id, numberTemplate, status).
-     * @throws \RuntimeException
+     * @return array{0:int,1:\WC_Order} [vendor_id, order]
      */
-    public function create_invoice_for_order( \WC_Order $order ): array {
-        $client = LTMS_Api_Factory::get( 'alegra' );
-
-        // ── Resolución del vendor_id ─────────────────────────────────────────
-        // Orden de prioridad:
-        //   1. Meta directa del pedido (_ltms_vendor_id)
-        //   2. Meta de los productos del pedido (primer item con vendor)
-        //   3. Releer desde BD si el objeto tiene caché stale (HPOS)
+    private function resolve_invoice_vendor( \WC_Order $order ): array {
         $vendor_id = (int) $order->get_meta( '_ltms_vendor_id' );
 
         if ( ! $vendor_id ) {
@@ -857,6 +844,36 @@ final class LTMS_Alegra_Sync {
                 }
             }
         }
+
+        return [ $vendor_id, $order ];
+    }
+
+    /**
+     * Crea la factura de COMISIÓN del marketplace para un pedido WooCommerce.
+     *
+     * Modelo legal (M-201): el marketplace emite factura electrónica DIAN únicamente
+     * por su comisión de intermediación, dirigida al VENDEDOR como cliente Alegra.
+     * El vendedor emite por separado su propia factura del producto al comprador final
+     * (modelo "cada vendedor factura propio" — fuera del scope LTMS).
+     *
+     * Si el pedido no tiene vendor_id o platform_fee > 0, no se crea factura.
+     *
+     * @param \WC_Order $order Pedido completado.
+     * @return array Respuesta de la API Alegra (con id, numberTemplate, status).
+     * @throws \RuntimeException
+     */
+    public function create_invoice_for_order( \WC_Order $order ): array {
+        $client = LTMS_Api_Factory::get( 'alegra' );
+
+        // ── Resolución del vendor_id ─────────────────────────────────────────
+        // Orden de prioridad:
+        //   1. Meta directa del pedido (_ltms_vendor_id)
+        //   2. Meta de los productos del pedido (primer item con vendor)
+        //   3. Releer desde BD si el objeto tiene caché stale (HPOS)
+        // AC-003 (AUDIT-CONTABLE-2026-12-18): helper compartido — el mismo
+        // vendor resuelve la factura y su pago (evita mezclar comisiones de
+        // vendors distintos en pedidos multi-vendor).
+        [ $vendor_id, $order ] = $this->resolve_invoice_vendor( $order );
 
         if ( ! $vendor_id ) {
             throw new \RuntimeException(
@@ -1867,11 +1884,23 @@ final class LTMS_Alegra_Sync {
             $payment_amount = (float) $order->get_meta( '_ltms_platform_fee' );
             if ( $payment_amount <= 0 ) {
                 global $wpdb;
-                // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-                $payment_amount = (float) $wpdb->get_var( $wpdb->prepare(
-                    "SELECT commission_amount FROM `{$wpdb->prefix}lt_commissions` WHERE order_id = %d LIMIT 1",
-                    $order->get_id()
-                ) );
+                // AC-003 (AUDIT-CONTABLE-2026-12-18): filtrar por el vendor de la
+                // factura cuando se resuelve — en multi-vendor el LIMIT 1 sin
+                // filtro podía tomar la comisión de OTRO vendor.
+                [ $vendor_id, $order ] = $this->resolve_invoice_vendor( $order );
+                if ( $vendor_id > 0 ) {
+                    // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+                    $payment_amount = (float) $wpdb->get_var( $wpdb->prepare(
+                        "SELECT commission_amount FROM `{$wpdb->prefix}lt_commissions` WHERE order_id = %d AND vendor_id = %d LIMIT 1",
+                        $order->get_id(), $vendor_id
+                    ) );
+                } else {
+                    // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+                    $payment_amount = (float) $wpdb->get_var( $wpdb->prepare(
+                        "SELECT commission_amount FROM `{$wpdb->prefix}lt_commissions` WHERE order_id = %d LIMIT 1",
+                        $order->get_id()
+                    ) );
+                }
             }
             if ( $payment_amount <= 0 ) {
                 // Último recurso: consultar el total real de la factura en Alegra.

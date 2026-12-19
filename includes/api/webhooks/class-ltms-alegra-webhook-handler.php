@@ -117,10 +117,12 @@ final class LTMS_Alegra_Webhook_Handler {
             );
             return new \WP_REST_Response( [ 'message' => 'Already processed' ], 200 );
         }
-        set_transient( $seen_key, 1, HOUR_IN_SECONDS );
 
-        // 3. Despachar por tipo de evento. Si falla o responde 4xx, liberar
-        // la marca de idempotencia para que el reintento no se pierda.
+        // 3. Despachar por tipo de evento.
+        // AC-002 (AUDIT-CONTABLE-2026-12-18): la marca de idempotencia se
+        // persiste SOLO tras procesar con éxito (patrón Stripe/Addi) — un crash
+        // a mitad del dispatch ya no convierte el reintento de Alegra en un
+        // falso "Already processed" que pierde el evento.
         try {
             if ( in_array( $event, self::INVOICE_EVENTS, true ) ) {
                 $response = self::handle_invoice_event( $event, $body );
@@ -135,12 +137,11 @@ final class LTMS_Alegra_Webhook_Handler {
                 $response = new \WP_REST_Response( [ 'received' => true, 'processed' => false ], 200 );
             }
         } catch ( \Throwable $e ) {
-            delete_transient( $seen_key );
             throw $e;
         }
 
-        if ( $response->get_status() >= 400 ) {
-            delete_transient( $seen_key );
+        if ( $response->get_status() < 400 ) {
+            set_transient( $seen_key, 1, HOUR_IN_SECONDS );
         }
 
         return $response;

@@ -34,12 +34,12 @@ Tras `MONEY-E2E-PAYOUT-NET-001`, `run_monthly_accounting_close()` contaba el gas
 - Suite completa local: **6,031 tests / 14,494 assertions / 3 skipped — OK**.
 - Deploy: commit `f2af325b`, lint remoto, OPcache reset, reload, flush y cierre mensual real ejecutado en SG contra datos de producción (ver payload en el registro de la sesión).
 
-### Backlog P3 (no accionado)
+### Backlog P3 — accionado parcialmente (2026-12-19)
 
-- Webhook Alegra marca idempotencia antes del dispatch (ventana de crash mínima; patrón post-dispatch ya existe en Stripe/Addi).
-- `register_invoice_payment`: fallback de comisión sin filtro vendor en pedidos multi-vendor (mitigado por 3er fallback GET /invoices/{id}).
-- `ltms_payout_wallet_error` sin listeners (punto de extensión vacío).
-- `register_platform_commission` @deprecated con comentario de rollback (cumple política de código muerto documentado).
+- **AC-002 (fix aplicado):** webhook Alegra persiste la marca de idempotencia SOLO tras dispatch exitoso (patrón Stripe/Addi) + test de éxito nuevo.
+- **AC-003 (fix aplicado):** `register_invoice_payment()` filtra el fallback de comisión por el vendor resuelto vía helper compartido `resolve_invoice_vendor()` (meta pedido → item → relectura fresca) + 4 tests del resolver.
+- Sin cambio (documentados): `ltms_payout_wallet_error` sin listeners (punto de extensión vacío); `register_platform_commission` @deprecated con comentario de rollback (cumple política de código muerto documentado).
+- Suite tras los P3: **6,036 tests / 14,504 assertions / 3 skipped — OK**.
 
 ---
 

@@ -26,8 +26,21 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 >   idempotencia; DV DIAN; NC-1 retenciones CO/MX con aliases de KYC.
 > - Regresión nueva `AccountingMonthlyCloseTest` (4 tests, 14 assertions).
 > - Suite completa **6,031 / 14,494 / 3 skipped — OK**.
-> - Backlog P3: dedup del webhook Alegra antes del dispatch; fallback de
->   comisión sin filtro vendor; `ltms_payout_wallet_error` sin listeners.
+
+### Fixed — P3 del backlog contable (`AC-002`/`AC-003`, mismo ciclo)
+
+> - **AC-002 — webhook Alegra:** la marca de idempotencia ahora se persiste
+>   SOLO tras procesar con éxito (patrón Stripe/Addi). Un crash a mitad del
+>   dispatch ya no convierte el reintento de Alegra en un falso
+>   "Already processed" que pierde el evento. Test nuevo de éxito.
+> - **AC-003 — pago de factura:** el fallback de comisión en
+>   `register_invoice_payment()` filtra por el vendor resuelto (helper
+>   compartido `resolve_invoice_vendor()`) — en pedidos multi-vendor el
+>   `LIMIT 1` sin filtro podía tomar la comisión de OTRO vendor. 4 tests
+>   nuevos del resolver (meta → item → relectura fresca).
+> - Quedan documentados sin cambio: `ltms_payout_wallet_error` sin listeners
+>   (punto de extensión) y `register_platform_commission` @deprecated (rollback).
+> - Suite completa **6,036 / 14,504 / 3 skipped — OK**.
 
 ## [Unreleased] — 2026-12-17
 
