@@ -32,8 +32,14 @@
 ### Pendientes
 
 - Rotación de contraseña SSH y PAT de GitHub (heredado, acción del owner).
-- 99Envíos bloqueado hasta credenciales/permisos reales y piloto controlado.
-- Triage de errores históricos de `php_errorlog` (Dropi `set_meta`, retención/duplicados, migrations antiguas) sigue sin tarea dedicada.
+- 99Envíos: hilo abierto con 99Envíos; borrador de respuesta preparado (B2B §12, credenciales por canal seguro, piloto controlado). Bloqueado hasta credenciales reales.
+
+### Triage de errores históricos de `php_errorlog` (2026-12-18)
+
+- **Retención/duplicados — sin bug activo:** las entradas `Duplicate entry '' for key 'bkr_lt_wallet_transactions.udx_reference'` (09-dic 19:37 y 10-dic 19:55 UTC) son previas al fix `50fda634` `PRIVACY-REFERENCE-UNIQUE-2026-12-10` (commiteado 10-dic 20:19 UTC), que sustituye `reference=''` por `CONCAT('ret-', id)` con test de regresión dedicado. El error del 10-dic 20:06 (`SET reference='' WHERE id IN (125,126)`) fue un `wp eval` manual, no el cron. Desde el 11-dic el cron diario corre sin recurrencias (8 días limpios en producción, verificado tras el deploy `6e903300`).
+- **Parse errors de `wp eval` (08/10/14 dic):** operacionales (quotes PowerShell→SSH), no del plugin.
+- **Post-deploy `6e903300` (18-dic):** 0 entradas en `php_errorlog`; `lt_audit_logs` solo muestra `PAYOUT_CRON_SKIP/CLEANUP` y actividad rutinaria de Dropi (`REFRESH_DONE`); sin `REFUND_*/STRIPE_*/ORDER_PAID_*` anómalos.
+- **Inventario completo de errores históricos (18-dic, ambos logs, ~8,800 líneas):** todos con fix confirmado en HEAD y cero recurrencias: `set_expiry_date()` en sales-booster (395 fatales, última 06-dic — fix PROD-CRON-HOTFIX-2026-12-06), Dropi `WC_Product_Simple::set_meta()` (33, última 09-dic — fix documentado en dropi-sync + test `DropiSyncRefreshTest`), `send_balance_due_reminders` TypeError (7, última 05-dic — registro eliminado en HEAD), mu-plugin faltante `wp-siteground-control.php` (4,202 warnings, última 28-Nov — archivo eliminado, nada lo referencia, autodetenido), retención `udx_reference` (cerrada arriba), `COMMISSION_UNIQUE_INDEX_FAILED` (1, histórico sustituido por columna generada). Operacionales sin acción del plugin: parse errors de `wp eval` por quotes SSH (7), memory exhausted en l10n de WP (63, hosting), broken pipe de wp-cli (42). No hay bugs activos del plugin en los logs.
 
 ---
 
