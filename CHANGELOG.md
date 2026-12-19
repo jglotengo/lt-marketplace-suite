@@ -4,6 +4,31 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-18 (ciclo contable)
+
+### Fixed — AUDIT-CONTABLE-2026-12-18 / `AC-001` (conciliación cierre LTMS ↔ Alegra)
+
+> Auditoría E2E del proceso contable con decisión de negocio del owner: Alegra
+> como único servicio contable habilitado (99Envíos deshabilitado; híbrido
+> posible a futuro). 10 flujos auditados (factura comisión, egresos, notas de
+> crédito, contactos/DV DIAN, webhook, cierre mensual, AR/AP, GMF/certificados,
+> donaciones, interacción 99Envíos).
+>
+> - **AC-001:** tras `MONEY-E2E-PAYOUT-NET-001`, el cierre mensual contaba el
+>   gasto de payouts como bruto del wallet mientras Alegra registra el egreso
+>   neto → discrepancia estructural de conciliación por el fee de retiro. Ahora
+>   el gasto usa el NETO del payout completed (mismo disparador que el egreso
+>   Alegra) con líneas de conciliación nuevas (`payout_fees_retained`,
+>   `payouts_gross_wallet`) y fallback bruto documentado (legacy sin vínculo a
+>   payout_requests / ruta de error).
+> - **Verificado sin hallazgos:** la decisión Alegra-only es operable — cero
+>   dependencias contables de 99Envíos; webhook Alegra fail-closed con
+>   idempotencia; DV DIAN; NC-1 retenciones CO/MX con aliases de KYC.
+> - Regresión nueva `AccountingMonthlyCloseTest` (4 tests, 14 assertions).
+> - Suite completa **6,031 / 14,494 / 3 skipped — OK**.
+> - Backlog P3: dedup del webhook Alegra antes del dispatch; fallback de
+>   comisión sin filtro vendor; `ltms_payout_wallet_error` sin listeners.
+
 ## [Unreleased] — 2026-12-17
 
 ### Fixed — CICLO-PAGOS-001 / `MONEY-E2E-REFUND-CANCEL-NEG-001` (hardening E2E de cobros, reembolsos y payouts)

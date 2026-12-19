@@ -537,6 +537,7 @@ class LTMS_Accounting_Compliance {
         $c_table  = $wpdb->prefix . 'lt_commissions';
         $tx_table = $wpdb->prefix . 'lt_wallet_transactions';
         $sc_table = $wpdb->prefix . 'lt_shipping_cost_ledger';
+        $p_table  = $wpdb->prefix . 'lt_payout_requests';
 
         $date_from = sprintf( '%04d-%02d-01', $year, $month );
         $date_to   = gmdate( 'Y-m-t', strtotime( $date_from ) );
@@ -552,14 +553,45 @@ class LTMS_Accounting_Compliance {
             $dt_from, $dt_to
         ) );
 
-        // 2. Gastos: payouts a vendors (wallet tx type='payout').
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-        $payouts = (float) $wpdb->get_var( $wpdb->prepare(
+        // 2. Gastos: payouts a vendors.
+        // AC-001 (AUDIT-CONTABLE-2026-12-18) / MONEY-E2E-PAYOUT-NET-001: el
+        // débito bruto del wallet incluye el fee del retiro que el marketplace
+        // retiene. El egreso registrado en Alegra y el desembolso bancario real
+        // usan el NETO (mismo disparador ltms_payout_completed, payout completed).
+        // Para conciliar 1:1 con Alegra, el gasto del cierre usa el NETO del
+        // payout completed; el fee queda como línea informativa (ninguno de los
+        // dos libros lo registra aún como ingreso — omisión consistente, el
+        // contador decide si se modela después). Fallback bruto documentado para
+        // legacy sin vínculo a payout_requests y para payouts en ruta de error.
+        $payouts_gross = (float) $wpdb->get_var( $wpdb->prepare(
             "SELECT COALESCE(SUM(amount), 0) FROM `{$tx_table}`
              WHERE type = 'payout' AND status = 'completed'
              AND created_at BETWEEN %s AND %s",
             $dt_from, $dt_to
         ) );
+        $payouts         = $payouts_gross;
+        $payout_fees     = 0.0;
+        if ( $payouts_gross > 0
+            && $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $p_table ) ) === $p_table ) {
+            $payout_row = $wpdb->get_row( $wpdb->prepare(
+                "SELECT
+                    COALESCE(SUM(CASE WHEN pr.status = 'completed' THEN COALESCE(pr.net_amount, tx.amount) ELSE tx.amount END), 0) AS net_settled,
+                    COALESCE(SUM(CASE WHEN pr.status = 'completed' THEN COALESCE(pr.fee, 0) ELSE 0 END), 0) AS fees_retained,
+                    COALESCE(SUM(tx.amount), 0) AS gross_wallet
+                 FROM `{$tx_table}` tx
+                 LEFT JOIN `{$p_table}` pr ON pr.transaction_id = tx.id
+                 WHERE tx.type = 'payout' AND tx.status = 'completed'
+                   AND tx.created_at BETWEEN %s AND %s",
+                $dt_from, $dt_to
+            ), ARRAY_A );
+            if ( is_array( $payout_row ) ) {
+                $payout_net_settled = (float) ( $payout_row['net_settled'] ?? $payouts_gross );
+                $payout_fees        = (float) ( $payout_row['fees_retained'] ?? 0.0 );
+                // Defensa: el neto no puede exceder el bruto del wallet ni ser negativo.
+                $payout_net_settled = min( max( 0.0, $payout_net_settled ), $payouts_gross );
+                $payouts            = $payout_net_settled;
+            }
+        }
 
         // 3. Gastos: costos de carrier (real_cost en shipping cost ledger).
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
@@ -649,6 +681,9 @@ class LTMS_Accounting_Compliance {
             'norma'             => 'NIIF C-1 — Cierre contable mensual',
             'platform_revenue'  => round( $platform_revenue, 2 ),
             'payouts'           => round( $payouts, 2 ),
+            'payouts_net_settled' => round( $payouts, 2 ),
+            'payouts_gross_wallet' => round( $payouts_gross, 2 ),
+            'payout_fees_retained' => round( $payout_fees, 2 ),
             'carrier_costs'     => round( $carrier_costs, 2 ),
             'gmf_4x1000'        => round( $gmf, 2 ),
             'retefuente'        => round( $retefuente, 2 ),
