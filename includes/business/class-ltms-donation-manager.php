@@ -81,6 +81,20 @@ final class LTMS_Donation_Manager {
         if ( ! wp_next_scheduled( 'ltms_donation_recover_processing' ) ) {
             wp_schedule_event( time() + 900, 'every_15_minutes', 'ltms_donation_recover_processing' );
         }
+
+        // DV-002 (AUDIT-TESORERO-2026-12-19): el scheduling de payout/certificate
+        // vivía SOLO en el activator (activación fresh) — en producción los
+        // eventos no estaban agendados y la transferencia a la fundación no
+        // corría automáticamente. Mismo patrón self-healing que el recover de
+        // arriba y que Wallet::init(): re-agendar con guard en cada init.
+        if ( ! wp_next_scheduled( 'ltms_donation_payout_cron' ) ) {
+            $frequency = LTMS_Core_Config::get( 'ltms_donation_payout_frequency', 'monthly' );
+            $schedule  = $frequency === 'weekly' ? 'weekly' : 'monthly';
+            wp_schedule_event( time() + 3600, $schedule, 'ltms_donation_payout_cron' );
+        }
+        if ( ! wp_next_scheduled( 'ltms_donation_certificate_cron' ) ) {
+            wp_schedule_event( time() + 3600, 'monthly', 'ltms_donation_certificate_cron' );
+        }
     }
 
     /**
