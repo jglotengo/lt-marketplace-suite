@@ -2,15 +2,16 @@
 
 Checklist paso a paso para desplegar de forma segura en producción.
 
-> **Estado actual (2026-12-17):** CICLO-PAGOS-001 desplegado en GitHub `main` y
-> SiteGround: hardening E2E de cobros, reembolsos y payouts (Stripe COP 2 decimales,
-> captura bajo lock MySQL, webhooks crash-safe, OpenPay anti-doble-cargo, Addi
-> server-side verify, wallet idempotency con payload, payouts con identidad de
-> wallet) + P0 `MONEY-E2E-REFUND-CANCEL-NEG-001` (cancel-hold con saldo negativo
-> permitido y freeze de holds tras clawback fallback — evita doble pago por cron).
-> Suite local **6,027 / 14,480 / 3 skipped — OK**; foco pagos **688 / 1,460**.
-> Detalle: `QA_REPORT.md` §0.53. Estado previo de feeds (`dd6159bb`, §0.52) sigue
-> vigente: `/shopping-feed.xml` 2,046 ítems con envío 0 COP (`free_absorbed`).
+> **Estado actual (2026-12-19):** AUDIT-CONTABLE-2026-12-18 desplegado en GitHub
+> `main` y SiteGround (`dca424db`): decisión de negocio Alegra como único servicio
+> contable (99Envíos deshabilitado, cero dependencias contables) + fix AC-001 — el
+> cierre mensual NIIF C-1 usa el NETO desembolsado como gasto de payouts (concilia
+> 1:1 con egresos Alegra/banco) con líneas de conciliación `payout_fees_retained` /
+> `payouts_gross_wallet` / `payouts_net_settled`. Test nuevo `AccountingMonthlyCloseTest`.
+> Suite local **6,031 / 14,494 / 3 skipped — OK**. Cierre real ejecutado en SG
+> (nov 2026: revenue 35.76, 2 ops; `lt_payout_requests` completed = 0 históricos).
+> Detalle: `QA_REPORT.md` §0.54. Estados previos: CICLO-PAGOS-001 (`6e903300`, §0.53)
+> y feeds (`dd6159bb`, §0.52) siguen vigentes.
 >
 > **Seguridad pendiente:** rotar la contraseña SSH y el PAT de GitHub expuestos
 > en salidas de chat; no reutilizar valores históricos.
