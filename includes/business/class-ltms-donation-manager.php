@@ -349,6 +349,26 @@ final class LTMS_Donation_Manager {
         }
 
         foreach ( $donations as $donation ) {
+            // DV-001 (AUDIT-TESORERO-2026-12-19): SOLO las donaciones 'credited'
+            // tienen dinero real en la wallet de la fundación. Una 'pending' fue
+            // insertada pero su crédito a wallet nunca se ejecutó (crash entre
+            // INSERT y Wallet::credit — ver recover_pending_donations).
+            // Debitarla crearía dinero fantasma negativo en la fundación.
+            if ( ( $donation->status ?? '' ) === 'pending' ) {
+                LTMS_Core_Logger::warning(
+                    'DONATION_REVERSAL_PENDING_NO_CREDIT',
+                    sprintf(
+                        'Donación #%d (orden #%d): refund recibido con status pending — nunca fue acreditada a wallet; se marca reversed SIN débito (DV-001).',
+                        (int) $donation->id,
+                        $order_id
+                    ),
+                    [ 'donation_id' => (int) $donation->id, 'order_id' => $order_id, 'refund_id' => $refund_id ]
+                );
+                $wpdb->update( $donations_table, [ 'status' => 'reversed' ], [ 'id' => $donation->id ] );
+                do_action( 'ltms_donation_reversed', (int) $donation->id, $order_id, $refund_id );
+                continue;
+            }
+
             // Debit foundation wallet (funds leaving the foundation back to platform).
             // Wallet::debit() throws on insufficient funds — catch and log.
             try {
@@ -956,10 +976,16 @@ final class LTMS_Donation_Manager {
         $now            = current_time( 'mysql', true );
 
         if ( empty( $stuck ) ) {
+            // DV-001: aunque no haya 'processing', el cron también reconcilia
+            // donaciones stuck en 'pending' (crash entre INSERT y crédito).
+            $pending_stats = self::recover_pending_donations();
+
             return [
-                'recovered_paid' => 0,
-                'reverted'       => 0,
-                'total'          => 0,
+                'recovered_paid'     => 0,
+                'reverted'           => 0,
+                'total'              => (int) $pending_stats['total'],
+                'pending_reconciled' => (int) $pending_stats['reconciled'],
+                'pending_failed'     => (int) $pending_stats['failed'],
             ];
         }
 
@@ -1050,10 +1076,97 @@ final class LTMS_Donation_Manager {
             ]
         );
 
+        // DV-001: reconciliar también las stuck 'pending' (crash entre INSERT y
+        // Wallet::credit — sin recovery quedaban pendientes para siempre y un
+        // refund posterior las debitaba como dinero fantasma).
+        $pending_stats = self::recover_pending_donations();
+
         return [
-            'recovered_paid' => $recovered_paid,
-            'reverted'       => $reverted,
-            'total'          => count( $stuck ),
+            'recovered_paid'     => $recovered_paid,
+            'reverted'           => $reverted,
+            'total'              => count( $stuck ) + (int) $pending_stats['total'],
+            'pending_reconciled' => (int) $pending_stats['reconciled'],
+            'pending_failed'     => (int) $pending_stats['failed'],
         ];
+    }
+
+    /**
+     * DV-001 (AUDIT-TESORERO-2026-12-19): reconcilia donaciones stuck en
+     * 'pending' — un crash entre el INSERT de la fila y Wallet::credit() dejaba
+     * la fila 'pending' para siempre: on_order_paid() retorna temprano por su
+     * check de idempotencia (la orden YA tiene fila) y el recovery de
+     * 'processing' no las veía. Reconciliación POR EVIDENCIA (mismo principio
+     * del order-paid-listener: la ausencia de prueba nunca crea dinero nuevo):
+     *   - Existe la tx de crédito (reference donation_credit_o{order}_d{id}) →
+     *     'credited' (el crash fue entre crédito y update de estado).
+     *   - NO existe → 'failed' + CRITICAL para revisión manual. NUNCA se
+     *     acredita dinero nuevo desde un job de recovery.
+     *
+     * @return array{reconciled:int,failed:int,total:int}
+     */
+    public static function recover_pending_donations(): array {
+        global $wpdb;
+
+        $donations_tbl = $wpdb->prefix . self::TABLE_DONATIONS;
+        $tx_tbl        = $wpdb->prefix . 'lt_wallet_transactions';
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL
+        $stuck = $wpdb->get_results(
+            "SELECT * FROM `{$donations_tbl}` WHERE status = 'pending' AND created_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 10 MINUTE) ORDER BY id ASC LIMIT 100"
+        );
+
+        $reconciled = 0;
+        $failed     = 0;
+
+        if ( empty( $stuck ) ) {
+            return [ 'reconciled' => 0, 'failed' => 0, 'total' => 0 ];
+        }
+
+        foreach ( $stuck as $donation ) {
+            $reference = sprintf( 'donation_credit_o%d_d%d', (int) $donation->order_id, (int) $donation->id );
+
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL
+            $credit_tx_id = (int) $wpdb->get_var(
+                $wpdb->prepare(
+                    "SELECT id FROM `{$tx_tbl}` WHERE `reference` = %s LIMIT 1",
+                    $reference
+                )
+            );
+
+            if ( $credit_tx_id > 0 ) {
+                // El crédito SÍ ocurrió — el crash fue entre crédito y update.
+                // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                $wpdb->update( $donations_tbl, [ 'status' => 'credited' ], [ 'id' => $donation->id ] );
+                $reconciled++;
+                continue;
+            }
+
+            // Sin evidencia de crédito → 'failed' + CRITICAL (revisión manual).
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            $wpdb->update( $donations_tbl, [ 'status' => 'failed' ], [ 'id' => $donation->id ] );
+            $failed++;
+            LTMS_Core_Logger::critical(
+                'DONATION_PENDING_NO_CREDIT_TX',
+                sprintf(
+                    'Donación #%d (orden #%d): stuck pending sin tx de crédito — marcada failed; requiere revisión manual (DV-001).',
+                    (int) $donation->id,
+                    (int) $donation->order_id
+                ),
+                [ 'donation_id' => (int) $donation->id, 'order_id' => (int) $donation->order_id, 'reference' => $reference ]
+            );
+        }
+
+        LTMS_Core_Logger::info(
+            'DONATION_RECOVER_PENDING',
+            sprintf(
+                'Reconciliadas %d donaciones pending (%d a credited por evidencia, %d a failed sin evidencia)',
+                count( $stuck ),
+                $reconciled,
+                $failed
+            ),
+            [ 'total' => count( $stuck ), 'reconciled' => $reconciled, 'failed' => $failed ]
+        );
+
+        return [ 'reconciled' => $reconciled, 'failed' => $failed, 'total' => count( $stuck ) ];
     }
 }

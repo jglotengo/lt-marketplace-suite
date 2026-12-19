@@ -4,6 +4,34 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-19 (tesorería/fundación)
+
+### Fixed — AUDIT-TESORERO-2026-12-19 (`DV-001`): reversión y recovery de donaciones
+
+> Auditoría E2E del viaje del dinero de la fundación (donaciones): crédito por
+> pedido, reversión por refund, batch bancario, recovery de stuck, certificados,
+> panel admin y conciliación bancaria. El batch de payout ya estaba blindado
+> (DM-1 claim atómico anti doble-débito, MGR-BUG-1/2/5/6/8/10, batch_number con
+> retry, recovery de 'processing' por idempotencia).
+>
+> - **DV-001b (P2, dinero real):** `on_order_refunded()` debitaba la wallet de
+>   la fundación también por donaciones `'pending'` — dinero que NUNCA fue
+>   acreditado (crash entre INSERT y `Wallet::credit()`) salía de la fundación
+>   como fantasma. Ahora solo las `'credited'` se debitan; una `'pending'` se
+>   marca `'reversed'` sin tocar la wallet.
+> - **DV-001a (P2):** ese crash dejaba la fila `'pending'` stuck para siempre
+>   (el idempotency check de `on_order_paid()` retorna temprano y el recovery
+>   solo veía `'processing'`). Nuevo `recover_pending_donations()` en el cron:
+>   reconciliación POR EVIDENCIA — si existe la tx de crédito
+>   (`donation_credit_o{order}_d{id}`) → `'credited'`; si no → `'failed'` +
+>   CRITICAL (fail-closed: un recovery jamás crea dinero nuevo).
+> - **Cobertura:** el módulo no tenía tests → `DonationManagerTest` (5 tests /
+>   19 assertions) con la wallet REAL contra mock wpdb (débitos/créditos se
+>   ejecutan de verdad). Lección de harness: `dbDelta` ya está stubbeado por
+>   `LTMS_Unit_Test_Case` (v2.9.31) — extender la base, nunca definir stubs
+>   globales pre-Patchwork (rompe 4,293 tests con DefinedTooEarly).
+> - Suite completa **6,043 / 14,534 / 3 skipped — OK**.
+
 ## [Unreleased] — 2026-12-19 (viaje del vendedor)
 
 ### Fixed — AUDIT-VIAJE-VENDEDOR-2026-12-19 (`VV-001`/`VV-002`): upgrade comprador → vendedor y anti-confusión

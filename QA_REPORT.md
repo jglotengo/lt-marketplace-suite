@@ -9,6 +9,31 @@
 
 ---
 
+## 0.56. AUDIT-TESORERO-2026-12-19 — E2E del dinero de la fundación (donaciones)
+
+**Scope:** auditoría E2E del viaje del dinero de la fundación — crédito de donaciones, reversión por refund, batch bancario de transferencia, recovery de stuck, certificados, panel admin y conciliación bancaria.
+
+### Hallazgos y fixes
+
+- **DV-001b (P2, dinero real):** `on_order_refunded()` debitaba la wallet de la fundación también por donaciones `'pending'` — dinero nunca acreditado salía como fantasma. Fix: solo `'credited'` se debita; `'pending'` → `'reversed'` sin wallet op + warning.
+- **DV-001a (P2):** crash entre INSERT y `Wallet::credit()` dejaba filas `'pending'` stuck para siempre (sin recovery). Fix: `recover_pending_donations()` en el cron — reconciliación por evidencia (tx de crédito existe → `'credited'`; no existe → `'failed'` + CRITICAL, fail-closed).
+- **Cobertura (P2):** el módulo no tenía tests → `DonationManagerTest` (5/19) con wallet REAL contra mock wpdb.
+
+### Verificado OK sin cambios
+
+- Batch payout: claim atómico anti doble-débito (DM-1), batch_number con retry, limpieza de lotes fallidos (MGR-BUG-6), recuperación de 'processing' por idempotencia (MGR-BUG-1), donaciones sin filtro de mes (MGR-BUG-8).
+- Alegra: journal entries solo cuando el update de estado persistió (MGR-BUG-12); egreso del batch vía `ltms_donation_payout_completed`.
+- Panel admin: nonce + capability en todos los AJAX, manual payout con audit trail (created_by), fallback local por batch específico.
+- Certificados: delegados por acción por lote; cron mensual sobre batches 'paid'.
+- Conciliador bancario: parse de montos + mark reconciled con permisos.
+
+### Verificación
+
+- Suite completa local: **6,043 tests / 14,534 assertions / 3 skipped — OK**.
+- Lección de harness: `dbDelta` ya está stubbeado por `LTMS_Unit_Test_Case` — extender la base y NUNCA definir stubs globales pre-Patchwork (rompió 4,293 tests con DefinedTooEarly).
+
+---
+
 ## 0.55. AUDIT-VIAJE-VENDEDOR-2026-12-19 — Registro/recuperación/login de vendedor + anti-confusión comprador
 
 **Scope:** viaje E2E del vendedor (wizard 3 pasos → verificación email → login → recuperación de contraseña) y reducción de la fricción/confusión entre registro de vendedor y de comprador.
