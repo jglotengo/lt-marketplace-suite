@@ -9,6 +9,40 @@
 
 ---
 
+## 0.54. AUDIT-CONTABLE-2026-12-18 — Auditoría E2E del proceso contable (Alegra-only)
+
+**Scope:** decisión de negocio del owner: Alegra como único servicio contable habilitado (99Envíos deshabilitado; híbrido posible a futuro). Auditoría extremo a extremo del pipeline contable y fix del único hallazgo accionable.
+
+### Cobertura de auditoría (10 flujos, sin hallazgos P0/P1)
+
+- **Pedido pagado → factura de comisión** (M-201): idempotencia AL-1 por anotation, resolución de vendor con 3 fallbacks, IVA FU5, retenciones NC-1 CO/MX con aliases de KYC, FX multi-moneda, aduanas, retry cron con flag limpio.
+- **Payout → egreso Alegra**: idempotencia por payout_id (FU2), flags de fallo persistentes (ALEGRA-003/004), monto neto correcto vs banco.
+- **Refund → nota de crédito**: cola TRIB con snapshot de factura y fecha histórica, reconciliación GET sin segundo POST, clave por refund+invoice (AL-4), vinculada a reversión local.
+- **Contactos**: DV DIAN oficial para NIT, dedup 905 con 3 fallbacks, régimen por NIT.
+- **Webhook Alegra**: fail-closed, rate limit, idempotencia con liberación en fallo, lookup HPOS.
+- **Cierre mensual NIIF C-1 + FX NIIF 9**: ver hallazgo AC-001; FX con umbral de materialidad e idempotencia.
+- **GMF 4x1000**: base ahora = neto desembolsado (correcto fiscalmente tras el change set de pagos); exención mensual con persistencia post-débito (CICLO30).
+- **99Envíos deshabilitado**: cero referencias en todo el pipeline contable — la decisión Alegra-only es operable sin cambios; carta porte (MX) es opcional vía filter.
+
+### AC-001 — Fix aplicado (P2, decisión delegada por el owner)
+
+Tras `MONEY-E2E-PAYOUT-NET-001`, `run_monthly_accounting_close()` contaba el gasto de payouts como **bruto** del wallet mientras el egreso Alegra y el banco usan el **neto** → discrepancia de conciliación por el fee de retiro. Fix: gasto = neto del payout completed (JOIN `wallet_tx ↔ lt_payout_requests` por `transaction_id`, mismo disparador que el egreso Alegra), líneas de conciliación nuevas (`payout_fees_retained`, `payouts_gross_wallet`, `payouts_net_settled`), fallback bruto documentado (legacy sin vínculo / ruta de error) y defensa net ≤ bruto. El fee no se suma al resultado (omisión consistente en ambos libros; modelar como ingreso queda a decisión del contador). **El cierre LTMS ahora concilia 1:1 con Alegra.**
+
+### Verificación
+
+- Regresión nueva `AccountingMonthlyCloseTest` (4 tests / 14 assertions): net vs bruto, fallback legacy, defensa net≤bruto, persistencia del cierre en option.
+- Suite completa local: **6,031 tests / 14,494 assertions / 3 skipped — OK**.
+- Deploy: commit `f2af325b`, lint remoto, OPcache reset, reload, flush y cierre mensual real ejecutado en SG contra datos de producción (ver payload en el registro de la sesión).
+
+### Backlog P3 (no accionado)
+
+- Webhook Alegra marca idempotencia antes del dispatch (ventana de crash mínima; patrón post-dispatch ya existe en Stripe/Addi).
+- `register_invoice_payment`: fallback de comisión sin filtro vendor en pedidos multi-vendor (mitigado por 3er fallback GET /invoices/{id}).
+- `ltms_payout_wallet_error` sin listeners (punto de extensión vacío).
+- `register_platform_commission` @deprecated con comentario de rollback (cumple política de código muerto documentado).
+
+---
+
 ## 0.53. CICLO-PAGOS-001 — Auditoría y hardening E2E de cobros, reembolsos y payouts
 
 **Scope:** auditoría del change set financiero en vuelo (sin commitear) — Stripe/Addi/OpenPay (APIs, webhooks, gateways), wallet, order-split, payout-scheduler, refund-reversal, consumer-protection y order-paid-listener — con loop Auditoría → Fix → Re-auditoría y segunda pasada obligatoria por módulos financieros.
