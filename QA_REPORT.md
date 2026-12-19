@@ -9,6 +9,24 @@
 
 ---
 
+## 0.55. AUDIT-VIAJE-VENDEDOR-2026-12-19 — Registro/recuperación/login de vendedor + anti-confusión comprador
+
+**Scope:** viaje E2E del vendedor (wizard 3 pasos → verificación email → login → recuperación de contraseña) y reducción de la fricción/confusión entre registro de vendedor y de comprador.
+
+### Hallazgos y fixes
+
+- **VV-001 (P1):** no existía camino comprador → vendedor: un customer logueado que completaba el wizard con su propio email moría en el dead-end anti-enumeración (`email_exists`) y su único workaround era una segunda cuenta. Fix: upgrade in-place en `ajax_vendor_register()` (mismo email logueado + no vendor → convierte ESA cuenta: `add_role`, metas, wallet, hooks, bienvenida/verificación; contraseña del wizard actualiza la cuenta; rollback con `remove_role`, nunca `wp_delete_user`). Prefill + aviso de conversión en el wizard.
+- **VV-002 (P2):** escape hatch de comprador en `/login-vendedor/` (simétrico al REG-CHOICE-004 del registro).
+- **Verificado OK sin cambios:** throttles atómicos login/registro/lost-password, Turnstile + honeypot, anti-enumeración (visitante), gate de verificación de email en login, redirects por rol (customer→mi-cuenta, vendor→panel, admin→wp-admin, incluso desde `woocommerce_login_redirect`), lost-password con detección de fallo de envío (LOSTPW-MAIL-ERR) y `redirect_to` de regreso (PASSWORD-RESET-RETURN/DESTINATION), wizard con notices KYC adelantados por business_type (REG-03), accesibilidad (UX-003/008/009).
+
+### Verificación
+
+- Tests nuevos en `RegistrationAdminFlowTest`: upgrade exitoso (no `wp_create_user`, hook `ltms_vendor_registered` disparado, `user_pass` actualizado, sin email de duplicado) y rollback que nunca borra la cuenta del comprador.
+- Suite completa local: **6,038 tests / 14,515 assertions / 3 skipped — OK**.
+- Lección de harness: los tests de ventana de source (substr 1200 chars) fallan si un rewrite cambia CRLF↔LF — normalizar el handler a LF restauró el verde.
+
+---
+
 ## 0.54. AUDIT-CONTABLE-2026-12-18 — Auditoría E2E del proceso contable (Alegra-only)
 
 **Scope:** decisión de negocio del owner: Alegra como único servicio contable habilitado (99Envíos deshabilitado; híbrido posible a futuro). Auditoría extremo a extremo del pipeline contable y fix del único hallazgo accionable.

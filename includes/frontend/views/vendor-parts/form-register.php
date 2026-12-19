@@ -51,6 +51,20 @@ $profile_incomplete = $current_user_id && get_user_meta( $current_user_id, 'ltms
     <?php else : ?>
     <h2 class="ltms-auth-title"><?php esc_html_e( 'Crear Cuenta de Vendedor', 'ltms' ); ?></h2>
     <p class="ltms-auth-subtitle"><?php esc_html_e( 'Únete a la plataforma y empieza a vender.', 'ltms' ); ?></p>
+
+    <?php
+    // VV-001 (AUDIT-VIAJE-VENDEDOR-2026-12-19): aviso explícito de conversión
+    // para el comprador logueado que quiere vender — elimina la confusión
+    // "¿me registro de nuevo?" y anuncia que NO se crea una segunda cuenta.
+    if ( ! empty( $ltms_upgrade ) && ! $complete_profile && ! $profile_incomplete && ! empty( $ltms_prefill['email'] ) ) :
+    ?>
+    <div class="ltms-notice ltms-notice-info" role="note">
+        <p>🔄 <?php echo esc_html( sprintf(
+            __( 'Ya tienes cuenta de comprador con %1$s. Completa estos pasos y la MISMA cuenta se convierte en vendedor: conservas tus pedidos, tus datos y tu email.', 'ltms' ),
+            $ltms_prefill['email']
+        ) ); ?></p>
+    </div>
+    <?php endif; ?>
     <?php endif; ?>
 
     <div id="ltms-register-notice" class="ltms-notice" style="display:none;" role="alert"></div>
@@ -84,17 +98,17 @@ $profile_incomplete = $current_user_id && get_user_meta( $current_user_id, 'ltms
             <div class="ltms-form-row-2">
                 <div class="ltms-form-group">
                     <label for="ltms-reg-first-name"><?php esc_html_e( 'Nombre *', 'ltms' ); ?></label>
-                    <input type="text" id="ltms-reg-first-name" name="first_name" class="ltms-form-control" required placeholder="<?php esc_attr_e( 'Juan', 'ltms' ); ?>">
+                    <input type="text" id="ltms-reg-first-name" name="first_name" class="ltms-form-control" required placeholder="<?php esc_attr_e( 'Juan', 'ltms' ); ?>" value="<?php echo esc_attr( $ltms_prefill['first_name'] ?? '' ); ?>">
                 </div>
                 <div class="ltms-form-group">
                     <label for="ltms-reg-last-name"><?php esc_html_e( 'Apellido *', 'ltms' ); ?></label>
-                    <input type="text" id="ltms-reg-last-name" name="last_name" class="ltms-form-control" required placeholder="<?php esc_attr_e( 'Pérez', 'ltms' ); ?>">
+                    <input type="text" id="ltms-reg-last-name" name="last_name" class="ltms-form-control" required placeholder="<?php esc_attr_e( 'Pérez', 'ltms' ); ?>" value="<?php echo esc_attr( $ltms_prefill['last_name'] ?? '' ); ?>">
                 </div>
             </div>
 
             <div class="ltms-form-group">
                 <label for="ltms-reg-email"><?php esc_html_e( 'Email *', 'ltms' ); ?></label>
-                <input type="email" id="ltms-reg-email" name="email" class="ltms-form-control" required placeholder="<?php esc_attr_e( 'tu@email.com', 'ltms' ); ?>">
+                <input type="email" id="ltms-reg-email" name="email" class="ltms-form-control" required placeholder="<?php esc_attr_e( 'tu@email.com', 'ltms' ); ?>" value="<?php echo esc_attr( $ltms_prefill['email'] ?? '' ); ?>">
             </div>
 
             <!-- M-MX-1: Selector de país del vendedor. Controla documentos, placeholder tel, y moneda de wallet. -->

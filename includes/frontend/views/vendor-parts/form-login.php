@@ -253,6 +253,19 @@ if ( current_user_can( 'manage_options' ) && class_exists( 'LTMS_Google_OAuth' )
                 <?php esc_html_e( 'Regístrate como vendedor', 'ltms' ); ?>
             </a>
         </p>
+        <?php
+        // VV-002 (AUDIT-VIAJE-VENDEDOR-2026-12-19): escape hatch simétrico al del
+        // registro (REG-CHOICE-004). Un comprador que aterriza en /login-vendedor/
+        // por error tiene salida visible a su cuenta de comprador. El login en sí
+        // ya redirige por rol (customer → /mi-cuenta/), esto es solo orientación.
+        ?>
+        <p class="ltms-auth-switch-buyer">
+            <?php esc_html_e( '¿Solo quieres comprar?', 'ltms' ); ?>
+            <a href="<?php echo esc_url( function_exists( 'wc_get_page_permalink' ) ? ( wc_get_page_permalink( 'myaccount' ) ?: home_url( '/mi-cuenta/' ) ) : home_url( '/mi-cuenta/' ) ); ?>" class="ltms-auth-switch-link">
+                <?php esc_html_e( 'Ingresa desde tu cuenta de comprador', 'ltms' ); ?>
+            </a>
+            <span class="ltms-auth-switch-hint"><?php esc_html_e( '— desde aquí también entrarás a tu cuenta de comprador.', 'ltms' ); ?></span>
+        </p>
     </div>
 
 </div><!-- .ltms-login-card -->

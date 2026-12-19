@@ -4,6 +4,41 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-19 (viaje del vendedor)
+
+### Fixed — AUDIT-VIAJE-VENDEDOR-2026-12-19 (`VV-001`/`VV-002`): upgrade comprador → vendedor y anti-confusión
+
+> Auditoría E2E del viaje del vendedor (registro wizard → verificación de email →
+> login → recuperación de contraseña) con foco en la fricción/confusión entre
+> registro de vendedor y registro de comprador. El pipeline E2E ya estaba
+> endurecido (throttles atómicos, Turnstile, honeypot, anti-enumeración, gates
+> de verificación, redirects por rol, lost-password con manejo de fallos de envío).
+>
+> - **VV-001 (P1, el hallazgo central):** NO existía camino comprador → vendedor.
+>   Un comprador registrado que quería vender llenaba el wizard con su propio
+>   email y moría en el dead-end anti-enumeración (`email_exists`) → mensaje
+>   genérico y solo workaround: crear una SEGUNDA cuenta (pedidos divididos).
+>   Ahora `ajax_vendor_register()` detecta el upgrade: si el usuario está
+>   logueado con el email que declara, convierte ESA cuenta (rol `ltms_vendor`
+>   con `add_role`, metas de tienda, wallet, hooks `ltms_vendor_registered`,
+>   email de bienvenida/verificación) — sin crear segundo usuario. La
+>   contraseña del paso 3 reemplaza la actual (el paso no es promesa falsa) y
+>   el rollback del upgrade hace `remove_role`, JAMÁS borra la cuenta.
+> - **Anti-confusión en el wizard:** prefill de email/nombre del comprador
+>   logueado + aviso explícito "la MISMA cuenta se convierte en vendedor:
+>   conservas tus pedidos, tus datos y tu email".
+> - **VV-002 (P2):** escape hatch simétrico en `/login-vendedor/` —
+>   "¿Solo quieres comprar? → Ingresa desde tu cuenta de comprador" (el login
+>   ya redirigía customer → /mi-cuenta/ por rol).
+> - Verificado sin cambios: header "Ingresar/Registrarse" → my-account
+>   (comprador) y "Vender" → /sellers/ (vendedor) ya están bien dirigidos;
+>   verificación de email obligatoria; `?registered=1` con mensaje claro.
+> - Tests nuevos: upgrade exitoso (sin `wp_create_user`, hook disparado,
+>   contraseña actualizada, sin email de duplicado) y rollback del upgrade que
+>   JAMÁS borra la cuenta del comprador. Base `LTMS_Unit_Test_Case` stubbea
+>   `is_user_logged_in`/`wp_get_current_user`/`wp_delete_user` (default anónimo).
+> - Suite completa **6,038 / 14,515 / 3 skipped — OK**.
+
 ## [Unreleased] — 2026-12-18 (ciclo contable)
 
 ### Fixed — AUDIT-CONTABLE-2026-12-18 / `AC-001` (conciliación cierre LTMS ↔ Alegra)

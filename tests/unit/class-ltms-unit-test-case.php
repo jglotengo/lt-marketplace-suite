@@ -111,6 +111,20 @@ abstract class LTMS_Unit_Test_Case extends TestCase {
                         'has_action'    => false,
                 ] );
 
+                // Autenticación (VIAJE-VENDEDOR-001): por defecto visitante
+                // anónimo; los tests de flujo logueado re-stubean en su setUp.
+                Monkey\Functions\stubs( [
+                        'is_user_logged_in'   => false,
+                        'wp_get_current_user' => static fn() => (object) [
+                                'ID'         => 0,
+                                'user_email' => '',
+                                'first_name' => '',
+                                'last_name'  => '',
+                                'roles'      => [],
+                        ],
+                        'wp_delete_user'      => true,
+                ] );
+
                 // Opciones WP
                 // FIX: get_option retorna $default (no false) para que LTMS_Core_Config::get()
                 // caiga en `return $default` en lugar de cachear false → 0.0.

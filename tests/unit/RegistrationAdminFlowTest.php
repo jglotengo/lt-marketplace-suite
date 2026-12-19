@@ -190,4 +190,188 @@ final class RegistrationAdminFlowTest extends LTMS_Unit_Test_Case {
         $this->assertSame( 'sk_test_new', \LTMS_Core_Security::maybe_decrypt( $options['woocommerce_ltms_stripe_settings']['secret_key'] ) );
         $this->assertSame( 'sk_mx_new', \LTMS_Core_Security::maybe_decrypt( $options['woocommerce_ltms_openpay_mx_settings']['private_key'] ) );
     }
+
+    // ── VV-001 (AUDIT-VIAJE-VENDEDOR-2026-12-19): upgrade comprador → vendedor ──
+
+    private function set_logged_in_buyer( string $email ): void {
+        Functions\when( 'is_user_logged_in' )->justReturn( true );
+        Functions\when( 'wp_get_current_user' )->justReturn( (object) [
+            'ID'         => 42,
+            'user_email' => $email,
+            'first_name' => 'Buyer',
+            'last_name'  => 'Existing',
+            'roles'      => [ 'customer' ],
+        ] );
+    }
+
+    private function common_upgrade_post(): array {
+        return [
+            'first_name' => 'Buyer',
+            'last_name' => 'Existing',
+            'email' => 'buyer@example.test',
+            'password' => 'StrongPass1',
+            'password_confirm' => 'StrongPass1',
+            'phone' => '+573001112233',
+            'store_name' => 'Mi Nueva Tienda',
+            'store_description' => '',
+            'municipality_code' => '',
+            'document_type' => 'CC',
+            'document_number' => '98765432',
+            'referral_code' => '',
+            'store_address' => 'Cra 2 # 2-2',
+            'tax_regime' => 'responsable_iva',
+            'accept_terms' => '1',
+            'accept_sagrilaft' => '1',
+            'vendor_country' => 'CO',
+            'business_type' => 'physical',
+        ];
+    }
+
+    /** @test */
+    public function test_logged_in_buyer_with_own_email_upgrades_account_without_creating_new_user(): void {
+        $meta = [];
+        $actions = [];
+        $create_calls = 0;
+        $update_calls = [];
+        $mail_subjects = [];
+        $success = null;
+
+        Functions\when( 'check_ajax_referer' )->justReturn( true );
+        Functions\when( 'sanitize_email' )->returnArg();
+        Functions\when( 'sanitize_user' )->returnArg();
+        Functions\when( 'email_exists' )->justReturn( true ); // ¡la cuenta YA existe!
+        Functions\when( 'get_user_by' )->justReturn( false );
+        Functions\when( 'get_users' )->justReturn( [] );
+        Functions\when( 'wp_create_user' )->alias( function() use ( &$create_calls ): int {
+            $create_calls++;
+            return 999;
+        } );
+        Functions\when( 'wp_update_user' )->alias( function( array $data ) use ( &$update_calls ): int|bool {
+            $update_calls[] = $data;
+            return true;
+        } );
+        Functions\when( 'wp_send_json_error' )->alias( function( $data = [] ): void {
+            throw new \RuntimeException( 'unexpected error: ' . (string) ( $data['message'] ?? '' ) );
+        } );
+        Functions\when( 'wp_send_json_success' )->alias( function( $data = [] ) use ( &$success ): void {
+            $success = $data;
+        } );
+        Functions\when( 'update_user_meta' )->alias( function( int $id, string $key, mixed $value ) use ( &$meta ): bool {
+            $meta[ $key ] = $value;
+            return true;
+        } );
+        Functions\when( 'do_action' )->alias( function( string $hook, ...$args ) use ( &$actions ): void {
+            $actions[] = [ $hook, $args ];
+        } );
+        Functions\when( 'wp_mail' )->alias( function( $to, $subject = '' ) use ( &$mail_subjects ): bool {
+            $mail_subjects[] = $subject;
+            return true;
+        } );
+        Functions\when( 'wp_generate_password' )->justReturn( 'verify-token-1234567890abcdef' );
+        Functions\when( 'get_userdata' )->justReturn( (object) [
+            'user_email' => 'buyer@example.test',
+            'first_name' => 'Buyer',
+            'last_name' => 'Existing',
+            'display_name' => 'Buyer Existing',
+            'user_login' => 'buyer',
+        ] );
+        Functions\when( 'get_permalink' )->justReturn( 'https://example.test/login-vendedor/' );
+        Functions\when( 'get_bloginfo' )->justReturn( 'LTMS' );
+        Functions\when( 'get_user_meta' )->justReturn( '' );
+        Functions\when( 'esc_html_e' )->alias( static function( string $text ): void { echo $text; } );
+        Functions\when( 'esc_html' )->returnArg();
+        Functions\when( 'esc_attr' )->returnArg();
+        Functions\when( 'esc_url' )->returnArg();
+        Functions\when( 'wp_delete_user' )->alias( function(): bool {
+            throw new \RuntimeException( 'wp_delete_user no debe llamarse en upgrade' );
+        } );
+        Functions\when( 'delete_user_meta' )->justReturn( true );
+
+        $this->mock_options( [
+            'ltms_require_email_verification' => 'yes',
+            'ltms_installed_pages' => [ 'ltms-login' => 99, 'ltms-dashboard' => 100 ],
+            'admin_email' => 'admin@example.test',
+        ] );
+        $_POST = $this->common_upgrade_post();
+
+        $this->set_logged_in_buyer( 'buyer@example.test' );
+
+        ( new \LTMS_Public_Auth_Handler() )->ajax_vendor_register();
+
+        $this->assertNotNull( $success, 'El upgrade debe terminar en success (no en el dead-end de email duplicado).' );
+        $this->assertSame( 0, $create_calls, 'No debe crearse un segundo usuario.' );
+        $this->assertSame( 'pending', $meta['ltms_kyc_status'], 'El upgrade debe dejar KYC pendiente sobre la cuenta existente.' );
+        $this->assertSame( 0, $meta['ltms_email_verified'] );
+        $this->assertSame( 'ltms_vendor_registered', $actions[0][0], 'El hook ltms_vendor_registered debe dispararse para listeners (Alegra, wallet, affiliates).' );
+        $this->assertStringContainsString( 'también es de vendedor', (string) ( $success['message'] ?? '' ), 'El mensaje debe anunciar la conversión (anti-confusión).' );
+        $pass_updates = array_filter( $update_calls, static fn( array $d ): bool => isset( $d['user_pass'] ) );
+        $this->assertNotEmpty( $pass_updates, 'La contraseña del wizard debe actualizarse en la cuenta existente (paso 3 no puede ser promesa falsa).' );
+        $dup_mails = array_filter( $mail_subjects, static fn( string $s ): bool => str_contains( $s, 'Ya tienes una cuenta' ) );
+        $this->assertSame( [], $dup_mails, 'No debe enviarse el email de cuenta duplicada en el path de upgrade.' );
+    }
+
+    /** @test */
+    public function test_upgrade_rollback_never_deletes_existing_buyer_account(): void {
+        $delete_calls = 0;
+
+        Functions\when( 'check_ajax_referer' )->justReturn( true );
+        Functions\when( 'sanitize_email' )->returnArg();
+        Functions\when( 'sanitize_user' )->returnArg();
+        Functions\when( 'email_exists' )->justReturn( true );
+        Functions\when( 'get_user_by' )->justReturn( false );
+        Functions\when( 'get_users' )->justReturn( [] );
+        Functions\when( 'wp_create_user' )->justReturn( 999 );
+        Functions\when( 'wp_update_user' )->justReturn( true );
+        Functions\when( 'wp_send_json_error' )->alias( function( $data = [] ) use ( &$error ): void {
+            $error = $data;
+            throw new \RuntimeException( 'json_error_delivered' );
+        } );
+        Functions\when( 'wp_send_json_success' )->justReturn( null );
+        Functions\when( 'update_user_meta' )->justReturn( true );
+        Functions\when( 'do_action' )->alias( function( string $hook ): void {
+            if ( $hook === 'ltms_vendor_registered' ) {
+                throw new \RuntimeException( 'listener explosion' );
+            }
+        } );
+        Functions\when( 'wp_mail' )->justReturn( true );
+        Functions\when( 'wp_generate_password' )->justReturn( 'verify-token-1234567890abcdef' );
+        Functions\when( 'get_userdata' )->justReturn( (object) [
+            'user_email' => 'buyer@example.test',
+            'first_name' => 'Buyer',
+            'last_name' => 'Existing',
+            'display_name' => 'Buyer Existing',
+            'user_login' => 'buyer',
+        ] );
+        Functions\when( 'get_permalink' )->justReturn( 'https://example.test/login-vendedor/' );
+        Functions\when( 'get_bloginfo' )->justReturn( 'LTMS' );
+        Functions\when( 'get_user_meta' )->justReturn( '' );
+        Functions\when( 'esc_html_e' )->alias( static function( string $text ): void { echo $text; } );
+        Functions\when( 'esc_html' )->returnArg();
+        Functions\when( 'esc_attr' )->returnArg();
+        Functions\when( 'esc_url' )->returnArg();
+        Functions\when( 'wp_delete_user' )->alias( function() use ( &$delete_calls ): bool {
+            $delete_calls++;
+            return true;
+        } );
+
+        $this->mock_options( [
+            'ltms_require_email_verification' => 'yes',
+            'ltms_installed_pages' => [ 'ltms-login' => 99, 'ltms-dashboard' => 100 ],
+            'admin_email' => 'admin@example.test',
+        ] );
+        $_POST = $this->common_upgrade_post();
+
+        $this->set_logged_in_buyer( 'buyer@example.test' );
+
+        $delivered = false;
+        try {
+            ( new \LTMS_Public_Auth_Handler() )->ajax_vendor_register();
+        } catch ( \RuntimeException $e ) {
+            $delivered = ( $e->getMessage() === 'json_error_delivered' );
+        }
+
+        $this->assertTrue( $delivered, 'El catch debe terminar en error JSON.' );
+        $this->assertStringContainsString( 'No pudimos completar tu registro', (string) ( $error['message'] ?? '' ) );
+        $this->assertSame( 0, $delete_calls, 'El rollback de un upgrade JAMÁS debe borrar la cuenta del comprador (solo remove_role).' );
+    }
 }

@@ -276,6 +276,20 @@ final class LTMS_Public_Auth_Handler {
         }
 
         ob_start();
+        // VV-001 (AUDIT-VIAJE-VENDEDOR-2026-12-19): prefill para el upgrade
+        // comprador → vendedor. Un customer logueado que abre el wizard ve su
+        // email/nombre precargados y un aviso explícito de conversión.
+        $ltms_upgrade = false;
+        $ltms_prefill = [];
+        if ( is_user_logged_in() && ! $this->current_user_is_vendor() ) {
+            $cu           = wp_get_current_user();
+            $ltms_upgrade = true;
+            $ltms_prefill = [
+                'email'      => (string) $cu->user_email,
+                'first_name' => (string) $cu->first_name,
+                'last_name'  => (string) $cu->last_name,
+            ];
+        }
         $view = LTMS_INCLUDES_DIR . 'frontend/views/vendor-parts/form-register.php';
         if ( file_exists( $view ) ) {
             include $view;
@@ -721,7 +735,25 @@ final class LTMS_Public_Auth_Handler {
             ]);
         }
 
-        if ( email_exists( $data['email'] ) ) {
+        // VV-001 (AUDIT-VIAJE-VENDEDOR-2026-12-19): upgrade comprador → vendedor.
+        // Si el usuario YA está logueado con el email que declara en el wizard,
+        // convertimos ESA cuenta (mismo email, mismos pedidos y datos) en vez de
+        // chocar con el dead-end anti-enumeración del branch email_exists().
+        // Anti-abuso: solo aplica a la cuenta propia logueada; cualquier otro caso
+        // (visitante anónimo, o logueado con email distinto) conserva el flujo.
+        $upgrade_user_id = 0;
+        if ( is_user_logged_in() ) {
+            $current_user = wp_get_current_user();
+            if (
+                strcasecmp( trim( (string) $current_user->user_email ), $data['email'] ) === 0
+                && ! in_array( 'ltms_vendor', (array) $current_user->roles, true )
+                && ! in_array( 'ltms_vendor_premium', (array) $current_user->roles, true )
+            ) {
+                $upgrade_user_id = (int) $current_user->ID;
+            }
+        }
+
+        if ( ! $upgrade_user_id && email_exists( $data['email'] ) ) {
             // v2.9.60 REG-02: El contador ya se incrementó atómicamente arriba.
             // INTEGRATIONS-AUDIT P1 FIX (user enumeration): previously returned
             // "Este email ya está registrado" — allowed attackers to enumerate
@@ -782,23 +814,28 @@ final class LTMS_Public_Auth_Handler {
         }
 
         // M-9: generación de username con retry tolerante a race.
-        $username = $this->generate_username( $data['first_name'], $data['last_name'] );
-        $user_id  = wp_create_user( $username, $data['password'], $data['email'] );
+        // VV-001: en upgrade NO se crea usuario — se reutiliza la cuenta propia.
+        $username = '';
+        $user_id  = $upgrade_user_id;
+        if ( ! $user_id ) {
+            $username = $this->generate_username( $data['first_name'], $data['last_name'] );
+            $user_id  = wp_create_user( $username, $data['password'], $data['email'] );
 
-        if ( is_wp_error( $user_id ) ) {
-            // Posible colisión bajo race condition — reintento con sufijo aleatorio.
-            $user_id = wp_create_user(
-                $username . '_' . wp_generate_password( 4, false ),
-                $data['password'],
-                $data['email']
-            );
-        }
+            if ( is_wp_error( $user_id ) ) {
+                // Posible colisión bajo race condition — reintento con sufijo aleatorio.
+                $user_id = wp_create_user(
+                    $username . '_' . wp_generate_password( 4, false ),
+                    $data['password'],
+                    $data['email']
+                );
+            }
 
-        if ( is_wp_error( $user_id ) ) {
-            wp_send_json_error([
-                'message' => $user_id->get_error_message(),
-                'errors'  => [ [ 'field' => 'email', 'message' => $user_id->get_error_message() ] ],
-            ]);
+            if ( is_wp_error( $user_id ) ) {
+                wp_send_json_error([
+                    'message' => $user_id->get_error_message(),
+                    'errors'  => [ [ 'field' => 'email', 'message' => $user_id->get_error_message() ] ],
+                ]);
+            }
         }
 
         // M-4: bloque post-create con rollback ante cualquier fallo.
@@ -808,12 +845,18 @@ final class LTMS_Public_Auth_Handler {
             // sobrescribir el rol de customer si el usuario ya existía como tal.
             $user->add_role( 'ltms_vendor' );
 
-            wp_update_user([
+            $user_update = [
                 'ID'           => $user_id,
                 'first_name'   => $data['first_name'],
                 'last_name'    => $data['last_name'],
                 'display_name' => $data['first_name'] . ' ' . $data['last_name'],
-            ]);
+            ];
+            // VV-001: en upgrade, la contraseña del paso 3 del wizard REEMPLAZA la
+            // actual — el paso no puede ser una promesa falsa para el upgrader.
+            if ( $upgrade_user_id ) {
+                $user_update['user_pass'] = $data['password'];
+            }
+            wp_update_user( $user_update );
 
             // M-3: una sola key de teléfono (ltms_phone). ltms_store_phone se
             // mantiene como sinónimo solo si el vendedor lo configura separado
@@ -968,15 +1011,36 @@ final class LTMS_Public_Auth_Handler {
             $this->notify_admin_new_vendor( $user_id, $data );
 
         } catch ( \Throwable $e ) {
-            // Rollback: borrar el usuario huérfano si algo post-creación falla.
-            require_once ABSPATH . 'wp-admin/includes/user.php';
-            wp_delete_user( $user_id );
+            // VV-001: require defensivo — en unit tests ABSPATH/wp-admin no existe
+            // y un require here haría Error en el catch, ocultando la excepción
+            // original. En producción el archivo siempre existe.
+            if ( file_exists( ABSPATH . 'wp-admin/includes/user.php' ) ) {
+                require_once ABSPATH . 'wp-admin/includes/user.php';
+            }
+            if ( $upgrade_user_id ) {
+                // VV-001: en upgrade NO se borra la cuenta del comprador — solo se
+                // retira el rol añadido. Los metas de vendor huérfanos son
+                // inofensivos (kyc_status pending sin rol vendor no da acceso).
+                $rolled_back_user = new \WP_User( $upgrade_user_id );
+                if ( method_exists( $rolled_back_user, 'remove_role' ) ) {
+                    $rolled_back_user->remove_role( 'ltms_vendor' );
+                }
 
-            LTMS_Core_Logger::error(
-                'VENDOR_REGISTER_ROLLBACK',
-                sprintf( 'Rollback de registro para uid=%d: %s', $user_id, $e->getMessage() ),
-                [ 'user_id' => $user_id, 'trace' => $e->getTraceAsString() ]
-            );
+                LTMS_Core_Logger::error(
+                    'VENDOR_REGISTER_ROLLBACK',
+                    sprintf( 'Rollback de upgrade para uid=%d: %s', $upgrade_user_id, $e->getMessage() ),
+                    [ 'user_id' => $upgrade_user_id, 'upgrade' => true, 'trace' => $e->getTraceAsString() ]
+                );
+            } else {
+                // Rollback: borrar el usuario huérfano si algo post-creación falla.
+                wp_delete_user( $user_id );
+
+                LTMS_Core_Logger::error(
+                    'VENDOR_REGISTER_ROLLBACK',
+                    sprintf( 'Rollback de registro para uid=%d: %s', $user_id, $e->getMessage() ),
+                    [ 'user_id' => $user_id, 'trace' => $e->getTraceAsString() ]
+                );
+            }
 
             wp_send_json_error([
                 'message' => __( 'No pudimos completar tu registro. Intenta de nuevo.', 'ltms' ),
@@ -1032,8 +1096,13 @@ final class LTMS_Public_Auth_Handler {
         LTMS_Core_Logger::info(
             'VENDOR_REGISTERED',
             sprintf( 'Nuevo vendedor registrado: #%d (%s)', $user_id, $data['email'] ),
-            [ 'user_id' => $user_id, 'auto_login' => ! $require_email_verification ]
+            [ 'user_id' => $user_id, 'auto_login' => ! $require_email_verification, 'upgrade' => (bool) $upgrade_user_id ]
         );
+
+        // VV-001: mensaje explícito de conversión para el upgrader (anti-confusión).
+        $message = $upgrade_user_id
+            ? __( '¡Listo! Tu cuenta de comprador ahora también es de vendedor — conservas tus datos y tus pedidos. ', 'ltms' ) . $message
+            : $message;
 
         wp_send_json_success([
             'redirect'            => $redirect,
