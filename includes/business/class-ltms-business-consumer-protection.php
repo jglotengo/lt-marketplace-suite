@@ -1642,6 +1642,10 @@ class LTMS_Business_Consumer_Protection {
             if ( $v_id && class_exists( 'LTMS_Business_Wallet' ) ) {
                 try {
                     $debit_idem_key = sprintf( 'cp_dispute_debit_d%d_v%d', $dispute_id, $v_id );
+                    // DQ-001 (AUDIT-DISPUTAS-E2E-2026-12-19): débito en la MONEDA DEL
+                    // PEDIDO (OS-BUG-2 acreditó la wallet en order currency) — antes
+                    // pasaba '' (config currency) y en pedidos multi-moneda debitaba
+                    // la wallet equivocada (o fallaba por currency mismatch).
                     LTMS_Business_Wallet::debit(
                         $v_id,
                         $v_net,
@@ -1655,23 +1659,62 @@ class LTMS_Business_Consumer_Protection {
                             'platform_loss'  => 0, // Calculado abajo como agregado.
                         ],
                         $order_id,
-                        '',
+                        (string) $order->get_currency(),
                         $debit_idem_key
                     );
                     $total_debited += $v_net;
                     $debited_vendor_ids[] = $v_id;
                 } catch ( \Throwable $e ) {
-                    if ( class_exists( 'LTMS_Core_Logger' ) ) {
-                        // RE-AUDIT P0 FIX: upgrade from error → critical. Previously the
-                        // exception was swallowed — customer gets refunded, vendor is NOT
-                        // debited, platform absorbs the full vendor_net as a loss with
-                        // only a log entry. Now: log as critical so monitoring alerts fire.
-                        LTMS_Core_Logger::critical(
-                            'DISPUTE_DEBIT_FAILED',
-                            sprintf( 'Dispute #%d: vendor #%d wallet debit FAILED: %s. Platform covers $%.2f. Manual reconciliation required.', $dispute_id, $v_id, $e->getMessage(), $v_net ),
-                            [ 'dispute_id' => $dispute_id, 'vendor_id' => $v_id, 'amount' => $v_net, 'error' => $e->getMessage() ]
+                    // DQ-002 (AUDIT-DISPUTAS-E2E-2026-12-19): si el débito falló por
+                    // saldo insuficiente (vendor ya retiró — balance 0/negativo),
+                    // reintentar como CLAWBACK con saldo negativo (misma decisión de
+                    // negocio POST-01 que ya aplica RefundReversal y los payouts).
+                    // Antes: la plataforma absorbía el 100% de la pérdida con solo un
+                    // log — el memo POST-01 dice "saldo negativo para clawback".
+                    // El mismo idempotency key es seguro: el primer intento falló y NO
+                    // creó tx. Si el clawback también falla (floor de config, wallet
+                    // frozen), la plataforma absorbe y queda el crítico para manual.
+                    $clawback_ok = false;
+                    try {
+                        LTMS_Business_Wallet::debit_clawback(
+                            $v_id,
+                            $v_net,
+                            sprintf( 'Dispute #%d approved — clawback (vendor ya retiró)', $dispute_id ),
+                            [
+                                'type'           => 'dispute_refund',
+                                'order_id'       => $order_id,
+                                'dispute_id'     => $dispute_id,
+                                'order_total'    => $refund_amount,
+                                'vendor_net'     => $v_net,
+                            ],
+                            $order_id,
+                            (string) $order->get_currency(),
+                            sprintf( 'cp_dispute_debit_d%d_v%d', $dispute_id, $v_id )
                         );
+                        $total_debited += $v_net;
+                        $debited_vendor_ids[] = $v_id;
+                        $clawback_ok = true;
+                        if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                            LTMS_Core_Logger::warning(
+                                'DISPUTE_DEBIT_CLAWBACK',
+                                sprintf( 'Dispute #%d vendor #%d: débito directo falló (%s) — aplicado como clawback con saldo negativo (POST-01).', $dispute_id, $v_id, $e->getMessage() ),
+                                [ 'dispute_id' => $dispute_id, 'vendor_id' => $v_id, 'amount' => $v_net ]
+                            );
+                        }
+                    } catch ( \Throwable $e2 ) {
+                        if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                            // RE-AUDIT P0 FIX: upgrade from error → critical. Previously the
+                            // exception was swallowed — customer gets refunded, vendor is NOT
+                            // debited, platform absorbs the full vendor_net as a loss with
+                            // only a log entry. Now: log as critical so monitoring alerts fire.
+                            LTMS_Core_Logger::critical(
+                                'DISPUTE_DEBIT_FAILED',
+                                sprintf( 'Dispute #%d: vendor #%d wallet debit FAILED (%s) y clawback también (%s). Platform covers $%.2f. Manual reconciliation required.', $dispute_id, $v_id, $e->getMessage(), $e2->getMessage(), $v_net ),
+                                [ 'dispute_id' => $dispute_id, 'vendor_id' => $v_id, 'amount' => $v_net, 'error' => $e->getMessage(), 'clawback_error' => $e2->getMessage() ]
+                            );
+                        }
                     }
+                    unset( $clawback_ok );
                     // Continue to refund the customer — they shouldn't suffer for
                     // a platform-side wallet issue. The debit failure is logged as
                     // critical for manual reconciliation.
