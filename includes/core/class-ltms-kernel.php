@@ -816,6 +816,11 @@ final class LTMS_Core_Kernel {
         if ( class_exists( 'LTMS_XCover_Checkout_Handler' ) ) {
             LTMS_XCover_Checkout_Handler::init();
         }
+        // DON-EXTRA-001 (AUDIT-COMPRADOR-E2E-2026-12-19): UI de donación extra
+        // del comprador en checkout (fee + meta que lee Donation_Manager).
+        if ( class_exists( 'LTMS_Customer_Donation_Checkout' ) ) {
+            LTMS_Customer_Donation_Checkout::init();
+        }
         if ( class_exists( 'LTMS_XCover_Policy_Listener' ) ) {
             LTMS_XCover_Policy_Listener::init();
         }
