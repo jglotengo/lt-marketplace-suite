@@ -188,7 +188,13 @@ class LTMS_Media_Guard {
                 return new \WP_Error( 'upload_failed', __( 'Error al guardar el archivo. Verifica permisos del servidor.', 'ltms' ) );
             }
 
-            // .htaccess para bloquear acceso directo a documentos KYC
+            // .htaccess para bloquear acceso directo a documentos KYC.
+            // MG-002 (AUDIT-MEDIA-B2-E2E-2026-12-19): NOTA — este control solo es
+            // efectivo en Apache. En nginx (SiteGround) el .htaccess se ignora; la
+            // protección real del fallback local es la UUID v4 del key (no
+            // adivinable) + que la ruta solo se expone al propio vendor. Si se
+            // requiere bloqueo duro en nginx, añadir location ^~ /wp-content/
+            // uploads/ltms-kyc/ { deny all; } en la config del servidor.
             $htaccess = $upload_dir['basedir'] . '/ltms-kyc/.htaccess';
             if ( ! file_exists( $htaccess ) ) {
                 file_put_contents( $htaccess, "Order deny,allow\nDeny from all\n" );
@@ -205,10 +211,17 @@ class LTMS_Media_Guard {
         }
 
         // Record in lt_media_files
+        // MG-001 (AUDIT-MEDIA-B2-E2E-2026-12-19): el resultado del INSERT se
+        // verifica. Sin registro en lt_media_files, validate_access() no
+        // encuentra la fila y el VENDOR queda bloqueado de su propio documento
+        // vía vault (el proxy admin sí funciona porque se liga a
+        // lt_vendor_kyc). El archivo en B2 no se pierde (la key se devuelve al
+        // caller y queda en lt_vendor_kyc al submit), pero el fallo debe ser
+        // visible para reconciliación.
         global $wpdb;
         $table = $wpdb->prefix . 'lt_media_files';
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-        $wpdb->insert( $table, [
+        $media_inserted = $wpdb->insert( $table, [
             'file_key'      => $key,
             'bucket'        => $bucket,
             'original_name' => sanitize_file_name( $file['name'] ),
@@ -222,6 +235,21 @@ class LTMS_Media_Guard {
             'b2_file_id'    => $result['fileId'] ?? '',
             'created_at'    => LTMS_Utils::now_utc(),
         ], [ '%s', '%s', '%s', '%s', '%d', '%s', '%s', '%d', '%d', '%d', '%s', '%s' ] );
+
+        if ( false === $media_inserted ) {
+            LTMS_Core_Logger::critical(
+                'KYC_UPLOAD_MEDIA_RECORD_FAILED',
+                sprintf(
+                    'Vendor #%d: archivo KYC subido (%s) pero el registro en lt_media_files falló: %s. El vendor NO podrá ver su documento vía vault hasta reconciliación manual (INSERT INTO %slt_media_files con file_key=\'%s\').',
+                    $vendor_id,
+                    $key,
+                    $wpdb->last_error ?: '(unknown DB error)',
+                    $wpdb->prefix,
+                    $key
+                ),
+                [ 'vendor_id' => $vendor_id, 'file_key' => $key, 'b2_uploaded' => $b2_success ]
+            );
+        }
 
         LTMS_Core_Logger::info( 'KYC_UPLOAD_SUCCESS', sprintf( 'Vendor #%d uploaded KYC: %s', $vendor_id, $key ) );
 
