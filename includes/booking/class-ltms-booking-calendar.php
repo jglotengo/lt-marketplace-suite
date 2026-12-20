@@ -327,14 +327,64 @@ class LTMS_Booking_Calendar {
             return $cart_item_data;
         }
 
+        // BC-C1 (AUDIT-COMPRADOR-E2E-2026-12-19): validación estricta de fechas —
+        // formato Y-m-d, check-in no pasado y check-out posterior al check-in.
+        // is_available() ya rechaza rangos inválidos (0 noches no tiene slots),
+        // pero los mensajes aquí son explícitos para el comprador.
+        $date_regex = '/^\d{4}-\d{2}-\d{2}$/';
+        if ( ! preg_match( $date_regex, $checkin ) || ! preg_match( $date_regex, $checkout ) ) {
+            wc_add_notice( __( 'Fechas inválidas. Usa el calendario para seleccionar tu estadía.', 'ltms' ), 'error' );
+            return $cart_item_data;
+        }
+        if ( strtotime( $checkin ) < strtotime( gmdate( 'Y-m-d' ) ) ) {
+            wc_add_notice( __( 'La fecha de check-in no puede ser en el pasado.', 'ltms' ), 'error' );
+            return $cart_item_data;
+        }
+        if ( strtotime( $checkout ) <= strtotime( $checkin ) ) {
+            wc_add_notice( __( 'El check-out debe ser posterior al check-in.', 'ltms' ), 'error' );
+            return $cart_item_data;
+        }
+        $nights = (int) floor( ( strtotime( $checkout ) - strtotime( $checkin ) ) / DAY_IN_SECONDS );
+        $min_nights_cfg = max( 1, (int) get_post_meta( $product_id, '_ltms_min_nights', true ) );
+        $max_nights_cfg = (int) get_post_meta( $product_id, '_ltms_max_nights', true );
+        if ( $nights < $min_nights_cfg ) {
+            wc_add_notice( sprintf(
+                /* translators: %d: noches mínimas */
+                __( 'Esta propiedad requiere un mínimo de %d noches.', 'ltms' ),
+                $min_nights_cfg
+            ), 'error' );
+            return $cart_item_data;
+        }
+        if ( $max_nights_cfg > 0 && $nights > $max_nights_cfg ) {
+            wc_add_notice( sprintf(
+                /* translators: %d: noches máximas */
+                __( 'Esta propiedad permite un máximo de %d noches por reserva.', 'ltms' ),
+                $max_nights_cfg
+            ), 'error' );
+            return $cart_item_data;
+        }
+
         if ( class_exists( 'LTMS_Booking_Manager' ) && ! LTMS_Booking_Manager::is_available( $product_id, $checkin, $checkout ) ) {
             wc_add_notice( __( 'Las fechas seleccionadas no están disponibles.', 'ltms' ), 'error' );
             return $cart_item_data;
         }
 
+        // BC-C2 (AUDIT-COMPRADOR-E2E-2026-12-19) P0: TOTAL del lado servidor.
+        // El precio del carrito antes era el precio base del producto (1 noche)
+        // sin importar la duración — el widget mostraba "noches × precio" pero
+        // el comprador pagaba 1 noche. Calcular el total autoritativo aquí
+        // (server-side: el comprador solo controla las fechas) y guardarlo en
+        // el cart item para el cobro y para create_booking_from_order.
+        $base_price    = (float) $product->get_price();
+        $total_price   = class_exists( 'LTMS_Booking_Season_Manager' )
+            ? LTMS_Booking_Season_Manager::calculate_total( $base_price, $product_id, $checkin, $checkout )
+            : round( $base_price * $nights, 2 );
+
         $cart_item_data['_ltms_checkin_date']  = $checkin;
         $cart_item_data['_ltms_checkout_date'] = $checkout;
         $cart_item_data['_ltms_guests']        = $guests;
+        $cart_item_data['_ltms_nights']        = $nights;
+        $cart_item_data['_ltms_total_price']   = $total_price;
 
         // AUDIT-BOOKING-ENGINE #8 FIX: ajustar el precio del carrito según
         // payment_mode. Antes el cliente siempre pagaba el total completo
@@ -357,8 +407,11 @@ class LTMS_Booking_Calendar {
     }
 
     /**
-     * AUDIT-BOOKING-ENGINE #8 FIX: ajusta el precio del carrito para que
-     * WC cobre solo el depósito cuando payment_mode='deposit' o 'reserve_only'.
+     * AUDIT-BOOKING-ENGINE #8 FIX + BC-C2 (AUDIT-COMPRADOR-E2E-2026-12-19):
+     * ajusta el precio del carrito según payment_mode usando el TOTAL
+     * server-side (noches × precio calculado en capture_booking_data) —
+     * antes usaba el precio base del producto (1 noche) sin importar la
+     * duración de la estadía.
      *
      * El balance se cobra posteriormente (manualmente o via cron de reminder).
      * El booking SIEMPRE guarda total_price como el precio completo — el
@@ -374,7 +427,11 @@ class LTMS_Booking_Calendar {
             return $cart_item;
         }
 
-        $total_price = (float) $product->get_price();
+        // BC-C2: total autoritativo del lado servidor (noches × precio con
+        // temporadas). Fallback al precio base si el item vino de un flujo viejo.
+        $total_price = isset( $cart_item['_ltms_total_price'] )
+            ? (float) $cart_item['_ltms_total_price']
+            : (float) $product->get_price();
         $payment_mode = $cart_item['_ltms_payment_mode'];
 
         if ( $payment_mode === 'deposit' && ! empty( $cart_item['_ltms_deposit_pct'] ) ) {
@@ -385,6 +442,9 @@ class LTMS_Booking_Calendar {
             $reserve_pct = (float) LTMS_Core_Config::get( 'ltms_booking_reserve_only_pct', 10 );
             $charge_now  = round( $total_price * $reserve_pct / 100, 2 );
             $product->set_price( $charge_now );
+        } elseif ( $payment_mode === 'full' ) {
+            // Modo full: cobrar el total de la estadía (noches × precio), no 1 noche.
+            $product->set_price( $total_price );
         }
 
         return $cart_item;

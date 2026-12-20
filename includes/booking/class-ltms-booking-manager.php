@@ -660,6 +660,22 @@ class LTMS_Booking_Manager {
 
             $vendor_id = (int) get_post_meta( $product->get_id(), '_ltms_vendor_id', true );
 
+            // BC-C3 (AUDIT-COMPRADOR-E2E-2026-12-19) P0: TOTAL autoritativo
+            // recalculado server-side (noches × precio con temporadas) — el
+            // item total del carrito podía ser 1 noche (bug BC-C2) o el
+            // depósito. Fallback: item total si Season_Manager no existe.
+            $authoritative_total = class_exists( 'LTMS_Booking_Season_Manager' )
+                ? LTMS_Booking_Season_Manager::calculate_total(
+                    (float) $product->get_price(),
+                    $product->get_id(),
+                    $checkin_date,
+                    $checkout_date
+                )
+                : (float) $item->get_total();
+            if ( $authoritative_total <= 0 ) {
+                $authoritative_total = (float) $item->get_total();
+            }
+
             $result = self::create_booking(
                 $product->get_id(),
                 (int) $order->get_customer_id(),
@@ -667,7 +683,7 @@ class LTMS_Booking_Manager {
                 $checkin_date,
                 $checkout_date,
                 $guests,
-                (float) $item->get_total(),
+                $authoritative_total,
                 [
                     'wc_order_id'     => $order->get_id(),
                     'payment_mode'    => $product->get_payment_mode(),
