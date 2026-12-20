@@ -87,6 +87,52 @@ final class LTMS_Referral_Tree {
             return true;
         }
 
+        // RT-E1 (AUDIT-REFERIDOS-E2E-2026-12-19): un vendor registrado SIN
+        // código (o con código inválido/auto-referencia) debe crear un NODO
+        // RAÍZ (sponsor_id=0, level=0, path=''), NO quedarse sin nodo. Sin
+        // nodo, sus descendientes calculaban level=(int)null+1=1 contra un
+        // sponsor sin fila y el ancestor_path de la red quedaba desenraizado
+        // (pagos MLM por niveles desalineados para toda su descendencia).
+        // Nodo raíz: get_sponsor_chain() retorna [] (sponsor_id=0) — nunca se
+        // auto-paga; los hijos computan level=0+1=1, idéntico al comportamiento
+        // previo de los hijos de un sponsor sin nodo (sin migración de datos).
+        if ( trim( $referral_code ) === '' ) {
+            $inserted_root = $wpdb->insert(
+                $table,
+                [
+                    'vendor_id'     => $vendor_id,
+                    'sponsor_id'    => 0,
+                    'level'         => 0,
+                    'ancestor_path' => '',
+                    'joined_at'     => LTMS_Utils::now_utc(),
+                ],
+                [ '%d', '%d', '%d', '%s', '%s' ]
+            );
+            if ( false === $inserted_root || 0 === (int) $inserted_root ) {
+                if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                    LTMS_Core_Logger::critical(
+                        'REFERRAL_ROOT_NODE_INSERT_FAILED',
+                        sprintf(
+                            'Nodo raíz MLM NO insertado (vendor_id=%d, last_error=%s, result=%s). El vendor pierde el registro de su red hasta reconciliación manual: INSERT INTO %slt_referral_network (vendor_id, sponsor_id, level, ancestor_path, joined_at) VALUES (%d, 0, 0, \'\', NOW()).',
+                            $vendor_id,
+                            $wpdb->last_error ?: '(no error)',
+                            var_export( $inserted_root, true ),
+                            $wpdb->prefix,
+                            $vendor_id
+                        ),
+                        [ 'vendor_id' => $vendor_id, 'result' => var_export( $inserted_root, true ) ]
+                    );
+                }
+                return false;
+            }
+            update_user_meta( $vendor_id, 'ltms_referral_level', 0 );
+            LTMS_Core_Logger::info(
+                'REFERRAL_ROOT_NODE_REGISTERED',
+                sprintf( 'Vendedor #%d registrado como nodo raíz MLM (sin sponsor)', $vendor_id )
+            );
+            return true;
+        }
+
         $sponsor_id = self::get_vendor_by_code( $referral_code );
         if ( ! $sponsor_id ) {
             return false;

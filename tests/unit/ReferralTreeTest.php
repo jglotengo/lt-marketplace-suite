@@ -358,12 +358,46 @@ class ReferralTreeTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
         $this->assertFalse( LTMS_Referral_Tree::register_node( 100, 'BADCODE' ) );
     }
 
-    public function test_register_node_returns_false_for_empty_code(): void {
+    public function test_register_node_with_empty_code_creates_root_node(): void {
+        // RT-E1 (AUDIT-REFERIDOS-E2E-2026-12-19): un vendor SIN código de
+        // referido debe crear un NODO RAÍZ (sponsor_id=0, level=0, path='').
+        // Antes quedaba sin nodo y sus descendientes calculaban level=(int)null+1
+        // contra un sponsor sin fila (red desenraizada, pagos MLM desalineados).
         Functions\when( 'get_users' )->justReturn( [] );
         Functions\when( 'sanitize_text_field' )->returnArg();
-        $GLOBALS['wpdb'] = $this->make_wpdb_stub( null );
+        Functions\when( 'update_user_meta' )->alias( function( int $id, string $key, $value ) use ( &$meta ): bool {
+            $meta[ $key ] = $value;
+            return true;
+        } );
+        $meta = [];
 
-        $this->assertFalse( LTMS_Referral_Tree::register_node( 100, '' ) );
+        $inserts = new \ArrayObject();
+        $GLOBALS['wpdb'] = new class( $inserts ) {
+            public string $prefix = 'wp_';
+            public string $last_error = '';
+            private \ArrayObject $inserts;
+            public function __construct( \ArrayObject $inserts ) { $this->inserts = $inserts; }
+            public function prepare( string $q, ...$args ): string { return $q; }
+            public function get_var( mixed $q = null ): mixed { return null; }
+            public function get_row( mixed $q = null, string $o = 'OBJECT', int $y = 0 ): mixed { return null; }
+            public function get_results( mixed $q = null, string $o = 'OBJECT' ): array { return []; }
+            public function insert( string $t, array $d, $f = null ): int|bool {
+                $this->inserts[] = [ 'table' => $t, 'data' => $d ];
+                return 1;
+            }
+            public function update( string $t, array $d, array $w, $f = null, $wf = null ): int|bool { return 1; }
+            public function esc_like( string $text ): string { return addcslashes( $text, '_%\\' ); }
+            public function get_charset_collate(): string { return ''; }
+        };
+
+        $this->assertTrue( LTMS_Referral_Tree::register_node( 100, '' ), 'Un vendor sin sponsor debe crear nodo raíz.' );
+
+        $this->assertCount( 1, $inserts, 'Debe insertarse el nodo raíz.' );
+        $this->assertSame( 'wp_lt_referral_network', $inserts[0]['table'] );
+        $this->assertSame( 0, (int) $inserts[0]['data']['sponsor_id'], 'El nodo raíz no tiene sponsor.' );
+        $this->assertSame( 0, (int) $inserts[0]['data']['level'], 'El nodo raíz es nivel 0.' );
+        $this->assertSame( '', $inserts[0]['data']['ancestor_path'] );
+        $this->assertSame( 0, $meta['ltms_referral_level'] ?? -1, 'El meta de nivel debe reflejar el nodo raíz.' );
     }
 
     public function test_register_node_return_type_is_bool(): void {
