@@ -262,7 +262,7 @@ class LTMS_Business_Redi_Order_Split {
     ): void {
         global $wpdb;
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-        $wpdb->insert(
+        $inserted = $wpdb->insert(
             $wpdb->prefix . 'lt_redi_commissions',
             [
                 'agreement_id'          => $agreement_id,
@@ -286,6 +286,51 @@ class LTMS_Business_Redi_Order_Split {
             ],
             [ '%d','%d','%d','%d','%d','%f','%f','%f','%f','%f','%f','%f','%s','%s','%d','%d','%s','%s' ]
         );
+
+        // RD-E1 (AUDIT-REFERIDOS-E2E→REDI-2026-12-19): el resultado del INSERT se
+        // verifica. Antes fallaba en silencio — wallets ya acreditadas/retenciones
+        // aplicadas SIN fila en lt_redi_commissions: (a) el dashboard del vendor
+        // y los reportes pierden la comisión, (b) el idempotency check de
+        // process_item (fila por order_item_id) no encuentra la fila → un retry
+        // manual duplicaría créditos. Incidente real de schema drift documentado
+        // en TRIB-007. Log crítico con SQL de reconciliación manual (patrón MG-001).
+        if ( false === $inserted || 0 === (int) $inserted ) {
+            if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                LTMS_Core_Logger::critical(
+                    'REDI_COMMISSION_RECORD_FAILED',
+                    sprintf(
+                        'Order #%d item #%d: fila ReDi NO insertada (last_error=%s, result=%s). Wallets YA acreditadas (origin tx #%d, reseller tx #%d) — reconciliación manual: INSERT INTO %slt_redi_commissions (agreement_id, order_id, order_item_id, origin_vendor_id, reseller_vendor_id, gross_amount, platform_fee, reseller_commission, origin_vendor_gross, tax_withholding, origin_vendor_net, redi_rate, currency, status) VALUES (%d, %d, %d, %d, %d, %s, %s, %s, %s, %s, %s, %s, \'%s\', \'paid\').',
+                        $order->get_id(),
+                        $item_id ?? 0,
+                        $wpdb->last_error ?: '(no error)',
+                        var_export( $inserted, true ),
+                        $origin_tx_id,
+                        $reseller_tx_id,
+                        $wpdb->prefix,
+                        $agreement_id,
+                        $order->get_id(),
+                        $item_id ?? 0,
+                        $origin_id,
+                        $reseller_id,
+                        $gross,
+                        $platform_fee,
+                        $reseller_commission,
+                        $origin_gross,
+                        $tax_withholding,
+                        $origin_net,
+                        $redi_rate,
+                        $order->get_currency()
+                    ),
+                    [
+                        'order_id'    => $order->get_id(),
+                        'item_id'     => $item_id,
+                        'origin_id'   => $origin_id,
+                        'reseller_id' => $reseller_id,
+                        'last_error'  => $wpdb->last_error ?: '(no error)',
+                    ]
+                );
+            }
+        }
     }
 
     private static function get_vendor_data( int $vendor_id, float $current_gross = 0.0, int $order_id = 0, string $currency = '' ): array {
