@@ -4,6 +4,42 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-19 (KYC/ZapSign)
+
+### Fixed — AUDIT-KYC-ZAPSIGN-2026-12-19 (`ZS-E1`): compliance by-paseado en auto-aprobación
+
+> Auditoría E2E del viaje legal del vendor (registro → KYC docs → aprobación →
+> contrato ZapSign → firma → gate de payout) y SAGRILAFT.
+>
+> - **ZS-E1 (P0, compliance):** la auto-aprobación de KYC por firma ZapSign
+>   NO ejecutaba el filtro `ltms_kyc_pre_approve` — by-paseaba el screening
+>   SARLAFT fail-closed (OFAC/ONU/UE, FT-2), validación RUT DIAN (RB-9),
+>   registro sanitario de restaurantes y autorización de menores que la
+>   aprobación manual SÍ ejecuta. Un vendor sancionado podía operar firmando
+>   el contrato. Fix: el webhook aplica el MISMO filtro; si algún compliance
+>   bloquea, el vendor NO se aprueba — pasa a `'pending'` (cola manual del
+>   admin, cuyos approve/quick-approve ejecutan los filtros) con log SECURITY.
+>   El estado del contrato firmado se persiste igualmente (el documento sí se
+>   firmó; solo la aprobación KYC queda condicionada al cumplimiento).
+> - **Verificado OK sin cambios:** webhook fail-closed sin token (FU1),
+>   hash_equals timing-safe, rate limit, idempotencia con liberación en
+>   excepción, backup B2 del PDF firmado (BC-01) con verificación de
+>   integridad SHA-256 (ZS-1), re-verificación 24h del estado del contrato
+>   (ZS-2), cron `ltms_zapsign_poll_pending` hourly, resend con rate limit
+>   1h + nonce + rol, admin send con capability `ltms_manage_kyc`, gate de
+>   payout con expiración de KYC (KYC-AUDIT3), sincronización de datos
+>   bancarios ciphertext→user_meta en aprobación (KYC-AUDIT2-01),
+>   re-screening mensual de vendors activos (rescreen_active_vendors).
+> - Nota de diseño (documentada): con `ltms_kyc_zapsign_enabled=yes` la
+>   firma del contrato reemplaza la revisión documental — el gate de payout
+>   pasa por `ltms_kyc_status=approved`, ahora SIEMPRE condicionado al filtro
+>   de compliance.
+> - Test nuevo: `ZapSignWebhookPreApproveTest` (6 tests) — filtro aplicado,
+>   branch de bloqueo a pending sin ltms_vendor_approved, éxito conserva
+>   listeners, ambos caminos manuales con filtro, screening SARLAFT enganchado,
+>   fail-closed FU1 preservado.
+> - Suite completa **6,055 / 14,576 / 3 skipped — OK**.
+
 ## [Unreleased] — 2026-12-19 (tesorería/fundación)
 
 ### Fixed — AUDIT-TESORERO-2026-12-19 (`DV-001`): reversión y recovery de donaciones

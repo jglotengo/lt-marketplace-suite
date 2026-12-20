@@ -9,6 +9,27 @@
 
 ---
 
+## 0.57. AUDIT-KYC-ZAPSIGN-2026-12-19 — Viaje legal del vendor: KYC, ZapSign, SAGRILAFT
+
+**Scope:** auditoría E2E del viaje legal del vendor (registro → KYC docs → aprobación manual/quick-approve → contrato ZapSign → firma → webhook → gate de payout) y compliance SAGRILAFT.
+
+### Hallazgo y fix
+
+- **ZS-E1 (P0, compliance):** la auto-aprobación de KYC por firma ZapSign **no ejecutaba el filtro `ltms_kyc_pre_approve`** — by-paseaba el screening SARLAFT fail-closed (OFAC/ONU/UE, FT-2), RUT DIAN (RB-9), registro sanitario de restaurantes y autorización de menores que la aprobación manual SÍ ejecuta. Fix: el webhook aplica el mismo filtro; si bloquea (false o WP_Error), el vendor pasa a `'pending'` (cola manual del admin) con log SECURITY, y el estado del contrato firmado se persiste igualmente. Sin el fix, un vendor sancionado podía operar firmando el contrato.
+- **Verificado OK sin cambios:** webhook fail-closed sin token (FU1), hash_equals, rate limit 100/min, idempotencia con liberación en excepción, backup B2 del PDF firmado (BC-01) + verificación de integridad SHA-256 (ZS-1), re-verificación 24h del estado del contrato (ZS-2), poll cron hourly, resend contract (nonce + rol + rate 1h), admin send (capability `ltms_manage_kyc`), payout gate con expiración de KYC (KYC-AUDIT3 P1), sync bancario ciphertext→user_meta (KYC-AUDIT2-01), re-screening mensual de vendors activos, KYC submit con IDOR guard + whitelist de tipos por país + validación CLABE/RFC/CURP + registro sanitario restaurantes (P0-2) + mismatch rep legal en notes (P1-12).
+
+### Nota de diseño (documentada)
+
+Con `ltms_kyc_zapsign_enabled=yes`, la firma del contrato reemplaza la revisión documental: el gate de payout pasa por `ltms_kyc_status=approved`, que ahora SIEMPRE está condicionado al filtro de compliance (ZS-E1). Sin ZapSign, el flujo manual de docs + admin sigue igual.
+
+### Verificación
+
+- Test nuevo `ZapSignWebhookPreApproveTest` (6 tests): filtro aplicado antes de aprobar, branch de bloqueo a pending sin disparar listeners, éxito conserva `ltms_vendor_approved`, ambos caminos manuales con filtro, screening SARLAFT enganchado, fail-closed FU1.
+- Batch KYC/ZapSign: 71/71 (ZapSignWebhookPreApprove, Ciclo27, KYCCompliance, KycAudit2, KycRejectFailClosed) + 58/58 (ZapsignApi+Ciclo27) + 5/5 (KycPayoutGate).
+- Suite completa local: **6,055 tests / 14,576 assertions / 3 skipped — OK**.
+
+---
+
 ## 0.56. AUDIT-TESORERO-2026-12-19 — E2E del dinero de la fundación (donaciones)
 
 **Scope:** auditoría E2E del viaje del dinero de la fundación — crédito de donaciones, reversión por refund, batch bancario de transferencia, recovery de stuck, certificados, panel admin y conciliación bancaria.

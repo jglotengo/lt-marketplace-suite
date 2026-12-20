@@ -176,14 +176,48 @@ class LTMS_Zapsign_Webhook_Handler {
                 // M-99: usar 'ltms_kyc_status' sin guion bajo — '_ltms_kyc_status' era key incorrecta
                 $current_kyc = get_user_meta( $vendor_id, 'ltms_kyc_status', true );
                 if ( in_array( $current_kyc, [ 'pending', 'pending_signature' ], true ) ) {
-                    update_user_meta( $vendor_id, 'ltms_kyc_status', 'approved' );
-                    update_user_meta( $vendor_id, 'ltms_kyc_approved_at', gmdate( 'Y-m-d H:i:s' ) );
-                    // Disparar la misma acción que el flujo manual de admin
-                    do_action( 'ltms_vendor_approved', $vendor_id );
-                    if ( class_exists( 'LTMS_Core_Logger' ) ) {
-                        LTMS_Core_Logger::info( 'ZAPSIGN_KYC_AUTO_APPROVED',
-                            sprintf( 'Vendor #%d KYC auto-aprobado por firma ZapSign', $vendor_id )
+                    // ZS-E1 (AUDIT-KYC-ZAPSIGN-2026-12-19) P0: la auto-aprobación por
+                    // firma NO ejecutaba el filtro ltms_kyc_pre_approve — by-paseaba el
+                    // screening SARLAFT fail-closed (OFAC/ONU/UE, FT-2), RUT DIAN (RB-9),
+                    // registro sanitario restaurantes y autorización de menores que la
+                    // aprobación manual SÍ ejecuta. Fix: aplicar el MISMO filtro; si
+                    // algún compliance bloquea, el vendor NO se aprueba — queda 'pending'
+                    // en la cola del admin (quien aprueba manualmente con los filtros).
+                    // El contrato YA está firmado (estado de contrato se persiste arriba);
+                    // solo la aprobación KYC queda condicionada al cumplimiento.
+                    $allow = apply_filters( 'ltms_kyc_pre_approve', true, $vendor_id );
+
+                    if ( $allow instanceof \WP_Error ) {
+                        update_user_meta( $vendor_id, 'ltms_kyc_status', 'pending' );
+                        LTMS_Core_Logger::security(
+                            'ZAPSIGN_KYC_AUTO_APPROVE_BLOCKED',
+                            sprintf(
+                                'Vendor #%d NO auto-aprobado por firma ZapSign: filtro ltms_kyc_pre_approve bloqueó (fail-closed compliance). Motivo: %s — pasa a cola manual del admin.',
+                                $vendor_id,
+                                $allow->get_error_message()
+                            ),
+                            [ 'vendor_id' => $vendor_id, 'block' => $allow->get_error_code() ]
                         );
+                    } elseif ( ! $allow ) {
+                        update_user_meta( $vendor_id, 'ltms_kyc_status', 'pending' );
+                        LTMS_Core_Logger::security(
+                            'ZAPSIGN_KYC_AUTO_APPROVE_BLOCKED',
+                            sprintf(
+                                'Vendor #%d NO auto-aprobado por firma ZapSign: filtro ltms_kyc_pre_approve bloqueó — pasa a cola manual del admin.',
+                                $vendor_id
+                            ),
+                            [ 'vendor_id' => $vendor_id ]
+                        );
+                    } else {
+                        update_user_meta( $vendor_id, 'ltms_kyc_status', 'approved' );
+                        update_user_meta( $vendor_id, 'ltms_kyc_approved_at', gmdate( 'Y-m-d H:i:s' ) );
+                        // Disparar la misma acción que el flujo manual de admin
+                        do_action( 'ltms_vendor_approved', $vendor_id );
+                        if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                            LTMS_Core_Logger::info( 'ZAPSIGN_KYC_AUTO_APPROVED',
+                                sprintf( 'Vendor #%d KYC auto-aprobado por firma ZapSign (compliance pre-approve OK)', $vendor_id )
+                            );
+                        }
                     }
                 }
             }
