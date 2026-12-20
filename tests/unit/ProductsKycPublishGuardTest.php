@@ -71,6 +71,9 @@ final class ProductsKycPublishGuardTest extends LTMS_Unit_Test_Case {
     public function test_update_product_downgrades_publish_to_pending_without_kyc(): void {
         $product = $this->make_product();
         Functions\when( 'wc_get_product' )->justReturn( $product );
+        // BT-001: el gate RNT en update lee el meta existente cuando el POST no
+        // trae product_type — '' → tipo 'physical' → gate no aplica.
+        Functions\when( 'get_post_meta' )->justReturn( '' );
         $_POST = [
             'name' => 'Producto test',
             'description' => 'Descripción',

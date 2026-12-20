@@ -342,6 +342,23 @@ class LTMS_Products_Ajax {
         if ( $status === 'publish' && get_user_meta( get_current_user_id(), 'ltms_kyc_status', true ) !== 'approved' ) {
             $status = 'pending'; // PROD-KYC-01: create y update comparten la misma regla.
         }
+
+        // BT-001 (AUDIT-BOOKING-TURISMO-E2E-2026-12-19): gate RNT FONTUR en
+        // update — usa el tipo del POST o el meta existente (un booking ya
+        // creado que se re-publica también debe pasar por el gate).
+        $upd_type_gate = isset( $_POST['product_type'] ) // phpcs:ignore
+            ? sanitize_key( wp_unslash( $_POST['product_type'] ) )
+            : (string) get_post_meta( $product_id, '_ltms_product_type', true );
+        if ( $upd_type_gate === 'product' ) { $upd_type_gate = 'physical'; }
+        $upd_booking_type_gate = sanitize_key( wp_unslash( $_POST['booking_type'] ?? 'accommodation' ) ); // phpcs:ignore
+        $rnt_gated             = false;
+        if ( $upd_type_gate === 'booking' && $upd_booking_type_gate === 'accommodation'
+            && $status === 'publish'
+            && class_exists( 'LTMS_Business_Tourism_Compliance' )
+            && ! LTMS_Business_Tourism_Compliance::can_publish_accommodation( (int) get_current_user_id() ) ) {
+            $status    = 'pending';
+            $rnt_gated = true;
+        }
         $product->set_status( $status );
         if ( in_array( $catalog_visibility, [ 'visible', 'catalog', 'search', 'hidden' ], true ) ) {
             $product->set_catalog_visibility( $catalog_visibility );
@@ -415,6 +432,13 @@ class LTMS_Products_Ajax {
             update_post_meta( $product_id, '_ltms_checkout_time', $checkout_time );
             update_post_meta( $product_id, '_ltms_payment_mode', $payment_mode );
             update_post_meta( $product_id, '_ltms_deposit_pct', $deposit_pct );
+
+            // BT-002 (AUDIT-BOOKING-TURISMO-E2E-2026-12-19): validación RC
+            // FONTUR para operadores turísticos (flags no bloqueantes) — el
+            // hook woocommerce_process_product_meta no dispara en este flujo.
+            if ( class_exists( 'LTMS_Tourism_Compliance_Ext' ) ) {
+                LTMS_Tourism_Compliance_Ext::validate_rc_insurance( $product_id );
+            }
         } elseif ( $product_type_for_update && $product_type_for_update !== 'booking' ) {
             // Si el producto cambia de booking a otro tipo, limpiar metas de booking
             // y restaurar el WC product type a 'simple' para que el calendario no se renderice.
@@ -529,7 +553,12 @@ class LTMS_Products_Ajax {
             }
         }
 
-        wp_send_json_success( [ 'message' => 'Producto actualizado' ] );
+        wp_send_json_success( [
+            'message'  => $rnt_gated
+                ? __( 'Alojamiento guardado como pendiente: para publicarlo necesitas tu RNT de FONTUR verificado (Ley 2068/2020). Súbelo desde Mi Cuenta → Registro Nacional de Turismo.', 'ltms' )
+                : 'Producto actualizado',
+            'rnt_gate' => $rnt_gated,
+        ] );
     }
 
     /**
@@ -971,6 +1000,27 @@ class LTMS_Products_Ajax {
         if ( $status === 'publish' && $kyc_status !== 'approved' ) {
             $status = 'pending'; // Sin KYC aprobado, no puede publicar directamente.
         }
+
+        // BT-001 (AUDIT-BOOKING-TURISMO-E2E-2026-12-19): gate RNT FONTUR para
+        // alojamiento. Ley 2068/2020 exige RNT verificado para publicar hospedaje.
+        // can_publish_accommodation() era código muerto (REG-02 la endureció pero
+        // nadie la llamaba) — un vendor de turismo podía publicar sin RNT.
+        // Fail-closed por defecto; el admin puede relajarlo en staging vía config.
+        // Sin RNT el producto se crea como 'pending' (conserva el trabajo del
+        // vendor; publica al verificar RNT).
+        $product_type = sanitize_key( $_POST['product_type'] ?? 'physical' ); // phpcs:ignore
+        if ( $product_type === 'product' || ! in_array( $product_type, [ 'physical', 'digital', 'service', 'booking', 'restaurant', 'variable' ], true ) ) {
+            $product_type = 'physical';
+        }
+        $booking_type_pre = sanitize_key( $_POST['booking_type'] ?? 'accommodation' ); // phpcs:ignore
+        $rnt_gated        = false;
+        if ( $product_type === 'booking' && $booking_type_pre === 'accommodation'
+            && $status === 'publish'
+            && class_exists( 'LTMS_Business_Tourism_Compliance' )
+            && ! LTMS_Business_Tourism_Compliance::can_publish_accommodation( $current_user_id ) ) {
+            $status    = 'pending';
+            $rnt_gated = true;
+        }
         $catalog_visibility = sanitize_key( $_POST['catalog_visibility'] ?? 'visible' );
         $weight             = isset( $_POST['weight'] ) && $_POST['weight'] !== '' ? sanitize_text_field( wp_unslash( $_POST['weight'] ) ) : null;
         $dim_length         = isset( $_POST['dim_length'] ) && $_POST['dim_length'] !== '' ? sanitize_text_field( wp_unslash( $_POST['dim_length'] ) ) : null;
@@ -1022,11 +1072,8 @@ class LTMS_Products_Ajax {
         // aparezcan en el dashboard del vendedor (get_vendor_orders filtra por esta meta).
         update_post_meta( $product_id, '_ltms_vendor_id', $current_user_id );
 
-        // CS-05 + PROD-02: guardar tipo (physical/digital/service/booking/restaurant/variable)
-        $product_type = sanitize_key( $_POST['product_type'] ?? 'physical' ); // phpcs:ignore
-        if ( $product_type === 'product' || ! in_array( $product_type, [ 'physical', 'digital', 'service', 'booking', 'restaurant', 'variable' ], true ) ) {
-            $product_type = 'physical';
-        }
+        // CS-05 + PROD-02: guardar tipo — $product_type ya fue resuelto y
+        // validado arriba (gate BT-001); solo persistir.
         update_post_meta( $product_id, '_ltms_product_type', $product_type );
 
         // v2.9.285 FIX: si el tipo es 'booking' (turismo), convertir el producto WC
@@ -1054,6 +1101,16 @@ class LTMS_Products_Ajax {
             update_post_meta( $product_id, '_ltms_checkout_time', $checkout_time );
             update_post_meta( $product_id, '_ltms_payment_mode', $payment_mode );
             update_post_meta( $product_id, '_ltms_deposit_pct', $deposit_pct );
+
+            // BT-002 (AUDIT-BOOKING-TURISMO-E2E-2026-12-19): validación RC
+            // FONTUR para operadores turísticos. Antes enganchada a
+            // woocommerce_process_product_meta, que NO dispara en el flujo AJAX
+            // del vendor (solo en el meta box de WC admin) — era dead code para
+            // productos creados aquí. No bloqueante: solo marca flags
+            // (_ltms_rc_insurance_pending/expired/valid) que el panel consume.
+            if ( class_exists( 'LTMS_Tourism_Compliance_Ext' ) ) {
+                LTMS_Tourism_Compliance_Ext::validate_rc_insurance( $product_id );
+            }
         }
 
         // PROD-02: Crear variaciones si el tipo es 'variable'
@@ -1208,7 +1265,10 @@ class LTMS_Products_Ajax {
         wp_send_json_success( [
             'product_id'   => $product_id,
             'product_type' => $product_type,
-            'message'      => 'Producto creado exitosamente',
+            'rnt_gate'     => $rnt_gated,
+            'message'      => $rnt_gated
+                ? __( 'Alojamiento guardado como pendiente: para publicarlo necesitas tu RNT de FONTUR verificado (Ley 2068/2020). Súbelo desde Mi Cuenta → Registro Nacional de Turismo.', 'ltms' )
+                : 'Producto creado exitosamente',
         ] );
     }
 
