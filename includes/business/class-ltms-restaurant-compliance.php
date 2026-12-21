@@ -166,6 +166,10 @@ class LTMS_Restaurant_Compliance {
         add_action( 'woocommerce_review_order_before_order_total', [ __CLASS__, 'render_tip_selector' ] );
         add_action( 'wp_ajax_ltms_set_tip',                 [ __CLASS__, 'ajax_set_tip' ] );
         add_action( 'wp_ajax_nopriv_ltms_set_tip',          [ __CLASS__, 'ajax_set_tip' ] );
+        // DQ-004 (AUDIT-RESTAURANTE-E2E-2026-12-19) P1: acreditar la propina a
+        // la wallet del restaurante — antes el fee era cobrado al comprador y
+        // absorbido por la plataforma (el UI promete "100% va al restaurante").
+        add_action( 'ltms_order_paid_after_split', [ __CLASS__, 'credit_tip_to_vendor' ], 10, 2 );
 
         // RT-6: Bug fix en get_impoconsumo_rate — handled in helper method
         // called by tax strategy via filter.
@@ -690,6 +694,128 @@ class LTMS_Restaurant_Compliance {
             WC()->session->set( 'ltms_tip_percentage', $pct );
         }
         wp_send_json_success( [ 'tip_percentage' => $pct ] );
+    }
+
+    // ================================================================
+    // DQ-004: PROPINA → WALLET DEL RESTAURANTE.
+    // ================================================================
+
+    /**
+     * DQ-004 (AUDIT-RESTAURANTE-E2E-2026-12-19) P1: acredita la propina a la
+     * wallet del restaurante tras el split. Antes el fee era cobrado al
+     * comprador y absorbido por la plataforma (el UI promete "100% va al
+     * restaurante" pero no había código que lo transfiriera).
+     *
+     * Se dispara en `ltms_order_paid_after_split` (mismo momento que el
+     * donation manager) — después de que el split committed, antes de que el
+     * payout pueda correr.
+     *
+     * Si hay múltiples restaurantes en el carrito, la propina se reparte
+     * proporcionalmente al subtotal de cada uno.
+     *
+     * Idempotencia: key `tip_credit_o{order_id}_v{vendor_id}` — si el order se
+     * re-procesa, el crédito se skip (ya existe).
+     *
+     * @param int   $order_id ID del pedido pagado.
+     * @param array $args     Datos del split (platform_fee, order_total, etc.).
+     * @return void
+     */
+    public static function credit_tip_to_vendor( int $order_id, array $args = [] ): void {
+        global $wpdb;
+
+        $order = wc_get_order( $order_id );
+        if ( ! $order ) {
+            return;
+        }
+
+        // Extraer el fee de propina de los fees del orden.
+        $tip_amount = 0.0;
+        foreach ( $order->get_fees() as $fee_item ) {
+            $fee_name = (string) $fee_item->get_name();
+            if ( str_starts_with( $fee_name, 'Propina' ) ) {
+                $tip_amount += (float) $fee_item->get_total();
+            }
+        }
+        if ( $tip_amount <= 0 ) {
+            return;
+        }
+
+        // Identificar los restaurantes del pedido (vendors con flag).
+        $restaurant_subtotals = [];
+        $total_restaurant_subtotal = 0.0;
+        foreach ( $order->get_items() as $item ) {
+            $pid       = $item->get_product_id();
+            $vendor_id = (int) get_post_meta( $pid, '_ltms_vendor_id', true );
+            if ( ! $vendor_id ) {
+                continue;
+            }
+            if ( get_user_meta( $vendor_id, 'ltms_is_restaurant', true ) !== 'yes' ) {
+                continue;
+            }
+            $item_subtotal = (float) $item->get_total();
+            if ( $item_subtotal <= 0 ) {
+                continue;
+            }
+            $restaurant_subtotals[ $vendor_id ] = ( $restaurant_subtotals[ $vendor_id ] ?? 0.0 ) + $item_subtotal;
+            $total_restaurant_subtotal         += $item_subtotal;
+        }
+
+        if ( empty( $restaurant_subtotals ) || $total_restaurant_subtotal <= 0 ) {
+            // El tip se aplicó pero no hay restaurantes en el pedido (cambió el carrito).
+            // La plataforma absorbe — log para trazabilidad.
+            LTMS_Core_Logger::warning(
+                'TIP_NO_RESTAURANT_IN_ORDER',
+                sprintf( 'Order #%d: tip fee $%.2f pero sin vendors restaurante en los items — la plataforma absorbe.', $order_id, $tip_amount ),
+                [ 'order_id' => $order_id, 'tip_amount' => $tip_amount ]
+            );
+            return;
+        }
+
+        $currency = $order->get_currency();
+
+        // Repartir propina proporcionalmente al subtotal de cada restaurante.
+        foreach ( $restaurant_subtotals as $vendor_id => $subtotal ) {
+            $share = round( $tip_amount * ( $subtotal / $total_restaurant_subtotal ), 2 );
+            if ( $share <= 0 ) {
+                continue;
+            }
+
+            $idem_key = sprintf( 'tip_credit_o%d_v%d', $order_id, $vendor_id );
+
+            try {
+                LTMS_Business_Wallet::credit(
+                    $vendor_id,
+                    $share,
+                    sprintf(
+                        /* translators: 1: order number, 2: amount */
+                        __( 'Propina del comprador — pedido #%1$d ($%2$s)', 'ltms' ),
+                        $order_id,
+                        number_format( $share, 2 )
+                    ),
+                    [
+                        'type'     => 'tip',
+                        'order_id' => $order_id,
+                        'tip_fee'  => $tip_amount,
+                        'subtotal' => $subtotal,
+                    ],
+                    $order_id,
+                    $currency,
+                    $idem_key
+                );
+
+                LTMS_Core_Logger::info(
+                    'TIP_CREDITED_TO_VENDOR',
+                    sprintf( 'Propina $%.2f acreditada a vendor #%d (order #%d, subtotal $%.2f / $%.2f).', $share, $vendor_id, $order_id, $subtotal, $total_restaurant_subtotal ),
+                    [ 'order_id' => $order_id, 'vendor_id' => $vendor_id, 'amount' => $share ]
+                );
+            } catch ( \Throwable $e ) {
+                LTMS_Core_Logger::critical(
+                    'TIP_CREDIT_FAILED',
+                    sprintf( 'Order #%d vendor #%d: fallo al acreditar propina $%.2f: %s', $order_id, $vendor_id, $share, $e->getMessage() ),
+                    [ 'order_id' => $order_id, 'vendor_id' => $vendor_id, 'amount' => $share, 'error' => $e->getMessage() ]
+                );
+            }
+        }
     }
 
     // ================================================================
