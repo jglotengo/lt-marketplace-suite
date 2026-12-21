@@ -207,6 +207,21 @@ class LTMS_Product_Bundles {
      * AJAX: añade todos los productos del bundle al carrito.
      */
     public static function ajax_add_bundle_to_cart(): void {
+        // BX-001 (AUDIT-COMPRADOR-E2E-2026-12-19) P1: DOS flujos JS vivos
+        // postean a esta acción con payloads y nonces incompatibles:
+        //   - ltms-product-enhancements.js: bundle_id + nonce de bundle
+        //     (render_bundle_offer) — flujo canónico de esta clase.
+        //   - ltms-ux-enhancements.js (UX-FAKE-3): product_ids + ltms_ux_nonce
+        //     (Plaza Viva) — flujo de LTMS_Frontend_Checkout_Handler.
+        // Ambos callbacks estaban registrados en la misma acción; este (que
+        // corre primero) mataba el flujo UX con "Token inválido" antes de
+        // llegar a su handler. Despacho por payload: sin bundle_id pero con
+        // product_ids → delegar al handler canónico del flujo UX.
+        if ( empty( $_POST['bundle_id'] ) && ! empty( $_POST['product_ids'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+            LTMS_Frontend_Checkout_Handler::ajax_add_bundle_to_cart();
+            return;
+        }
+
         $bundle_id = (int) ( $_POST['bundle_id'] ?? 0 );
         $nonce = sanitize_text_field( $_POST['nonce'] ?? '' );
 

@@ -170,8 +170,13 @@ final class LTMS_Frontend_Checkout_Handler {
         add_action( 'wp_ajax_nopriv_ltms_validate_coupon', [ __CLASS__, 'ajax_validate_coupon' ] );
 
         // e. Bundle add-to-cart (UX-FAKE-3).
-        add_action( 'wp_ajax_ltms_add_bundle_to_cart',        [ __CLASS__, 'ajax_add_bundle_to_cart' ] );
-        add_action( 'wp_ajax_nopriv_ltms_add_bundle_to_cart', [ __CLASS__, 'ajax_add_bundle_to_cart' ] );
+        // BX-001 (AUDIT-COMPRADOR-E2E-2026-12-19): el registro DUP de
+        // ltms_add_bundle_to_cart fue ELIMINADO — LTMS_Product_Bundles ya
+        // registra la acción (con su nonce de bundle) y su callback corre
+        // primero matando este flujo con "Token inválido". La acción ahora
+        // despacha por payload desde Product_Bundles (bundle_id → bundle,
+        // product_ids → este handler vía delegación). Este método sigue vivo
+        // como destino de la delegación y para el flujo ux_nonce.
 
         // f. Subscription toggle (UX-FAKE-4).
         add_action( 'wp_ajax_ltms_toggle_subscription',        [ __CLASS__, 'ajax_toggle_subscription' ] );
