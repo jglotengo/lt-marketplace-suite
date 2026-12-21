@@ -4,6 +4,27 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-19 (verificación transversal)
+
+### Verified — FOUNDATION-E2E-009 / EMAILS-E2E-010 / NOTIF-E2E-008 (sin cambios de código)
+
+> Tres ciclos de verificación E2E que completan la cobertura de la semana:
+>
+> - **Foundation Compliance**: screening de donantes contra OFAC/ONU/UE
+>   (reutiliza Fintech_Compliance fail-closed — match → flagged_aml + email
+>   al compliance officer), consentimiento donante (Ley 1581 art. 10 + GDPR),
+>   verificación cuenta bancaria fundación (NIT match), RTE para certificados,
+>   reporte DIAN anual, página transparencia pública.
+> - **Emails transversal**: ~60 wp_mail() en 28 archivos. El canal primario
+>   para eventos de dinero es in-app (lt_notifications) + dashboard — el email
+>   es secundario. Los money-critical ya verificados en sus módulos.
+> - **Notificaciones transversal**: create (rate limit 50/h), dashboard AJAX
+>   (nonce + vendor + ownership), cron send (lock + resume + atomic claim),
+>   productores con reconciliación SQL (CICLO16/17).
+> - Veredicto: sin hallazgos P0/P1 — sistema bien endurecido por ciclos
+>   previos (HI-8, M-15, v2.9.119, CRON-CRASH-2, CRON-AUDIT).
+> - Tests: batch notificaciones 109/109. Suite baseline 6,098/14,734/3 skipped.
+
 ## [Unreleased] — 2026-12-19 (KYC/ZapSign)
 
 ### Fixed — AUDIT-KYC-ZAPSIGN-2026-12-19 (`ZS-E1`): compliance by-paseado en auto-aprobación

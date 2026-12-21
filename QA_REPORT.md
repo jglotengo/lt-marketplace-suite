@@ -9,6 +9,39 @@
 
 ---
 
+## 0.58. FOUNDATION-E2E-009 + EMAILS-E2E-010 + NOTIF-E2E-008 — Verificación transversal (sin cambios de código)
+
+**Scope:** tres ciclos de verificación E2E que completan la cobertura de la semana — Foundation Compliance (donaciones), emails transversales, y centro de notificaciones.
+
+### Foundation Compliance — verificado OK
+
+- **Screening de donantes**: `screen_donor_against_sanctions()` reutiliza `Fintech_Compliance::screen_against_sanctions_lists()` (OFAC/ONU/UE fail-closed). Match → donación marcada `flagged_aml` + email al compliance officer. El crédito a la fundación es previo por diseño (el flag bloquea payout y certificado, no el crédito).
+- **Consentimiento donante**: checkbox condicional en checkout (Ley 1581 art. 10 + GDPR art. 6), consent log vía Legal_Compliance, meta `_ltms_donor_data_consent`.
+- **Cuenta bancaria fundación**: validación NIT match antes de payout (Circular Básica Jurídica SFC art. 102).
+- **RTE + DIAN**: fundación debe tener RTE activo para certificados deducibles; reporte DIAN anual via cron.
+- **Transparencia**: página pública con rewrite + serve, reporte de donaciones por período.
+
+### Emails transversal — verificado OK
+
+- ~60 llamadas `wp_mail()` en 28 archivos. El canal primario para eventos de dinero es **in-app notifications (lt_notifications) + order notes + dashboard** — el email es secundario/informativo.
+- Los money-critical ya verificados en sus módulos individuales: `send_welcome_email` (retorna bool, caller maneja fallo REG-FRICTION), `request_rc_insurance` (H5 fix), dispute/deposit/payout notifications (in-app fallback), ZapSign (`send_automatic_email=true` delegado a ZapSign).
+- Ningún email failure bloquea un flujo de dinero.
+
+### Notificaciones transversal — verificado OK
+
+- **Create**: rate limit 50/h/user (v2.9.119 P0-1), table_exists guard, sanitize.
+- **Dashboard AJAX**: get/mark_read con nonce + vendor check (HI-8) + ownership binding + affected rows verificados (v2.9.119 P1-2). Total real para badge (M-15).
+- **Cron send**: lock + resume capability (CRON-CRASH-2) + atomic claim (CRON-AUDIT-2026-12-05) + batch 50.
+- **Productores**: ReDi listener (CICLO11), incidents (CICLO16-P1-RI-043/044/045 con SQL reconciliación manual), order-paid (CICLO17-P1-OP-050), pickup handler, PosGold, Vtex, backfill-kyc — todos verifican insert y loguean reconciliación.
+- **Retention/GDPR**: lt_notifications en vendor cleanup, privacy toolkit, GDPR eraser.
+
+### Verificación
+
+- Tests: batch notificaciones 109/109. Suite baseline **6,098 / 14,734 / 3 skipped** (sin cambios de código en estos ciclos).
+- Commits: solo docs (CHANGELOG + QA §0.58 + DEPLOY_CHECKLIST).
+
+---
+
 ## 0.57. AUDIT-KYC-ZAPSIGN-2026-12-19 — Viaje legal del vendor: KYC, ZapSign, SAGRILAFT
 
 **Scope:** auditoría E2E del viaje legal del vendor (registro → KYC docs → aprobación manual/quick-approve → contrato ZapSign → firma → webhook → gate de payout) y compliance SAGRILAFT.

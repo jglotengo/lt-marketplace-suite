@@ -2,16 +2,16 @@
 
 Checklist paso a paso para desplegar de forma segura en producción.
 
-> **Estado actual (2026-12-19):** AUDIT-CONTABLE-2026-12-18 desplegado en GitHub
-> `main` y SiteGround (`dca424db`): decisión de negocio Alegra como único servicio
-> contable (99Envíos deshabilitado, cero dependencias contables) + fix AC-001 — el
-> cierre mensual NIIF C-1 usa el NETO desembolsado como gasto de payouts (concilia
-> 1:1 con egresos Alegra/banco) con líneas de conciliación `payout_fees_retained` /
-> `payouts_gross_wallet` / `payouts_net_settled`. Test nuevo `AccountingMonthlyCloseTest`.
-> Suite local **6,031 / 14,494 / 3 skipped — OK**. Cierre real ejecutado en SG
-> (nov 2026: revenue 35.76, 2 ops; `lt_payout_requests` completed = 0 históricos).
-> Detalle: `QA_REPORT.md` §0.54. Estados previos: CICLO-PAGOS-001 (`6e903300`, §0.53)
-> y feeds (`dd6159bb`, §0.52) siguen vigentes.
+> **Estado actual (2026-12-19 v2):** Semana completa de auditoría E2E desplegada en
+> GitHub `main` y SiteGround (`e2f5a3c3`): 20 ciclos, 15 fixes de dinero/compliance.
+> Módulos auditados E2E: pagos, contable, viaje vendedor, comisiones, tesorero/donaciones,
+> referidos, KYC/ZapSign, booking/turismo, disputas, media/Backblaze, viaje comprador,
+> vendor orders, AJAX sweep, restaurante, Foundation/Emails/Notificaciones.
+> Fixes clave: P0 ZS-E1 (compliance by-paseado en ZapSign), P0 BC-C2 (cobro server-side
+> de bookings), P1 VV-001 (upgrade comprador→vendedor), P1 BT-001 (gate RNT), P1 DQ-003
+> (freeze cancelación), P1 DQ-004 (propina → wallet restaurante), feature DON-EXTRA-001.
+> Suite local **6,098 / 14,734 / 3 skipped — OK**.
+> Detalle: `QA_REPORT.md` §0.53-0.58.
 >
 > **Seguridad pendiente:** rotar la contraseña SSH y el PAT de GitHub expuestos
 > en salidas de chat; no reutilizar valores históricos.
