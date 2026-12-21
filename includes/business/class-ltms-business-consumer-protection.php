@@ -60,6 +60,16 @@ class LTMS_Business_Consumer_Protection {
         add_action( 'ltms_dispute_filed',    [ __CLASS__, 'on_dispute_filed' ],    10, 4 );
         add_action( 'ltms_dispute_approved', [ __CLASS__, 'on_dispute_approved' ], 10, 3 );
         add_action( 'ltms_dispute_rejected', [ __CLASS__, 'on_dispute_rejected' ], 10, 2 );
+
+        // DQ-003 (AUDIT-VENDOR-ORDERS-E2E-2026-12-19) P1: congelar holds cuando
+        // un pedido PAGADO se cancela — el vendor puede cancelar desde su panel
+        // (processing → cancelled) y sin esto su hold quedaba 'held': el cron
+        // release_eligible_holds lo liberaba y el vendor retiraba la comisión
+        // de un pedido cancelado (el dinero del comprador queda en la plataforma
+        // sin refund automático). ReDi/bookings/XCover ya reaccionaban a la
+        // cancelación; el split principal no. El freeze usa la maquinaria de
+        // disputas existente; el admin resuelve (refund + reversión) manualmente.
+        add_action( 'woocommerce_order_status_cancelled', [ self::class, 'freeze_holds_on_cancelled_paid_order' ], 10, 2 );
     }
 
     /**
@@ -1170,6 +1180,53 @@ class LTMS_Business_Consumer_Protection {
      * @param array  $evidence    URLs/paths de evidencia adjunta.
      * @return int|WP_Error ID de la disputa creada, o WP_Error.
      */
+    /**
+     * DQ-003 (AUDIT-VENDOR-ORDERS-E2E-2026-12-19) P1: congela TODOS los holds
+     * activos cuando un pedido PAGADO se cancela. El vendor puede cancelar su
+     * propio pedido pagado desde su panel (processing → cancelled); sin este
+     * freeze, su hold quedaba 'held', el cron release_eligible_holds lo
+     * liberaba y el vendor retiraba la comisión de un pedido cancelado (el
+     * dinero del comprador queda en la plataforma sin refund automático —
+     * ReDi/bookings/XCover sí reaccionaban a cancelación, el split principal no).
+     *
+     * Fail-safe mínimo: el freeze impide el retiro; el admin resuelve
+     * (refund al comprador + reversión de comisión) con la maquinaria de
+     * disputas existente. NO reversa el wallet automáticamente — el refund
+     * al comprador es una acción separada del gateway.
+     *
+     * @param int     $order_id ID del pedido cancelado.
+     * @param \WC_Order $order  Pedido (opcional, evita re-lectura).
+     * @return void
+     */
+    public static function freeze_holds_on_cancelled_paid_order( int $order_id, $order = null ): void {
+        global $wpdb;
+
+        // Solo pedidos PAGADOS cuyo split ya acreditó al vendor (meta
+        // _ltms_vendor_net presente — escrito post-COMMIT por Order_Split).
+        // Pedidos cancelados pre-pago no tienen nada que congelar.
+        $order = $order instanceof \WC_Order ? $order : wc_get_order( $order_id );
+        if ( ! $order || ! $order->is_paid() ) {
+            return;
+        }
+        $vendor_net = (float) $order->get_meta( '_ltms_vendor_net' );
+        if ( $vendor_net <= 0 ) {
+            return;
+        }
+
+        $frozen = self::freeze_hold_for_dispute( $order_id, 'order_cancelled' );
+        if ( $frozen ) {
+            LTMS_Core_Logger::critical(
+                'HOLDS_FROZEN_ORDER_CANCELLED',
+                sprintf(
+                    'Pedido #%d CANCELADO estando pagado (vendor_net=%s) — holds congelados para impedir retiro (DQ-003). El admin debe: (1) refundar al comprador, (2) reversar la comisión (disputa o manual), (3) unfreeze si la cancelación se revierte.',
+                    $order_id,
+                    number_format( $vendor_net, 2 )
+                ),
+                [ 'order_id' => $order_id, 'vendor_net' => $vendor_net ]
+            );
+        }
+    }
+
     public static function file_dispute( int $order_id, int $customer_id, string $reason, string $description = '', array $evidence = [], array $options = [] ) {
         global $wpdb;
         $table = $wpdb->prefix . 'lt_consumer_disputes';
