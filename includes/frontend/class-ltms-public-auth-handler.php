@@ -1005,7 +1005,7 @@ final class LTMS_Public_Auth_Handler {
             // C-2: enviar email de bienvenida con link de verificación.
             // REG-FRICTION-2026-12-08: capturar el resultado para no prometer al
             // usuario un correo que wp_mail() no pudo aceptar.
-            $welcome_email_sent = $this->send_welcome_email( $user_id, $verify_token );
+            $welcome_email_sent = self::send_welcome_email( $user_id, $verify_token );
 
             // v2.9.60 MISSING-04: Notificar al admin del sitio sobre el nuevo registro.
             $this->notify_admin_new_vendor( $user_id, $data );
@@ -1505,9 +1505,14 @@ final class LTMS_Public_Auth_Handler {
     /**
      * Renderiza el template de email y lo envía vía wp_mail.
      *
+     * GOAUTH-E2E-004 (P2) FIX (AUDIT-GOOGLE-OAUTH-E2E-2026-12-22): public static
+     * para que LTMS_Google_OAuth (registro nuevo vía Google, que salta este handler)
+     * pueda invocar el emisor canónico 1 vez tras ltms_vendor_registered. El cuerpo
+     * no usa $this — cambio de visibilidad sin cambio de comportamiento.
+     *
      * @return bool true si wp_mail aceptó el envío; false en cualquier fallo.
      */
-    private function send_welcome_email( int $user_id, string $verify_token ): bool {
+    public static function send_welcome_email( int $user_id, string $verify_token ): bool {
         $user = get_userdata( $user_id );
         if ( ! $user ) {
             return false;
@@ -1718,7 +1723,7 @@ final class LTMS_Public_Auth_Handler {
         update_user_meta( $user_id, 'ltms_email_verify_expires', time() + ( 48 * HOUR_IN_SECONDS ) );
 
         // Enviar email.
-        $this->send_welcome_email( $user_id, $verify_token );
+        self::send_welcome_email( $user_id, $verify_token );
 
         LTMS_Core_Logger::info(
             'VERIFICATION_RESENT',
@@ -1812,7 +1817,7 @@ final class LTMS_Public_Auth_Handler {
             update_user_meta( $user->ID, 'ltms_email_verify_token', $verify_token );
             update_user_meta( $user->ID, 'ltms_email_verify_expires', time() + ( 48 * HOUR_IN_SECONDS ) );
 
-            $this->send_welcome_email( $user->ID, $verify_token );
+            self::send_welcome_email( $user->ID, $verify_token );
 
             LTMS_Core_Logger::info(
                 'VERIFICATION_RESENT_PUBLIC',

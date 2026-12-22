@@ -31,6 +31,7 @@ final class LTMS_Google_OAuth {
     private const USERINFO_URL    = 'https://www.googleapis.com/oauth2/v3/userinfo';
     private const SCOPE           = 'openid email profile';
     private const STATE_META      = 'ltms_google_oauth_state';
+    private const STATE_COOKIE    = 'ltms_google_oauth_state';
     private const STATE_TTL       = 600; // 10 minutos
     private const CALLBACK_PARAM  = 'ltms_oauth';
 
@@ -108,8 +109,18 @@ final class LTMS_Google_OAuth {
                 // 'ltms_auth_nonce' que es el nonce que el JS SÍ envía (via ltmsAuth.nonce).
                 check_ajax_referer( 'ltms_auth_nonce', 'nonce' );
         // Generar y guardar state anti-CSRF en una transient de corta vida.
+        // GOAUTH-E2E-002 (P2) FIX (AUDIT-GOOGLE-OAUTH-E2E-2026-12-22): el state
+        // solo en transient NO protege contra login CSRF — el endpoint AJAX es
+        // nopriv y el nonce ltms_auth_nonce es público (ajax_fresh_auth_nonce no
+        // exige nada), así que un atacante puede acuñar su propio state, iniciar
+        // OAuth con SU cuenta de Google, interceptar el redirect antes de que su
+        // navegador lo siga y enviar la URL ?ltms_oauth=google&code=...&state=...
+        // a la víctima: el callback la logueaba como el atacante. Ahora el state
+        // se liga al navegador con una cookie HttpOnly/SameSite=Lax que el
+        // callback exige con hash_equals().
         $state = wp_generate_uuid4();
         set_transient( self::STATE_META . '_' . $state, 1, self::STATE_TTL );
+        self::set_state_cookie( $state );
 
         $url = add_query_arg(
             [
@@ -144,17 +155,23 @@ final class LTMS_Google_OAuth {
 
         // Usuario canceló.
         if ( ! empty( $error ) ) {
+            self::clear_state_cookie();
             $this->redirect_with_error( __( 'Inicio de sesión con Google cancelado.', 'ltms' ) );
             return;
         }
 
-        // Verificar state anti-CSRF.
+        // Verificar state anti-CSRF: transient de corta vida + cookie del
+        // navegador (GOAUTH-E2E-002: sin la cookie, cualquier state acuñado por
+        // un atacante pasaba el check → login CSRF / session swap).
         $transient_key = self::STATE_META . '_' . $state;
-        if ( empty( $state ) || ! get_transient( $transient_key ) ) {
+        $cookie_state  = self::get_state_cookie();
+        if ( empty( $state ) || empty( $cookie_state ) || ! hash_equals( $cookie_state, $state ) || ! get_transient( $transient_key ) ) {
+            self::clear_state_cookie();
             $this->redirect_with_error( __( 'Solicitud inválida o expirada. Intenta de nuevo.', 'ltms' ) );
             return;
         }
         delete_transient( $transient_key );
+        self::clear_state_cookie();
 
         if ( empty( $code ) ) {
             $this->redirect_with_error( __( 'No se recibió el código de autorización de Google.', 'ltms' ) );
@@ -414,7 +431,11 @@ final class LTMS_Google_OAuth {
         update_user_meta( $user_id, 'ltms_google_avatar',   $profile['avatar_url'] );
         update_user_meta( $user_id, 'ltms_email_verified',  1 );
         update_user_meta( $user_id, 'ltms_kyc_status',      'pending' );
-        update_user_meta( $user_id, 'ltms_referral_code',   wp_generate_password( 8, false ) );
+        // GOAUTH-E2E-005 (P3) FIX: aquí se escribía un ltms_referral_code
+        // temporal (8 chars, sin unicidad) que LTMS_Affiliates::on_vendor_registered
+        // pisaba inmediatamente después con su generate_unique_code(). Código
+        // muerto que además inducía a error: el código canónico lo genera el
+        // listener en ltms_vendor_registered (abajo).
         update_user_meta( $user_id, 'ltms_registration_method', 'google_oauth' );
 
         // v2.9.60 UX-06 FIX: Marcar que el vendor necesita completar perfil.
@@ -441,17 +462,6 @@ final class LTMS_Google_OAuth {
         if ( class_exists( 'LTMS_Vendor_Storefront' ) ) {
             $store_slug = LTMS_Vendor_Storefront::generate_unique_slug( $profile['first_name'] . ' ' . $profile['last_name'], $user_id );
             update_user_meta( $user_id, 'ltms_store_slug', $store_slug );
-        }
-
-        // Send welcome email with referral code and KYC instructions.
-        if ( class_exists( 'LTMS_Public_Auth_Handler' ) ) {
-            // The welcome email is sent by the normal registration handler.
-            // For Google OAuth users, we send it here since they skipped that path.
-            $verify_token = wp_generate_password( 32, false );
-            update_user_meta( $user_id, 'ltms_email_verify_token', $verify_token );
-            update_user_meta( $user_id, 'ltms_email_verify_expires', time() + ( 48 * HOUR_IN_SECONDS ) );
-            // Note: email is already verified (ltms_email_verified = 1), but we send
-            // the welcome email for the referral code and onboarding instructions.
         }
 
         // Crear wallet.
@@ -483,11 +493,38 @@ final class LTMS_Google_OAuth {
                 $ref_code = '';
             }
         }
-        if ( ! empty( $ref_code ) && class_exists( 'LTMS_Referral_Tree' ) ) {
-            LTMS_Referral_Tree::register_node( $user_id, $ref_code );
-        }
+        // GOAUTH-E2E-003 (P2) FIX: antes se llamaba register_node($user_id, $ref_code)
+        // a mano y LUEGO do_action('ltms_vendor_registered', $user_id) SIN el código.
+        // El path canónico (class-ltms-public-auth-handler.php:984) pasa el código al
+        // action: LTMS_Affiliates::on_vendor_registered → link_to_sponsor registra el
+        // nodo + meta ltms_sponsor_id + sponsor_code en TPTC (y cualquier otro
+        // listener de 2 args). Con el action sin código, el afiliado TPTC se creaba
+        // con sponsor_code='' aunque el vendor sí tuviera padrino.
+        do_action( 'ltms_vendor_registered', $user_id, $ref_code );
 
-        do_action( 'ltms_vendor_registered', $user_id );
+        // GOAUTH-E2E-004 (P2) FIX: el bloque original (antes de do_action) generaba
+        // ltms_email_verify_token pero NUNCA enviaba el correo — el comentario decía
+        // "we send it here" sin ningún wp_mail real — así que el vendor de Google no
+        // recibía el email de bienvenida (username, código de referido, onboarding).
+        // Se llama al emisor canónico Y DESPUÉS del action para que el template lea
+        // el ltms_referral_code canónico que genera LTMS_Affiliates (antes el código
+        // temporal se pisaba justo después — GOAUTH-E2E-005). Email ya verificado
+        // por Google (ltms_email_verified=1); el CTA de verificación es idempotente.
+        if ( class_exists( 'LTMS_Public_Auth_Handler' ) ) {
+            $verify_token = wp_generate_password( 32, false );
+            update_user_meta( $user_id, 'ltms_email_verify_token', $verify_token );
+            update_user_meta( $user_id, 'ltms_email_verify_expires', time() + ( 48 * HOUR_IN_SECONDS ) );
+            try {
+                LTMS_Public_Auth_Handler::send_welcome_email( $user_id, $verify_token );
+            } catch ( \Throwable $e ) {
+                if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                    LTMS_Core_Logger::warning(
+                        'WELCOME_EMAIL_FAILED',
+                        sprintf( 'Google OAuth: no se pudo enviar el email de bienvenida a uid=%d: %s', $user_id, $e->getMessage() )
+                    );
+                }
+            }
+        }
 
         // L-4: no loguear email en texto plano (Ley 1581/2012)
         $this->log_info( 'google_oauth_register', sprintf( 'Nuevo vendor #%d registrado vía Google OAuth — dominio: %s', $user_id, substr( strrchr( $email, '@' ), 1 ) ) );
@@ -512,6 +549,43 @@ final class LTMS_Google_OAuth {
             $suffix++;
         }
         return $username;
+    }
+
+    /**
+     * Opciones de la cookie de state OAuth (GOAUTH-E2E-002).
+     *
+     * @return array<string, mixed>
+     */
+    private static function state_cookie_options( int $expires ): array {
+        return [
+            'expires'  => $expires,
+            'path'     => ( defined( 'COOKIEPATH' ) && COOKIEPATH ) ? COOKIEPATH : '/',
+            'domain'   => ( defined( 'COOKIE_DOMAIN' ) && COOKIE_DOMAIN ) ? COOKIE_DOMAIN : '',
+            'secure'   => is_ssl(),
+            'httponly' => true,
+            'samesite' => 'Lax',
+        ];
+    }
+
+    private static function set_state_cookie( string $state ): void {
+        if ( headers_sent() ) {
+            return;
+        }
+        setcookie( self::STATE_COOKIE, $state, self::state_cookie_options( time() + self::STATE_TTL ) );
+    }
+
+    private static function get_state_cookie(): string {
+        if ( empty( $_COOKIE[ self::STATE_COOKIE ] ) || ! is_string( $_COOKIE[ self::STATE_COOKIE ] ) ) {
+            return '';
+        }
+        return sanitize_text_field( wp_unslash( $_COOKIE[ self::STATE_COOKIE ] ) );
+    }
+
+    private static function clear_state_cookie(): void {
+        if ( headers_sent() ) {
+            return;
+        }
+        setcookie( self::STATE_COOKIE, '', self::state_cookie_options( time() - HOUR_IN_SECONDS ) );
     }
 
     private function redirect_with_error( string $message ): void {
@@ -548,25 +622,40 @@ final class LTMS_Google_OAuth {
                 <?php esc_html_e( 'Continuar con Google', 'ltms' ); ?>
             </button>
         </div>
+        <?php
+        // GOAUTH-E2E-006 (P2) FIX (AUDIT-GOOGLE-OAUTH-E2E-2026-12-22): el registro
+        // nuevo vía Google loguea consentimiento terms_and_conditions +
+        // data_treatment=true (Ley 1581/2012) sin que el form de login muestre
+        // ningún aviso/checkbox de aceptación. Se muestra el aviso en el punto
+        // exacto del clic (aplica a login, /mi-cuenta/ y sellers landing).
+        $terms_url   = get_permalink( get_option( 'ltms_terms_page_id' ) ) ?: '#';
+        $privacy_url = get_permalink( get_option( 'ltms_privacy_page_id' ) ) ?: '#';
+        ?>
+        <p class="ltms-google-consent" style="margin:8px 0 0;font-size:0.78rem;color:#6b7280;line-height:1.4;text-align:center;">
+            <?php
+            printf(
+                esc_html__( 'Al continuar con Google aceptas los %1$sTérminos y Condiciones%2$s y la %3$sPolítica de Privacidad%4$s.', 'ltms' ),
+                '<a href="' . esc_url( $terms_url ) . '" target="_blank" rel="noopener noreferrer">',
+                '</a>',
+                '<a href="' . esc_url( $privacy_url ) . '" target="_blank" rel="noopener noreferrer">',
+                '</a>'
+            );
+            ?>
+        </p>
         <script>
         (function(){
             var btn = document.getElementById('ltms-google-login-btn');
             if (!btn) return;
-            btn.addEventListener('click', function(){
-                btn.disabled = true;
-                btn.textContent = '<?php echo esc_js( __( 'Redirigiendo...', 'ltms' ) ); ?>';
-                // v2.9.60 REG-10 FIX: Enviar nonce en el body del POST.
-                // Antes el fetch era GET sin nonce, causando 403 en check_ajax_referer.
-                var nonce = '';
-                if (typeof ltmsAuth !== 'undefined' && ltmsAuth.nonce) {
-                    nonce = ltmsAuth.nonce;
-                } else if (typeof ltms !== 'undefined' && ltms.nonce) {
-                    nonce = ltms.nonce;
-                }
+            var ajaxUrl = btn.dataset.ajax;
+            function ltmsGoogleReset() {
+                btn.disabled = false;
+                btn.textContent = '<?php echo esc_js( __( 'Continuar con Google', 'ltms' ) ); ?>';
+            }
+            function ltmsGoogleGo(nonce) {
                 var body = new URLSearchParams();
                 body.append('action', btn.dataset.action);
-                body.append('nonce', nonce);
-                fetch(btn.dataset.ajax, {
+                body.append('nonce', nonce || '');
+                fetch(ajaxUrl, {
                     method: 'POST',
                     credentials: 'same-origin',
                     headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'},
@@ -577,10 +666,38 @@ final class LTMS_Google_OAuth {
                         if (data.success && data.data.redirect_url) {
                             window.location.href = data.data.redirect_url;
                         } else {
-                            btn.disabled = false;
-                            btn.textContent = '<?php echo esc_js( __( 'Continuar con Google', 'ltms' ) ); ?>';
+                            ltmsGoogleReset();
                             alert('<?php echo esc_js( __( 'No se pudo conectar con Google. Intenta de nuevo.', 'ltms' ) ); ?>');
                         }
+                    })
+                    .catch(function(){
+                        ltmsGoogleReset();
+                        alert('<?php echo esc_js( __( 'No se pudo conectar con Google. Intenta de nuevo.', 'ltms' ) ); ?>');
+                    });
+            }
+            btn.addEventListener('click', function(){
+                btn.disabled = true;
+                btn.textContent = '<?php echo esc_js( __( 'Redirigiendo...', 'ltms' ) ); ?>';
+                // GOAUTH-E2E-001 (P1) FIX: en /mi-cuenta/ (botón del hook
+                // woocommerce_login_form_start) no se encola ltms-login-register y
+                // ltmsAuth NO existe → el JS enviaba nonce='' → check_ajax_referer
+                // respondía 403 y el botón fallaba siempre. Mismo patrón LOGIN-NONCE-FRESH
+                // del auth handler: se pide un nonce fresco al endpoint nopriv
+                // ltms_auth_nonce justo antes de redirigir; fallback al localize.
+                var fallback = (typeof ltmsAuth !== 'undefined' && ltmsAuth.nonce) ? ltmsAuth.nonce : '';
+                fetch(ajaxUrl, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'},
+                    body: 'action=ltms_auth_nonce'
+                })
+                    .then(function(r){ return r.json().catch(function(){ return null; }); })
+                    .then(function(fn){
+                        var nonce = (fn && fn.success && fn.data && fn.data.nonce) ? fn.data.nonce : fallback;
+                        ltmsGoogleGo(nonce);
+                    })
+                    .catch(function(){
+                        ltmsGoogleGo(fallback);
                     });
             });
         })();

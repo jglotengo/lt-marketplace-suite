@@ -4,6 +4,53 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-22 (AUDIT-GOOGLE-OAUTH-E2E)
+
+### Fixed — AUDIT-GOOGLE-OAUTH-E2E-2026-12-22: login/registro con Google (`LTMS_Google_OAuth`)
+
+> Primer ciclo E2E registrado del módulo Google OAuth (botón → AJAX state →
+> callback Google → exchange/verificación → login/registro → referidos/email).
+> Módulo vivo en kernel pero sin cobertura E2E.
+>
+> - **GOAUTH-E2E-001 (P1):** `render_google_button()` dependía de
+>   `ltmsAuth.nonce` (solo localizado en `is_auth_page`) y de un fallback
+>   `ltms.nonce` inexistente → en `/mi-cuenta/` (hook
+>   `woocommerce_login_form_start`, sin `ltms-login-register`) enviaba
+>   `nonce=''` → 403 de `check_ajax_referer` → botón roto siempre. Fix: pedir
+>   nonce fresco al endpoint nopriv `ltms_auth_nonce` (patrón
+>   LOGIN-NONCE-FRESH) con fallback a `ltmsAuth.nonce` + `.catch()` de reset.
+> - **GOAUTH-E2E-002 (P2 seguridad, login CSRF):** el `state` solo se validaba
+>   contra un transient global y el endpoint `ltms_google_redirect` es nopriv
+>   con nonce público → un atacante acuñaba su propio state, iniciaba OAuth con
+>   su cuenta y enviaba el callback a la víctima (sesión de la víctima = cuenta
+>   del atacante). Fix: cookie `ltms_google_oauth_state`
+>   HttpOnly/Secure/SameSite=Lax (TTL 600s) + `hash_equals(cookie, state)` en el
+>   callback + limpieza de cookie/transient (también en cancelación/error).
+> - **GOAUTH-E2E-003 (P2):** el registro nuevo con Google llamaba
+>   `register_node($user_id, $ref_code)` a mano y disparaba
+>   `do_action('ltms_vendor_registered', $user_id)` SIN el código de referido
+>   (el path canónico del auth handler sí lo pasa) → afiliado TPTC creado con
+>   `sponsor_code=''` y `link_to_sponsor()` salteado (`ltms_sponsor_id`,
+>   `vendor_linked`). Fix: `do_action('ltms_vendor_registered', $user_id,
+>   $ref_code)` y se elimina el `register_node()` manual.
+> - **GOAUTH-E2E-004 (P2):** el bloque "Send welcome email" generaba el token
+>   pero nunca enviaba el correo (el comentario decía "we send it here" sin
+>   `wp_mail`) → el vendor de Google no recibía bienvenida ni username/código
+>   de referido; además corría antes del action (código de referido temporal).
+>   Fix: `LTMS_Public_Auth_Handler::send_welcome_email()` ahora es
+>   `public static` (callers internos con `self::`) y se invoca después de
+>   `ltms_vendor_registered`, con try/catch + log `WELCOME_EMAIL_FAILED`.
+> - **GOAUTH-E2E-005 (P3):** `ltms_referral_code` temporal con
+>   `wp_generate_password(8,false)` (pisado por `generate_unique_code`) —
+>   código muerto eliminado.
+> - **GOAUTH-E2E-006 (P2 legal):** consentimientos `terms_and_conditions` y
+>   `data_treatment` se logueaban `true` en registro nuevo vía Google sin aviso
+>   visible en el form de login. Fix: aviso "Al continuar con Google aceptas
+>   los Términos y Condiciones y la Política de Privacidad" con links a
+>   `ltms_terms_page_id` / `ltms_privacy_page_id` junto al botón.
+> - Tests: `GoogleOAuthE2EIntegrityTest` (10) + batch auth/OAuth 183/183.
+>   Suite completa local: **6,119 tests / 14,822 assertions / 3 skipped — OK**.
+
 ## [Unreleased] — 2026-12-22 (AUDIT-TPTC-E2E)
 
 ### Fixed — AUDIT-TPTC-E2E-2026-12-22: integración TPTC (Te Paga Tus Compras)
