@@ -142,9 +142,22 @@ class KycAudit2FixTest extends LTMS_Unit_Test_Case {
 		// CAT-DEDUP-001: bumped to 2.9.19 for migrate_2_9_19_category_dedup.
 		// CAT-NORM-002: bumped to 2.9.20 for migrate_2_9_20_category_normalize.
 		// RETENTION-LOG-SWEPT-AT: bumped to 2.9.21 for the legacy log backfill.
-		// 99ENVIOS-B2B-SUBCLIENTS bumped to 2.9.22; COMMISSION-UNIQUE-DEDUP to 2.9.23.
-		$this->assertStringContainsString( "CURRENT_VERSION = '2.9.23'", $src,
-			'CURRENT_VERSION debe bumparse a 2.9.23 para dedup/unique de comisiones en sites ya activados.' );
+		// 99ENVIOS-B2B-SUBCLIENTS bumped to 2.9.22; COMMISSION-UNIQUE-DEDUP to 2.9.23;
+		// LEGAL-E2E-001 bumped to 2.9.24 (lt_vault_access_log schema fix).
+		// Contrato robusto: CURRENT_VERSION >= ultima migracion gateada en run().
+		$this->assertMatchesRegularExpression( "/private const CURRENT_VERSION\s*=\s*'([0-9.]+)';/", $src );
+		preg_match( "/private const CURRENT_VERSION\s*=\s*'([0-9.]+)';/", $src, $m );
+		preg_match_all( "/version_compare\( \\\$installed_version, '([0-9.]+)', '<' \)/", $src, $gates );
+		$latest = '0.0.0';
+		foreach ( $gates[1] as $v ) {
+			if ( version_compare( $v, $latest, '>' ) ) {
+				$latest = $v;
+			}
+		}
+		$this->assertTrue( version_compare( $m[1], $latest, '>=' ),
+			"CURRENT_VERSION ({$m[1]}) debe ser >= a la ultima migracion gateada ({$latest})." );
+		$this->assertTrue( version_compare( $m[1], '2.9.16', '>=' ),
+			'CURRENT_VERSION debe ser >= 2.9.16 (KYC-AUDIT2-01).' );
 	}
 
 	public function test_01f_migration_dispatched_in_run(): void {

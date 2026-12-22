@@ -30,7 +30,7 @@ final class LTMS_DB_Migrations {
      * del panel vendedor (Productos → Nuevo/Editar) y la tabla Override por
      * Categoría del admin (Envíos).
      */
-    private const CURRENT_VERSION = '2.9.23';
+    private const CURRENT_VERSION = '2.9.24';
 
     /**
      * Ejecuta las migraciones pendientes.
@@ -144,6 +144,10 @@ final class LTMS_DB_Migrations {
 
         if ( version_compare( $installed_version, '2.9.23', '<' ) ) {
             self::migrate_2_9_23_commission_unique();
+        }
+
+        if ( version_compare( $installed_version, '2.9.24', '<' ) ) {
+            self::migrate_2_9_24_vault_access_log_schema_fix();
         }
 
         update_option( 'ltms_db_version', self::CURRENT_VERSION );
@@ -1457,20 +1461,23 @@ final class LTMS_DB_Migrations {
             KEY          `idx_created_at`   (`created_at`)
         ) {$charset_collate};";
 
+        // AUDIT-LEGAL-COMPLIANCE-E2E-2026-12-22 LEGAL-E2E-001 (P1): schema
+        // canonico que usa LTMS_Legal_Compliance::log_vault_access()
+        // (accessor_id/document + action view|download|upload|delete|share).
         $sqls[] = "CREATE TABLE IF NOT EXISTS `{$p}lt_vault_access_log` (
             `id`          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
             `user_id`     BIGINT UNSIGNED NOT NULL COMMENT 'Usuario cuyo dato fue accedido',
-            `actor_id`    BIGINT UNSIGNED DEFAULT NULL COMMENT 'Quien accedió (admin/cron=0)',
-            `action`      ENUM('read','write','decrypt','export','delete') NOT NULL,
-            `field_name`  VARCHAR(100) NOT NULL COMMENT 'Ej: ltms_document, ltms_nit',
-            `context`     VARCHAR(255) DEFAULT NULL COMMENT 'Contexto: kyc, payout, audit',
+            `accessor_id` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Quien accedio (admin/cron=0)',
+            `document`    VARCHAR(100) NOT NULL DEFAULT '' COMMENT 'Documento accedido: ltms_document, cedula, etc.',
+            `action`      ENUM('read','write','decrypt','export','delete','view','download','upload','share') NOT NULL DEFAULT 'view',
+            `context`     VARCHAR(255) DEFAULT NULL COMMENT 'Contexto: registration, kyc_submit, payout, audit',
             `ip_address`  VARCHAR(45) DEFAULT NULL,
             `user_agent`  VARCHAR(300) DEFAULT NULL,
             `created_at`  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY (`id`),
-            KEY `idx_user`    (`user_id`),
-            KEY `idx_actor`   (`actor_id`),
-            KEY `idx_created` (`created_at`)
+            KEY `idx_user`     (`user_id`),
+            KEY `idx_accessor` (`accessor_id`),
+            KEY `idx_created`  (`created_at`)
         ) {$charset}";
 
         // L-3: Consentimientos explícitos de datos personales (Ley 1581/2012 art. 9; SIC Res. 2019).
@@ -4261,6 +4268,142 @@ final class LTMS_DB_Migrations {
                     $index_name
                 ),
                 [ 'table' => $table, 'deduped' => $tmp_delete_count, 'index' => $index_name, 'backup' => $backup_table ]
+            );
+        }
+    }
+
+    /**
+     * Migración v2.9.24 - AUDIT-LEGAL-COMPLIANCE-E2E-2026-12-22 LEGAL-E2E-001 (P1):
+     * lt_vault_access_log schema drift.
+     *
+     * El codigo (LTMS_Legal_Compliance::log_vault_access) inserta accessor_id +
+     * document + action en {view,download,upload,delete,share}. Las migraciones
+     * v2.3.0 creaban actor_id + field_name + ENUM('read','write','decrypt',
+     * 'export','delete'). En produccion el ALTER manual agrego accessor_id y
+     * document pero dejo el ENUM viejo: MySQL truncaba cada action a ''
+     * (125/125 filas con action='' al 2026-12-22) y en un fresh install el
+     * INSERT fallaba completo (unknown column accessor_id).
+     *
+     * Fix idempotente: crea la tabla con el schema canonico si falta, agrega
+     * accessor_id/document, normaliza field_name a NOT NULL DEFAULT '',
+     * backfillea document desde field_name y accessor_id desde actor_id,
+     * convierte action='' -> 'read' y extiende el ENUM con las 5 acciones del
+     * codigo.
+     *
+     * @return void
+     */
+    private static function migrate_2_9_24_vault_access_log_schema_fix(): void {
+        global $wpdb;
+        $table   = $wpdb->prefix . 'lt_vault_access_log';
+        $charset = $wpdb->get_charset_collate();
+
+        $table_exists = (bool) $wpdb->get_var( $wpdb->prepare(
+            'SELECT COUNT(*) FROM information_schema.TABLES
+              WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s',
+            DB_NAME, $table
+        ) );
+
+        if ( ! $table_exists ) {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            $wpdb->query(
+                "CREATE TABLE IF NOT EXISTS `{$table}` (
+                    `id`          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                    `user_id`     BIGINT UNSIGNED NOT NULL,
+                    `accessor_id` BIGINT UNSIGNED NOT NULL DEFAULT 0,
+                    `document`    VARCHAR(100) NOT NULL DEFAULT '',
+                    `action`      ENUM('read','write','decrypt','export','delete','view','download','upload','share') NOT NULL DEFAULT 'view',
+                    `context`     VARCHAR(255) DEFAULT NULL,
+                    `ip_address`  VARCHAR(45) DEFAULT NULL,
+                    `user_agent`  VARCHAR(300) DEFAULT NULL,
+                    `created_at`  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (`id`),
+                    KEY `idx_user`     (`user_id`),
+                    KEY `idx_accessor` (`accessor_id`),
+                    KEY `idx_created`  (`created_at`)
+                ) {$charset}"
+            );
+        }
+
+        $column_exists = static function ( string $column ) use ( $table ): bool {
+            global $wpdb;
+            return (bool) $wpdb->get_var( $wpdb->prepare(
+                'SELECT COUNT(*) FROM information_schema.COLUMNS
+                  WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s AND COLUMN_NAME = %s',
+                DB_NAME, $table, $column
+            ) );
+        };
+
+        if ( ! $column_exists( 'accessor_id' ) ) {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            $wpdb->query(
+                "ALTER TABLE `{$table}` ADD COLUMN `accessor_id` BIGINT UNSIGNED NOT NULL DEFAULT 0
+                 COMMENT 'Quien accedio (admin/cron=0)' AFTER `user_id`"
+            );
+        }
+
+        if ( ! $column_exists( 'document' ) ) {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            $wpdb->query(
+                "ALTER TABLE `{$table}` ADD COLUMN `document` VARCHAR(100) NOT NULL DEFAULT ''
+                 COMMENT 'Documento accedido: ltms_document, cedula, etc.' AFTER `accessor_id`"
+            );
+        }
+
+        $has_field_name = $column_exists( 'field_name' );
+        if ( $has_field_name ) {
+            // Agregar default '' para que los INSERT del codigo (que no
+            // incluyen field_name) no fallen en strict mode.
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            $wpdb->query(
+                "ALTER TABLE `{$table}` MODIFY COLUMN `field_name` VARCHAR(100) NOT NULL DEFAULT ''"
+            );
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            $wpdb->query(
+                "UPDATE `{$table}` SET `document` = `field_name`
+                  WHERE ( `document` = '' OR `document` IS NULL )
+                    AND `field_name` <> ''"
+            );
+        }
+
+        if ( $column_exists( 'actor_id' ) ) {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            $wpdb->query(
+                "UPDATE `{$table}` SET `accessor_id` = `actor_id`
+                  WHERE `accessor_id` = 0 AND `actor_id` IS NOT NULL AND `actor_id` > 0"
+            );
+        }
+
+        // Filas truncadas por el ENUM viejo (action='') -> accion por defecto
+        // del log de acceso (lectura). Debe correr ANTES de extender el ENUM.
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        $wpdb->query(
+            "UPDATE `{$table}` SET `action` = 'read'
+              WHERE `action` = '' OR `action` IS NULL"
+        );
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        $enum_fixed = $wpdb->query(
+            "ALTER TABLE `{$table}` MODIFY COLUMN `action`
+             ENUM('read','write','decrypt','export','delete','view','download','upload','share')
+             NOT NULL DEFAULT 'view'"
+        );
+
+        if ( false === $enum_fixed ) {
+            if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                LTMS_Core_Logger::error(
+                    'DB_MIGRATION',
+                    'v2.9.24 LEGAL-E2E-001: fallo al extender el ENUM de lt_vault_access_log.action: ' . $wpdb->last_error,
+                    [ 'table' => $table ]
+                );
+            }
+            return;
+        }
+
+        if ( class_exists( 'LTMS_Core_Logger' ) ) {
+            LTMS_Core_Logger::info(
+                'DB_MIGRATION',
+                'v2.9.24 LEGAL-E2E-001: lt_vault_access_log schema fix - accessor_id/document/action ENUM(view,download,upload,share) OK.',
+                [ 'table' => $table ]
             );
         }
     }

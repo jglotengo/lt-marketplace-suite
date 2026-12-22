@@ -901,7 +901,10 @@ final class LTMS_Public_Auth_Handler {
             // registro del vendor — el documento YA está cifrado en meta arriba.
             try {
                 if ( class_exists( 'LTMS_Legal_Compliance' ) ) {
-                    LTMS_Legal_Compliance::log_vault_access( $user_id, $user_id, 'ltms_document', 'write', 'registration' );
+                    // AUDIT-LEGAL-COMPLIANCE-E2E-2026-12-22 LEGAL-E2E-001 (P1) FIX:
+                    // 'write' no existia en el ENUM del codigo (view|download|upload|
+                    // delete|share) -> usar la constante canonica VAULT_OP_UPLOAD.
+                    LTMS_Legal_Compliance::log_vault_access( $user_id, $user_id, 'ltms_document', LTMS_Legal_Compliance::VAULT_OP_UPLOAD, 'registration' );
                 }
             } catch ( \Throwable $e ) {
                 LTMS_Core_Logger::warning(
@@ -944,7 +947,7 @@ final class LTMS_Public_Auth_Handler {
             // L-6: guardar consentimiento explícito de datos (Ley 1581/2012 art. 9).
             // M-FIX-REG-02: save_consent() no existe — usar log_consent() con los parámetros reales.
             //
-            // AUTH-03 (P1) AUDIT-AUTH FIX: envolver log_consent() en try-catch
+            // AUTH-03 (P1) AUDIT-AUTH FIX: envolver el logging legal en try-catch
             // drain. Antes, este bloque estaba dentro del try{} principal que
             // hace rollback del vendor si CUALQUIER cosa falla. Como
             // LTMS_Legal_Compliance puede no estar inicializada correctamente
@@ -954,9 +957,24 @@ final class LTMS_Public_Auth_Handler {
             // es observabilidad, no core del registration: si falla, loggeamos
             // el error pero el vendor YA está creado. El consentimiento tiene
             // fallback en ltms_terms_accepted_at meta (línea 627).
+            //
+            // AUDIT-LEGAL-COMPLIANCE-E2E-2026-12-22 LEGAL-E2E-002 (P2) FIX:
+            // antes se logueaba 'terms_and_conditions' y 'data_treatment' con
+            // version hardcodeada '1.0' (vs TERMS_VERSION 4.1 / PRIVACY_VERSION
+            // 1.3) y nunca se escribian las metas ltms_terms_version /
+            // ltms_privacy_version / ltms_sagrilaft_version. Ahora un solo call
+            // al helper canonico con las claves terms/privacy/sagrilaft y las
+            // versiones vigentes.
             try {
                 if ( class_exists( 'LTMS_Legal_Compliance' ) ) {
-                    LTMS_Legal_Compliance::log_consent( $user_id, 'terms_and_conditions', true, '1.0', 'web' );
+                    $registration_consents = [
+                        'terms'   => true,
+                        'privacy' => true,
+                    ];
+                    if ( ! empty( $data['sagrilaft_accepted'] ) ) {
+                        $registration_consents['sagrilaft'] = true;
+                    }
+                    LTMS_Legal_Compliance::log_registration_consents( $user_id, $registration_consents, 'web' );
                 }
             } catch ( \Throwable $e ) {
                 LTMS_Core_Logger::warning(
@@ -982,25 +1000,6 @@ final class LTMS_Public_Auth_Handler {
 
             // Disparar listeners (Affiliates genera ltms_referral_code, Alegra crea contacto).
             do_action( 'ltms_vendor_registered', $user_id, $data['referral_code'] ?? '' );
-
-            // L-2 FIX: Registrar consentimiento de tratamiento de datos (Ley 1581/2012, art. 9).
-            // M-FIX-REG-03: PURPOSE_REGISTRATION constante no existe — usar string literal.
-            // AUTH-03 (P1) AUDIT-AUTH FIX: mismo drenaje del log_consent que el de terms arriba.
-            // Si legal logging falla aquí, el vendor ya está creado plus se disparó la action
-            // ltms_vendor_registered, así que no retroceder — solo log.
-            try {
-                if ( class_exists( 'LTMS_Legal_Compliance' ) ) {
-                    LTMS_Legal_Compliance::log_consent( $user_id, 'data_treatment', true, '1.0', 'web' );
-                    if ( ! empty( $data['sagrilaft_accepted'] ) ) {
-                        LTMS_Legal_Compliance::log_consent( $user_id, 'sagrilaft', true, '1.0', 'web' );
-                    }
-                }
-            } catch ( \Throwable $e ) {
-                LTMS_Core_Logger::warning(
-                    'REGISTER_CONSENT_LOG_FAILED_DT',
-                    sprintf( 'uid=%d: %s', $user_id, $e->getMessage() )
-                );
-            }
 
             // C-2: enviar email de bienvenida con link de verificación.
             // REG-FRICTION-2026-12-08: capturar el resultado para no prometer al
@@ -2010,7 +2009,10 @@ final class LTMS_Public_Auth_Handler {
 
         // SAGRILAFT consent.
         if ( $sagrilaft && class_exists( 'LTMS_Legal_Compliance' ) ) {
-            LTMS_Legal_Compliance::log_consent( $user_id, 'sagrilaft', true, '1.0', 'web' );
+            // LEGAL-E2E-002 (P2) FIX: usar SAGRILAFT_VERSION (2.0) y sellar la
+            // version en user meta, no el literal hardcodeado '1.0'.
+            LTMS_Legal_Compliance::log_consent( $user_id, 'sagrilaft', true, LTMS_Legal_Compliance::SAGRILAFT_VERSION, 'web' );
+            update_user_meta( $user_id, 'ltms_sagrilaft_version', LTMS_Legal_Compliance::SAGRILAFT_VERSION );
         }
 
         // v2.9.113 P2-15 FIX: persist SAGRILAFT acceptance timestamp for audit trail.

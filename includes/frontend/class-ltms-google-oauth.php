@@ -453,9 +453,20 @@ final class LTMS_Google_OAuth {
         update_user_meta( $user_id, 'ltms_country', LTMS_Core_Config::get_country() );
 
         // Log consent for terms and data treatment (Ley 1581/2012).
+        // AUDIT-LEGAL-COMPLIANCE-E2E-2026-12-22 LEGAL-E2E-002 (P2) FIX: antes
+        // se logueaba consent_type 'terms_and_conditions'/'data_treatment' con
+        // version hardcodeada '1.0' (vs TERMS_VERSION 4.1 / PRIVACY_VERSION 1.3)
+        // y nunca se escribian las metas ltms_terms_version/ltms_privacy_version.
+        // Ahora usa el helper canonico con las mismas claves que el registro manual.
         if ( class_exists( 'LTMS_Legal_Compliance' ) ) {
-            LTMS_Legal_Compliance::log_consent( $user_id, 'terms_and_conditions', true, '1.0', 'web' );
-            LTMS_Legal_Compliance::log_consent( $user_id, 'data_treatment', true, '1.0', 'web' );
+            LTMS_Legal_Compliance::log_registration_consents(
+                $user_id,
+                [
+                    'terms'   => true,
+                    'privacy' => true,
+                ],
+                'oauth'
+            );
         }
 
         // Generate store slug so the vendor has a public storefront URL immediately.
@@ -470,15 +481,20 @@ final class LTMS_Google_OAuth {
         }
 
         // Registrar en la red de referidos si hay código.
-        // AUTH-05 (P1) AUDIT-AUTH FIX: sanitizar y validar $_COOKIE['ltms_ref']
+        // AUTH-05 (P1) AUDIT-AUTH FIX: sanitizar y validar la cookie de referido
         // antes de pasarlo a register_node(). Antes, el valor raw de la cookie se
         // pasaba directo — un atacante podía setear una cookie con valor malicioso
         // (SQLi-shaped string, ID de admin como referrer, o string de 10MB) y se
         // inyectaba en el árbol de referidos sin sanear. Ahora: uppercase + sanitize
         // + length cap (8) + validación de que el referrer existe en bkr_lt_referrals.
+        // AUDIT-LEGAL-COMPLIANCE-E2E-2026-12-22 LEGAL-E2E-006 (P2) FIX: este
+        // bloque leia $_COOKIE['ltms_ref'], una cookie que NADIE setea. La cookie
+        // canonica de referidos es `ltms_referral` (la captura
+        // LTMS_Coupon_Attribution_Listener desde ?ref=CODIGO, 30 dias), asi que
+        // el registro via Google nunca atribuia padrino.
         $ref_code = '';
-        if ( ! empty( $_COOKIE['ltms_ref'] ) ) { // phpcs:ignore
-            $raw_ref = sanitize_text_field( wp_unslash( $_COOKIE['ltms_ref'] ) ); // phpcs:ignore
+        if ( ! empty( $_COOKIE['ltms_referral'] ) ) { // phpcs:ignore
+            $raw_ref = sanitize_text_field( wp_unslash( $_COOKIE['ltms_referral'] ) ); // phpcs:ignore
             $ref_code = strtoupper( substr( $raw_ref, 0, 8 ) );
             // Solo pasar al árbol de referidos si el código existe en la DB.
             // register_node valida internamente, pero esta capa adicional evita

@@ -303,24 +303,25 @@ class AuthAuditFixTest extends LTMS_Unit_Test_Case {
 		$file = $this->plugin_path( 'includes/frontend/class-ltms-public-auth-handler.php' );
 		$src  = file_get_contents( $file );
 
-		// Buscar el bloque del consent terms_and_conditions con AUTH-03.
+		// Buscar el bloque del consent de registro con AUTH-03.
 		$start = strpos( $src, 'AUTH-03 (P1) AUDIT-AUTH FIX' );
 		$this->assertNotFalse( $start, 'El fix AUTH-03 debe estar documentado en el código.' );
 
-		// Tomar 2000 chars a partir del comentario para cubrir los 3 bloques (vault, terms, DT).
-		$body = substr( $src, $start, 5000 );
+		// Tomar chars a partir del comentario para cubrir los bloques (vault, consents).
+		$body = substr( $src, $start, 7000 );
 
-		// El log_consent de terms_and_conditions debe envolverse en try-catch.
-		$this->assertStringContainsString( "LTMS_Legal_Compliance::log_consent( \$user_id, 'terms_and_conditions'", $body,
-			'El log_consent de terms_and_conditions debe seguir invocado.' );
+		// LEGAL-E2E-002: el registro usa el helper canónico log_registration_consents()
+		// con las claves terms/privacy/sagrilaft y las versiones vigentes.
+		$this->assertStringContainsString( "LTMS_Legal_Compliance::log_registration_consents( \$user_id, \$registration_consents, 'web' )", $body,
+			'El registro debe invocar log_registration_consents() (LEGAL-E2E-002).' );
 
 		// Y debe haber un catch (assí como un try antes del call).
 		$this->assertStringContainsString( "catch ( \\Throwable \$e )", $body,
-			'log_consent debe estar envuelto en try-catch \\Throwable.' );
+			'El logging legal debe estar envuelto en try-catch \\Throwable.' );
 
 		// El log de fallback debe escribirse.
 		$this->assertStringContainsString( "'REGISTER_CONSENT_LOG_FAILED'", $body,
-			'En caso de fallar log_consent de terms, debe loggear REGISTER_CONSENT_LOG_FAILED.' );
+			'En caso de fallar el logging legal, debe loggear REGISTER_CONSENT_LOG_FAILED.' );
 	}
 
 	public function test_03b_log_vault_access_wrapped_in_try_catch(): void {
@@ -340,21 +341,27 @@ class AuthAuditFixTest extends LTMS_Unit_Test_Case {
 			'En caso de fallar log_vault_access, debe loggear REGISTER_VAULT_LOG_FAILED.' );
 	}
 
-	public function test_03c_log_consent_data_treatment_wrapped(): void {
+	public function test_03c_registration_consents_include_privacy_and_sagrilaft(): void {
 		$file = $this->plugin_path( 'includes/frontend/class-ltms-public-auth-handler.php' );
 		$src  = file_get_contents( $file );
 
-		// Buscar el segundo fix AUTH-03 para data_treatment.
-		$start = strpos( $src, "AUTH-03 (P1) AUDIT-AUTH FIX: mismo drenaje del log_consent" );
-		$this->assertNotFalse( $start, 'El fix AUTH-03 para data_treatment debe estar documentado.' );
+		// LEGAL-E2E-002: el bloque consolidado AUTH-03 ya no llama log_consent()
+		// con 'terms_and_conditions'/'data_treatment' + version '1.0'.
+		$start = strpos( $src, 'AUTH-03 (P1) AUDIT-AUTH FIX: envolver el logging legal' );
+		$this->assertNotFalse( $start, 'El fix AUTH-03 consolidado debe estar documentado.' );
 
-		$body = substr( $src, $start, 1500 );
+		$body = substr( $src, $start, 1800 );
 
-		$this->assertStringContainsString( "log_consent( \$user_id, 'data_treatment'", $body,
-			'log_consent de data_treatment debe seguir siendo invocado.' );
-
-		$this->assertStringContainsString( "'REGISTER_CONSENT_LOG_FAILED_DT'", $body,
-			'En caso de fallar log_consent de data_treatment, debe loggear REGISTER_CONSENT_LOG_FAILED_DT.' );
+		$this->assertStringContainsString( "'privacy' => true", $body,
+			'El array de consentimientos debe incluir privacy=true.' );
+		$this->assertStringContainsString( '$registration_consents[\'sagrilaft\'] = true;', $body,
+			'El array de consentimientos debe incluir sagrilaft=true cuando se aceptó.' );
+		$this->assertStringContainsString( "\$data['sagrilaft_accepted']", $body,
+			'La clave sagrilaft debe condicionarse a $data[\'sagrilaft_accepted\'].' );
+		$this->assertStringNotContainsString( "log_consent( \$user_id, 'terms_and_conditions'", $body,
+			'No debe quedar la llamada legacy log_consent(terms_and_conditions).' );
+		$this->assertStringNotContainsString( "log_consent( \$user_id, 'data_treatment'", $body,
+			'No debe quedar la llamada legacy log_consent(data_treatment).' );
 	}
 
 	// ─────────────────────────────────────────────────────────────────────────
@@ -436,9 +443,10 @@ class AuthAuditFixTest extends LTMS_Unit_Test_Case {
 		$this->assertStringContainsString( 'AUTH-05 (P1) AUDIT-AUTH FIX', $src,
 			'Google OAuth debe tener el comentario AUTH-05 (P1) AUDIT-AUTH FIX.' );
 
-		// El sanitize_text_field + wp_unslash deben aplicarse a $_COOKIE['ltms_ref'].
-		$this->assertStringContainsString( "sanitize_text_field( wp_unslash( \$_COOKIE['ltms_ref'] ) )", $src,
-			'$_COOKIE[\'ltms_ref\'] debe sanitizarse con sanitize_text_field + wp_unslash.' );
+		// El sanitize_text_field + wp_unslash deben aplicarse a la cookie de
+		// referido canonica ($_COOKIE['ltms_referral'] desde LEGAL-E2E-006).
+		$this->assertStringContainsString( "sanitize_text_field( wp_unslash( \$_COOKIE['ltms_referral'] ) )", $src,
+			'$_COOKIE[\'ltms_referral\'] debe sanitizarse con sanitize_text_field + wp_unslash.' );
 
 		// Length cap 8 con strtoupper + substr.
 		$this->assertStringContainsString( 'strtoupper( substr( $raw_ref, 0, 8 ) )', $src,

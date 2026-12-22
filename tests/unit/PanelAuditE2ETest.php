@@ -217,8 +217,10 @@ final class PanelAuditE2ETest extends LTMS_Unit_Test_Case {
 
 		$this->assertStringContainsString( 'PANEL-E2E-009 (P0) FIX', $src,
 			'El fix PANEL-E2E-009 debe estar documentado en las migraciones.' );
-		$this->assertStringContainsString( "private const CURRENT_VERSION = '2.9.23';", $src,
-			'La versión de migración debe bumpear a 2.9.23 (COMMISSION-UNIQUE-DEDUP; drivers 2.9.18 ya dispatcheada).' );
+		$this->assertMatchesRegularExpression( "/private const CURRENT_VERSION\s*=\s*'([0-9.]+)';/", $src );
+		preg_match( "/private const CURRENT_VERSION\s*=\s*'([0-9.]+)';/", $src, $m );
+		$this->assertTrue( version_compare( $m[1], '2.9.18', '>=' ),
+			'La versión de migración debe ser >= 2.9.18 (PANEL-E2E-009 drivers schema).' );
 		$this->assertStringContainsString( "migrate_2_9_18_drivers_schema", $src,
 			'Debe existir el delta migrate_2_9_18_drivers_schema.' );
 

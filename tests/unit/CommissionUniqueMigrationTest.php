@@ -16,7 +16,19 @@ final class CommissionUniqueMigrationTest extends LTMS_Unit_Test_Case {
 
     public function test_version_bumped_and_dispatched(): void {
         $src = $this->migrations_src();
-        $this->assertStringContainsString( "private const CURRENT_VERSION = '2.9.23';", $src );
+        $this->assertMatchesRegularExpression( "/private const CURRENT_VERSION\s*=\s*'([0-9.]+)';/", $src );
+        preg_match( "/private const CURRENT_VERSION\s*=\s*'([0-9.]+)';/", $src, $m );
+        preg_match_all( "/version_compare\( \\\$installed_version, '([0-9.]+)', '<' \)/", $src, $gates );
+        $latest = '0.0.0';
+        foreach ( $gates[1] as $v ) {
+            if ( version_compare( $v, $latest, '>' ) ) {
+                $latest = $v;
+            }
+        }
+        $this->assertTrue( version_compare( $m[1], $latest, '>=' ),
+            "CURRENT_VERSION ({$m[1]}) debe ser >= a la ultima migracion gateada ({$latest})." );
+        $this->assertTrue( version_compare( $m[1], '2.9.23', '>=' ),
+            'CURRENT_VERSION debe ser >= 2.9.23 (COMMISSION-UNIQUE-DEDUP).' );
         $this->assertStringContainsString( "version_compare( \$installed_version, '2.9.23', '<' )", $src );
         $this->assertStringContainsString( 'self::migrate_2_9_23_commission_unique();', $src );
     }

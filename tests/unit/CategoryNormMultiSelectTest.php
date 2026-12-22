@@ -125,10 +125,15 @@ final class CategoryNormMultiSelectTest extends LTMS_Unit_Test_Case {
 		$this->assertTrue( method_exists( 'LTMS_DB_Migrations', 'migrate_2_9_21_retention_log_swept_at' ), 'La migración de swept_at debe existir.' );
 		$this->assertTrue( method_exists( 'LTMS_DB_Migrations', 'migrate_2_9_22_99envios' ), 'La migración de conexiones 99Envíos debe existir.' );
 		$this->assertTrue( method_exists( 'LTMS_DB_Migrations', 'migrate_2_9_23_commission_unique' ), 'La migración de unique/dedup de comisiones debe existir.' );
+		$this->assertTrue( method_exists( 'LTMS_DB_Migrations', 'migrate_2_9_24_vault_access_log_schema_fix' ), 'La migración LEGAL-E2E-001 (2.9.24) debe existir.' );
 
 		$src = $this->src( dirname( __DIR__, 2 ) . '/includes/core/migrations/class-ltms-db-migrations.php' );
-		$this->assertStringContainsString( "CURRENT_VERSION = '2.9.23'", $src, 'ltms_db_version debe usar la versión 2.9.23.' );
+		$this->assertMatchesRegularExpression( "/private const CURRENT_VERSION\s*=\s*'([0-9.]+)';/", $src );
+		preg_match( "/private const CURRENT_VERSION\s*=\s*'([0-9.]+)';/", $src, $m );
+		$this->assertTrue( version_compare( $m[1], '2.9.20', '>=' ), 'ltms_db_version debe ser >= 2.9.20 (CAT-NORM-002).' );
 		$this->assertStringContainsString( "version_compare( \$installed_version, '2.9.23', '<' )", $src, 'El runner debe despachar la migración 2.9.23.' );
+		$this->assertStringContainsString( "version_compare( \$installed_version, '2.9.24', '<' )", $src, 'El runner debe despachar la migración 2.9.24.' );
+		$this->assertStringContainsString( 'self::migrate_2_9_24_vault_access_log_schema_fix();', $src );
 	}
 
 	public function test_migration_merges_by_fingerprint_across_parents_and_uppercases(): void {

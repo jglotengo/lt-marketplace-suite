@@ -485,15 +485,27 @@ class LTMS_Compliance_Guardian {
     public static function arco_rectify( \WP_REST_Request $request ): \WP_REST_Response {
         $user_id = get_current_user_id();
         $fields = [ 'first_name', 'last_name', 'email', 'phone' ];
+        // AUDIT-LEGAL-COMPLIANCE-E2E-2026-12-22 LEGAL-E2E-003 (P2) FIX: el
+        // telefono del vendor se guarda en ltms_phone (no en una meta 'phone'
+        // huerfana) — antes arco_rectify no rectificaba el telefono real.
+        $meta_map = [ 'phone' => 'ltms_phone' ];
         $updated = [];
 
         foreach ( $fields as $field ) {
             $value = sanitize_text_field( $request->get_param( $field ) );
             if ( $value ) {
                 if ( $field === 'email' ) {
-                    wp_update_user( [ 'ID' => $user_id, 'user_email' => $value ] );
+                    // LEGAL-E2E-003 (P2): validar formato y propagar WP_Error
+                    // (email duplicado/invalido) en vez de ignorar el retorno.
+                    if ( ! is_email( $value ) ) {
+                        return new \WP_REST_Response( [ 'error' => __( 'Email inválido.', 'ltms' ) ], 400 );
+                    }
+                    $result = wp_update_user( [ 'ID' => $user_id, 'user_email' => $value ] );
+                    if ( is_wp_error( $result ) ) {
+                        return new \WP_REST_Response( [ 'error' => $result->get_error_message() ], 400 );
+                    }
                 } else {
-                    update_user_meta( $user_id, $field, $value );
+                    update_user_meta( $user_id, $meta_map[ $field ] ?? $field, $value );
                 }
                 $updated[ $field ] = $value;
             }

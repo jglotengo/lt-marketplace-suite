@@ -378,8 +378,8 @@ class AuthReAuditFixTest extends LTMS_Unit_Test_Case {
 		$src  = file_get_contents( $file );
 		$this->assertStringContainsString( 'AUTH-05 (P1) AUDIT-AUTH FIX', $src,
 			'No-regresión: AUTH-05 debe seguir presente.' );
-		$this->assertStringContainsString( "sanitize_text_field( wp_unslash( \$_COOKIE['ltms_ref'] ) )", $src,
-			'No-regresión: AUTH-05 $_COOKIE[ltms_ref] debe seguir sanitizado.' );
+		$this->assertStringContainsString( "sanitize_text_field( wp_unslash( \$_COOKIE['ltms_referral'] ) )", $src,
+			'No-regresión: AUTH-05 $_COOKIE[ltms_referral] debe seguir sanitizado.' );
 		$this->assertStringContainsString( 'strtoupper( substr( $raw_ref, 0, 8 ) )', $src,
 			'No-regresión: AUTH-05 strtoupper + substr(0,8) debe seguir presente.' );
 	}

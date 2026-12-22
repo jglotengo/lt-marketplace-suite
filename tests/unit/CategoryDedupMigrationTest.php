@@ -153,9 +153,21 @@ final class CategoryDedupMigrationTest extends LTMS_Unit_Test_Case {
 	public function test_09_current_version_bumped_to_2_9_19(): void {
 		$src = $this->migrations_src();
 
-		// 99ENVIOS-B2B-SUBCLIENTS bumped a 2.9.22; COMMISSION-UNIQUE-DEDUP bump a 2.9.23.
-		$this->assertStringContainsString( "CURRENT_VERSION = '2.9.23'", $src,
-			'CURRENT_VERSION debe bumparse a 2.9.23 para dedup/unique de comisiones en sites ya activados.' );
+		// Contrato: CURRENT_VERSION debe estar al dia con la ultima migracion
+		// gateada en run() (hoy 2.9.24 LEGAL-E2E-001; antes 2.9.21/22/23).
+		$this->assertMatchesRegularExpression( "/private const CURRENT_VERSION\s*=\s*'([0-9.]+)';/", $src );
+		preg_match( "/private const CURRENT_VERSION\s*=\s*'([0-9.]+)';/", $src, $m );
+		preg_match_all( "/version_compare\( \\\$installed_version, '([0-9.]+)', '<' \)/", $src, $gates );
+		$latest = '0.0.0';
+		foreach ( $gates[1] as $v ) {
+			if ( version_compare( $v, $latest, '>' ) ) {
+				$latest = $v;
+			}
+		}
+		$this->assertTrue( version_compare( $m[1], $latest, '>=' ),
+			"CURRENT_VERSION ({$m[1]}) debe ser >= a la ultima migracion gateada ({$latest})." );
+		$this->assertTrue( version_compare( $m[1], '2.9.19', '>=' ),
+			'CURRENT_VERSION debe ser >= 2.9.19 (CAT-DEDUP-001).' );
 	}
 
 	public function test_10_migration_dispatched_in_run(): void {

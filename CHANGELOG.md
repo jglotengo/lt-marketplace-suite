@@ -4,6 +4,47 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-22 (AUDIT-LEGAL-COMPLIANCE-E2E)
+
+### Fixed — AUDIT-LEGAL-COMPLIANCE-E2E-2026-12-22: cumplimiento legal, vault log y consentimientos
+
+> Primer ciclo E2E del módulo `LTMS_Legal_Compliance` y sus consumidores.
+>
+> - **LEGAL-E2E-001 (P1):** `log_vault_access()` insertaba `accessor_id`/`document`
+>   y actions `view/download/upload/share`, pero el ENUM real era
+>   `read/write/decrypt/export/delete` → 125/125 filas de producción con `action=''`
+>   y el `CREATE TABLE` de migración usaba el schema viejo (`actor_id`/`field_name`).
+>   Fix: migración **2.9.24** idempotente (agrega columnas, backfill
+>   `document`/`accessor_id`/`action`, extiende ENUM a 9 valores), schema fresh
+>   canónico y registro con `VAULT_OP_UPLOAD` (no `'write'`).
+> - **LEGAL-E2E-002 (P2):** consentimientos de registro con versión hardcodeada
+>   `'1.0'` y tipos legacy (`terms_and_conditions`/`data_treatment`) y metas de
+>   versión nunca escritas. Fix: registro manual y Google OAuth usan
+>   `log_registration_consents()` con `TERMS_VERSION=4.1`, `PRIVACY_VERSION=1.3`,
+>   `SAGRILAFT_VERSION=2.0`; el helper sella `ltms_sagrilaft_version` solo si se
+>   aceptó SAGRILAFT; `complete_profile` usa `SAGRILAFT_VERSION`.
+> - **LEGAL-E2E-003 (P2):** `LTMS_Compliance_Guardian::arco_rectify` escribía el
+>   teléfono en la meta huérfana `phone` (real: `ltms_phone`) e ignoraba
+>   `is_email()`/`WP_Error` de `wp_update_user`. Fix: mapa `phone → ltms_phone`,
+>   validación de email y propagación de errores como HTTP 400.
+> - **LEGAL-E2E-004 (P3):** hook `ltms_oauth_login_success` muerto (nunca se
+>   disparaba) eliminado; `log_oauth_access()` se conserva (Google lo llama directo).
+> - **LEGAL-E2E-005 (P3):** `set_secure_cookie_flags()` reenviaba `Set-Cookie` sin
+>   Domain/expires degradando `ltms_referral`/`ltms_city` a cookies de sesión y
+>   creando duplicados host-only → hook y método eliminados.
+> - **LEGAL-E2E-006 (P2):** Google OAuth leía `$_COOKIE['ltms_ref']` (cookie que
+>   nadie setea) en vez de la canónica `ltms_referral` → atribución de referidos
+>   muerta en signups Google. Fix: leer/sanitizar `ltms_referral` con
+>   `AUTH-05` (uppercase + cap 8 + validación de referrer).
+> - **LEGAL-E2E-007 (P3):** métodos Habeas Data/ARCO sin callers ni tests
+>   (`export_user_data`, `anonymize_user_data`, `get_current_consent_version`,
+>   `user_needs_reconsent`, `get_pending_reconsents`) eliminados; se conservan
+>   utilidades de máscara/IP y consentimiento de checkout/KYC/OAuth.
+> - Tests: `LegalComplianceE2EIntegrityTest` (14 tests / 107 assertions) + batch
+>   auth/legal/guardian 142/142. 5 tests de migraciones endurecidos para no fijar
+>   `CURRENT_VERSION='2.9.23'`. Suite completa local:
+>   **6,135 tests / 14,957 assertions / 3 skipped — OK**.
+
 ## [Unreleased] — 2026-12-22 (AUDIT-GOOGLE-OAUTH-E2E)
 
 ### Fixed — AUDIT-GOOGLE-OAUTH-E2E-2026-12-22: login/registro con Google (`LTMS_Google_OAuth`)
