@@ -9,6 +9,27 @@
 
 ---
 
+## 0.59. AUDIT-TPTC-E2E-2026-12-22 — Integración TPTC (Te Paga Tus Compras): ciclo de venta y afiliados
+
+**Scope:** E2E del módulo TPTC — alta de afiliado en `ltms_vendor_registered` → `sync_sale()` en pago → `reverse_sale()` en refund → settings admin → compliance MLM. Módulo vivo en kernel (`LTMS_TPTC_Listener::init()` kernel:258, `LTMS_Affiliates::init()` kernel:199) pero **sin ciclo E2E previo registrado** (solo hardening AVE-ENV-01 / AUDIT-EXCMSG-API-001 y ciclos source-level 12/15 del listener).
+
+**Hallazgos corregidos:**
+- **TPTC-E2E-001 (P1, integración muerta):** `LTMS_Affiliates::on_vendor_registered()` llamaba `register_affiliate($vendor_id, $code, $referral_code)` con escalares, pero `LTMS_Api_TPTC::register_affiliate(array $affiliate_data)` recibe UN array → `TypeError` capturado por el catch → el afiliado NUNCA se registraba en TPTC y, en cascada, `sync_sale()` siempre retornaba "Afiliado no registrado en TPTC". Fix: payload array con datos del vendor (nombre/email/teléfono/documento/sponsor) + log crítico `TPTC_AFFILIATE_REGISTER_FAILED` cuando el proveedor responde sin `affiliate_id` (fallo de negocio que no lanza).
+- **TPTC-E2E-002 (P1, falso éxito):** el listener ignoraba `$result['success']` de `sync_sale()` y `reverse_sale()` (fallos de negocio sin excepción, ej. afiliado no registrado) → persistía `transaction_id=''`, logueaba `TPTC_SYNCED`/`TPTC_REVERSED` y dejaba el claim en '1' (sin retry): venta TPTC perdida/en activo tras refund sin señal de fallo. Fix: lanzar para caer en el catch existente (reset verificado del claim TL-028/TL-029 + metas `_failed`/`_reversal_failed` + log).
+- **TPTC-E2E-003 (P2):** `currency` usaba `get_woocommerce_currency()` (moneda base) en sync y reverse en vez de `$order->get_currency()` (patrón OS-BUG-2/DQ-001) → monto en moneda distinta a la cobrada en pedidos multi-moneda.
+- **TPTC-E2E-004 (P2, config inaccesible):** los campos `ltms_tptc_enabled`/`api_key`/`program_id` estaban solo en el mapa genérico de `html-admin-settings.php` (código muerto — la pestaña mlm renderiza `section-mlm.php`), y `ltms_tptc_enabled` estaba agrupado en el reset de checkboxes de 'payments' (guardar payments lo forzaba a 'no'). Fix: bloque TPTC en `section-mlm.php` (patrón C22: password vacío + placeholder) + agrupación en 'mlm'.
+- **TPTC-E2E-005 (P2):** `register_affiliate()` pisaba `ltms_referral_code` (código local del árbol MLM/atribución) con el `referral_code` de TPTC (default '') → vendor sin código TPTC borraba su código local, rompiendo `get_vendor_by_code()` y la atribución de cupones. Fix: meta separada `ltms_tptc_referral_code`; el local no se toca. `message` agregado al retorno para diagnóstico.
+
+**Verificado OK sin cambios:** claim atómico H-5 y reset verificado (Ciclo 12/15), DR2-P1-03 (`should_process_paid_order`), idempotency keys en las 3 llamadas (INTEGRATIONS-AUDIT), validación de `affiliate_id`/`period` contra path traversal (INTEGRATIONS-AUDIT), credenciales cifradas (v1/v2) + `is_production()` (AVE-ENV-01), `provider_slug` en `lt_api_logs`, health_check (EXCMSG-API-001), gate `ltms_tptc_enabled` default 'no' (fail-closed), `ltms_mlm_enabled` default 'no'.
+
+**P3 documentados (sin acción):** `get_affiliate_status()`/`get_volume_report()` sin callers; multi-vendor sincroniza un solo `_ltms_vendor_id` (familia CE-001); `items` del payload del listener no lo usa el API client; `uninstall.php` no limpia todas las metas TPTC; sin cron/UI de retry para `_ltms_tptc_failed`.
+
+**Notas de producción:** TPTC deshabilitado por defecto (`ltms_tptc_enabled=no`); sin acceso SSH en esta sesión para confirmar valor en SG ni affiliates existentes — verificar con `wp option get ltms_tptc_enabled` y `wp user meta list` antes de habilitar. Si existe un vendor con `ltms_referral_code` vacío por el bug TPTC-E2E-005, su código local debe regenerarse.
+
+**Tests:** `TptcE2EIntegrityTest` (11) + batch TPTC/AdminSettings 142/142. Suite completa local: **6,109 tests / 14,767 assertions / 3 skipped — OK** (baseline 6,098 + 11).
+
+---
+
 ## 0.58. FOUNDATION-E2E-009 + EMAILS-E2E-010 + NOTIF-E2E-008 — Verificación transversal (sin cambios de código)
 
 **Scope:** tres ciclos de verificación E2E que completan la cobertura de la semana — Foundation Compliance (donaciones), emails transversales, y centro de notificaciones.

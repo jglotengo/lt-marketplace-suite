@@ -378,10 +378,14 @@ final class LTMS_Admin_Settings {
         // sección que realmente se está guardando ($section).
         $checkbox_keys_by_section = [
             'general'     => [ 'ltms_waf_enabled', 'ltms_rate_limit_enabled', 'ltms_ordenes_compra_enabled' ],
-            'payments'    => [ 'ltms_openpay_enabled', 'ltms_addi_enabled', 'ltms_tptc_enabled', 'ltms_stripe_enabled' ],
+            'payments'    => [ 'ltms_openpay_enabled', 'ltms_addi_enabled', 'ltms_stripe_enabled' ],
             'siigo'       => [ 'ltms_siigo_enabled', 'ltms_siigo_sandbox', 'ltms_siigo_auto_invoice' ],
             'kyc'         => [ 'ltms_kyc_zapsign_enabled', 'ltms_kyc_require_document' ],
-            'mlm'         => [ 'ltms_mlm_enabled' ],
+            // TPTC-E2E-004 FIX (AUDIT-TPTC-E2E-2026-12-22): ltms_tptc_enabled
+            // vivía en el grupo 'payments' pero el campo se renderiza en la
+            // pestaña mlm (section-mlm.php). Al guardar payments (que no tiene
+            // el campo) el reset de checkboxes lo forzaba a 'no' en silencio.
+            'mlm'         => [ 'ltms_mlm_enabled', 'ltms_tptc_enabled' ],
             'security'    => [ 'ltms_waf_enabled', 'ltms_rate_limit_enabled' ],
             'backblaze'   => [ 'ltms_backblaze_enabled' ],
             'uber_direct' => [ 'ltms_uber_direct_enabled' ],

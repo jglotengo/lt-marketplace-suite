@@ -100,7 +100,11 @@ class LTMS_TPTC_Listener {
                 'vendor_id'      => $vendor_id,
                 'customer_email' => $order->get_billing_email(),
                 'amount'         => (float) $order->get_total(),
-                'currency'       => get_woocommerce_currency(),
+                // TPTC-E2E-003 FIX (AUDIT-TPTC-E2E-2026-12-22) P2: moneda DEL
+                // PEDIDO (patrón OS-BUG-2/DQ-001). Antes se usaba la moneda base
+                // de la tienda: en un pedido multi-moneda se enviaba a TPTC el
+                // monto en una moneda distinta a la cobrada.
+                'currency'       => $order->get_currency(),
                 'sale_date'      => $order->get_date_paid() ? $order->get_date_paid()->format( 'c' ) : gmdate( 'c' ),
                 'items'          => array_map( fn( $item ) => [
                     'name'     => $item->get_name(),
@@ -108,6 +112,18 @@ class LTMS_TPTC_Listener {
                     'total'    => (float) $item->get_total(),
                 ], $order->get_items() ),
             ] );
+
+            // TPTC-E2E-002 FIX (AUDIT-TPTC-E2E-2026-12-22) P1: sync_sale() puede
+            // fallar SIN lanzar excepción (afiliado no registrado, rechazo de
+            // negocio del proveedor) y retornar success=false. Antes el listener
+            // ignoraba el resultado: persistía transaction_id='' y logueaba
+            // TPTC_SYNCED con el claim _ltms_tptc_synced en '1' → no había retry
+            // y la venta TPTC se perdía para siempre sin señal de fallo. Ahora
+            // lanza para caer en el catch existente (reset verificado del claim
+            // + metas _failed/_last_error + log TPTC_SYNC_FAILED).
+            if ( empty( $result['success'] ) ) {
+                throw new \RuntimeException( 'TPTC sync_sale sin éxito: ' . (string) ( $result['message'] ?? 'sin detalle' ) );
+            }
 
             // H-5 FIX: _ltms_tptc_synced was already atomically set to '1' by
             // the claim above — no need to set it again here. We still persist
@@ -274,14 +290,25 @@ class LTMS_TPTC_Listener {
             }
 
             $client = LTMS_Api_Factory::get( 'tptc' );
-            $client->reverse_sale( [
+            $result = $client->reverse_sale( [
                 'vendor_id'     => $vendor_id,
                 'order_id'      => $order_id,
                 'amount'        => (float) $order->get_total(),
-                'currency'      => get_woocommerce_currency(),
+                // TPTC-E2E-003 FIX: moneda DEL PEDIDO (ver on_order_paid).
+                'currency'      => $order->get_currency(),
                 'reason'        => 'order_refunded',
                 'reversal_date' => gmdate( 'c' ),
             ] );
+
+            // TPTC-E2E-002 FIX (cont.): reverse_sale() también retorna
+            // success=false sin lanzar (afiliado no registrado). Antes se
+            // logueaba TPTC_REVERSED y se limpiaban las metas de fallo aunque
+            // la venta siguiera activa en TPTC → inconsistencia contable
+            // permanente. Ahora cae en el catch existente (reset del claim
+            // _ltms_tptc_reversed + metas _reversal_failed + log crítico).
+            if ( empty( $result['success'] ) ) {
+                throw new \RuntimeException( 'TPTC reverse_sale sin éxito: ' . (string) ( $result['message'] ?? 'sin detalle' ) );
+            }
 
             // AUDIT-LISTENERS-001 P1-3 FIX (cont.): limpiar flag de fallo
             // previo (si hubo retries fallidos anteriores) para que el

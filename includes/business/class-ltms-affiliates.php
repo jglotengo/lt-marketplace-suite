@@ -66,12 +66,45 @@ class LTMS_Affiliates {
         }
 
         // Sincronizar con TPTC (M-104: verificar que el driver esté registrado antes de intentar)
+        //
+        // TPTC-E2E-001 FIX (AUDIT-TPTC-E2E-2026-12-22) P1: register_affiliate()
+        // recibe UN array de datos (firma del API client), no argumentos escalares.
+        // El call anterior ($vendor_id, $code, $referral_code) lanzaba TypeError
+        // ("Argument #1 must be of type array, int given") capturado por el catch
+        // → el afiliado NUNCA se registraba en TPTC y, en cascada, sync_sale()
+        // jamás sincronizaba una venta ("Afiliado no registrado en TPTC"): toda
+        // la integración quedaba muerta incluso con ltms_tptc_enabled=yes.
         if ( LTMS_Core_Config::get( 'ltms_tptc_enabled', 'no' ) === 'yes'
              && class_exists( 'LTMS_Api_Factory' )
              && LTMS_Api_Factory::has( 'tptc' ) ) {
             try {
                 $tptc = LTMS_Api_Factory::get( 'tptc' );
-                $tptc->register_affiliate( $vendor_id, $code, $referral_code );
+                $user = get_userdata( $vendor_id );
+                $result = $tptc->register_affiliate( [
+                    'vendor_id'     => $vendor_id,
+                    'first_name'    => $user ? (string) $user->first_name : '',
+                    'last_name'     => $user ? (string) $user->last_name : '',
+                    'email'         => $user ? (string) $user->user_email : '',
+                    'phone'         => (string) get_user_meta( $vendor_id, 'billing_phone', true ),
+                    'document'      => (string) get_user_meta( $vendor_id, 'ltms_document_number', true ),
+                    'document_type' => (string) ( get_user_meta( $vendor_id, 'ltms_document_type', true ) ?: 'CC' ),
+                    'sponsor_code'  => $referral_code,
+                ] );
+                // TPTC-E2E-001 (cont.): un fallo de negocio (sin affiliate_id)
+                // no lanza excepción — antes quedaba silencioso. Log crítico con
+                // comando de reintento para no perder el alta del afiliado.
+                if ( empty( $result['success'] ) && class_exists( 'LTMS_Core_Logger' ) ) {
+                    LTMS_Core_Logger::critical(
+                        'TPTC_AFFILIATE_REGISTER_FAILED',
+                        sprintf(
+                            'Vendor #%d: TPTC no devolvió affiliate_id (fallo de negocio, sin excepción). El vendor NO existe en la red TPTC: sus ventas no acreditarán puntos/comisiones TPTC. Reintentar el alta: wp eval \'LTMS_Affiliates::get_instance()->on_vendor_registered( %d, "" );\'. Detalle: %s',
+                            $vendor_id,
+                            $vendor_id,
+                            (string) ( $result['message'] ?? 'sin detalle' )
+                        ),
+                        [ 'vendor_id' => $vendor_id, 'message' => (string) ( $result['message'] ?? '' ) ]
+                    );
+                }
             } catch ( \Throwable $e ) {
                 $this->log_warning( 'tptc_sync_failed', 'TPTC affiliate sync failed: ' . $e->getMessage(), [ 'vendor_id' => $vendor_id ] );
             }

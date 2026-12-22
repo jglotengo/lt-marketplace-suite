@@ -4,6 +4,37 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-22 (AUDIT-TPTC-E2E)
+
+### Fixed — AUDIT-TPTC-E2E-2026-12-22: integración TPTC (Te Paga Tus Compras)
+
+> Primer ciclo E2E registrado del módulo TPTC (afiliados → sync de venta →
+> reversión → settings). Integración viva en kernel pero sin cobertura E2E.
+>
+> - **TPTC-E2E-001 (P1):** `LTMS_Affiliates::on_vendor_registered()` llamaba
+>   `register_affiliate($vendor_id, $code, $referral_code)` con escalares; el
+>   API client recibe UN array → `TypeError` silencioso → ningún afiliado se
+>   registraba en TPTC y `sync_sale()` siempre fallaba con "Afiliado no
+>   registrado". Fix: payload array completo + log crítico
+>   `TPTC_AFFILIATE_REGISTER_FAILED` ante fallo de negocio.
+> - **TPTC-E2E-002 (P1):** el listener ignoraba `success=false` de
+>   `sync_sale()`/`reverse_sale()` (fallos de negocio sin excepción) → marcaba
+>   el pedido como synced/reversed con `transaction_id=''` y claim en '1' (sin
+>   retry). Fix: lanzar para caer en el catch (reset verificado del claim +
+>   metas failed + log).
+> - **TPTC-E2E-003 (P2):** sync/reverse enviaban `get_woocommerce_currency()`
+>   (moneda base) en vez de `$order->get_currency()` (multi-moneda).
+> - **TPTC-E2E-004 (P2):** los campos TPTC no se renderizaban en la pestaña
+>   mlm (mapa genérico era código muerto; `section-mlm.php` sin campos) y
+>   `ltms_tptc_enabled` estaba agrupado en el reset de 'payments' (guardar
+>   payments lo apagaba en silencio). Fix: bloque TPTC en `section-mlm.php` +
+>   agrupación en 'mlm'.
+> - **TPTC-E2E-005 (P2):** `register_affiliate()` pisaba `ltms_referral_code`
+>   (código local del árbol MLM) con el referral_code de TPTC (default '') →
+>   vendor sin código TPTC perdía su código local. Fix: meta separada
+>   `ltms_tptc_referral_code`.
+> - Tests: `TptcE2EIntegrityTest` (11) + batch TPTC/AdminSettings 142/142.
+
 ## [Unreleased] — 2026-12-19 (verificación transversal)
 
 ### Verified — FOUNDATION-E2E-009 / EMAILS-E2E-010 / NOTIF-E2E-008 (sin cambios de código)

@@ -83,6 +83,46 @@ $l3_display = isset( $ref_rates_arr[2] ) ? round( (float) $ref_rates_arr[2] * 10
     </tr>
 
     </tbody></table>
+
+    <h3 style="margin-top:28px;">Sincronización TPTC (Te Paga Tus Compras)</h3>
+    <?php
+    // TPTC-E2E-004 FIX (AUDIT-TPTC-E2E-2026-12-22) P2: el mapa genérico de
+    // html-admin-settings.php (fields_map['mlm']) era CÓDIGO MUERTO — la
+    // pestaña mlm renderiza ESTE archivo (section-mlm.php), así que los campos
+    // ltms_tptc_enabled/api_key/program_id nunca se renderizaban: TPTC no se
+    // podía configurar desde el admin (solo defaults + whitelist de sanitize).
+    $tptc_enabled_val = get_option( 'ltms_tptc_enabled', 'no' );
+    $tptc_key_raw     = get_option( 'ltms_tptc_api_key', '' );
+    $tptc_key_saved   = is_string( $tptc_key_raw ) && $tptc_key_raw !== '';
+    $tptc_program_id  = get_option( 'ltms_tptc_program_id', '' );
+    ?>
+    <table class="form-table" role="presentation"><tbody>
+    <tr>
+        <th scope="row">TPTC Sincronización</th>
+        <td>
+            <label><input type="checkbox" name="ltms_tptc_enabled" value="yes" <?php checked( $tptc_enabled_val, 'yes' ); ?>>
+            Enviar ventas y registrar afiliados en la red TPTC S.A.S.</label>
+        </td>
+    </tr>
+    <tr>
+        <th scope="row"><label for="ltms_tptc_api_key">TPTC API Key (cifrado)</label></th>
+        <td>
+            <?php // Patrón C22 (AD-SET-115): value= vacío + placeholder; el handler
+                  // central conserva el valor cifrado si el input llega vacío. ?>
+            <input type="password" name="ltms_tptc_api_key" id="ltms_tptc_api_key" value=""
+                   placeholder="<?php echo esc_attr( $tptc_key_saved ? __( '(guardado — dejar vacío para mantener)', 'ltms' ) : __( 'Ingresa la API Key de TPTC', 'ltms' ) ); ?>"
+                   class="regular-text" autocomplete="new-password">
+            <p class="description">Se guarda cifrado con AES-256. Dejar vacío para mantener el valor guardado.</p>
+        </td>
+    </tr>
+    <tr>
+        <th scope="row"><label for="ltms_tptc_program_id">TPTC Program ID</label></th>
+        <td>
+            <input type="text" name="ltms_tptc_program_id" id="ltms_tptc_program_id"
+                   value="<?php echo esc_attr( $tptc_program_id ); ?>" class="regular-text">
+        </td>
+    </tr>
+    </tbody></table>
 </div>
 <script>
 (function(){

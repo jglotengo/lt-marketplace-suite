@@ -63,7 +63,7 @@ class LTMS_Api_TPTC extends LTMS_Abstract_API_Client {
      * Registra un nuevo afiliado en la red TPTC.
      *
      * @param array $affiliate_data Datos del afiliado.
-     * @return array{success: bool, affiliate_id: string, referral_code: string}
+     * @return array{success: bool, affiliate_id: string, referral_code: string, message: string}
      */
     public function register_affiliate( array $affiliate_data ): array {
         $payload = [
@@ -88,13 +88,25 @@ class LTMS_Api_TPTC extends LTMS_Abstract_API_Client {
         if ( ! empty( $response['affiliate_id'] ) ) {
             // Guardar IDs de TPTC en el perfil del vendedor
             update_user_meta( $affiliate_data['vendor_id'], 'ltms_tptc_affiliate_id', $response['affiliate_id'] );
-            update_user_meta( $affiliate_data['vendor_id'], 'ltms_referral_code', $response['referral_code'] ?? '' );
+            // TPTC-E2E-005 FIX (AUDIT-TPTC-E2E-2026-12-22) P2: el referral_code
+            // LOCAL (ltms_referral_code) lo genera LTMS_Affiliates y es la clave
+            // del árbol MLM local + coupon attribution. El código que devuelve
+            // TPTC pertenece a OTRA red (TPTC S.A.S.) y además venía con default
+            // '' — un vendor sin código TPTC borraba su código local, rompiendo
+            // get_vendor_by_code() (referidos futuros + atribución de cupones).
+            // Se persiste en meta separada; el código local no se toca.
+            if ( ! empty( $response['referral_code'] ) ) {
+                update_user_meta( $affiliate_data['vendor_id'], 'ltms_tptc_referral_code', (string) $response['referral_code'] );
+            }
         }
 
         return [
             'success'       => ! empty( $response['affiliate_id'] ),
             'affiliate_id'  => $response['affiliate_id'] ?? '',
             'referral_code' => $response['referral_code'] ?? '',
+            // TPTC-E2E-001 (cont.): el caller (LTMS_Affiliates) necesita el
+            // detalle del fallo de negocio para el log crítico de diagnóstico.
+            'message'       => (string) ( $response['message'] ?? '' ),
         ];
     }
 
