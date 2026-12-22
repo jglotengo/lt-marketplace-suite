@@ -28,6 +28,8 @@
 
 **Re-auditoría (post-fix):** grep repo-wide confirma que no quedan lectores de `$_COOKIE['ltms_ref']`; `log_registration_consents()` es el único camino de consentimientos de registro; sin referencias colgantes a los métodos/hook eliminados; se endurecieron 5 tests de migraciones que fijaban `CURRENT_VERSION='2.9.23'` para validar `CURRENT_VERSION >= última migración gateada en run()` (evita romper la suite en cada bump).
 
+**Deploy SG validado:** SHA `3bdcc1ea`, DIRTY=0, `php -l` ×5 OK, OPcache/object cache/supercache/siteground-optimizer reseteados, plugin desactivado/activado con `--skip-plugins=code-snippets`, `ltms_db_version=2.9.24`, `lt_vault_access_log.action` ENUM de 9 valores, `EMPTY_ACTIONS=0` / 125 filas, backfill verificado (`SAMPLE=read|kyc_documents|18`), `LTMS_Legal_Compliance` y `LTMS_Compliance_Guardian` cargadas, HTTP 200 en home y `/login-vendedor/`, sin `error_log` del plugin ni `debug.log` nuevos.
+
 **Tests:** `LegalComplianceE2EIntegrityTest` (14 tests / 107 assertions) + batch auth/legal/guardian 142/142. Suite completa local: **6,135 tests / 14,957 assertions / 3 skipped — OK** (baseline 6,121 + 14).
 
 ---
