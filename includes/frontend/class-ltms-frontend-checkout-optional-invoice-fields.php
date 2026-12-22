@@ -30,6 +30,20 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class LTMS_Frontend_Checkout_Optional_Invoice_Fields {
 
+    public const MX_CP_THRESHOLD = 2000.0;
+
+    public const MX_CFDI_USAGE_CODES = [
+        'G01', 'G02', 'G03',
+        'I01', 'I02', 'I03', 'I04', 'I05', 'I06', 'I07', 'I08',
+        'D01', 'D02', 'D03', 'D04', 'D05', 'D06', 'D07', 'D08', 'D09', 'D10',
+        'P01',
+    ];
+
+    public const MX_TAX_REGIME_CODES = [
+        '601', '603', '605', '606', '607', '608', '609', '610', '611', '612',
+        '614', '615', '616', '620', '621', '622', '623', '624', '625', '626',
+    ];
+
     public static function init(): void {
         if ( ! class_exists( 'LTMS_Core_Config' ) ) {
             return;
@@ -94,7 +108,7 @@ class LTMS_Frontend_Checkout_Optional_Invoice_Fields {
             $fields['billing']['ltms_buyer_tax_id'] = [
                 'type'        => 'text',
                 'label'       => __( 'NIT o Cédula', 'ltms' ),
-                'placeholder' => __( 'Ej: 900.123.456-7', 'ltms' ),
+                'placeholder' => __( 'Ej: 900.123.456-8', 'ltms' ),
                 'required'    => false,
                 'class'       => [ 'form-row-first', 'ltms-invoice-field' ],
                 'priority'    => 91,
@@ -249,6 +263,54 @@ class LTMS_Frontend_Checkout_Optional_Invoice_Fields {
     }
 
     /**
+     * VENDOR-INV-E2E-014 (P2) FIX: distingue NIT con DV de cédula para que
+     * un NIT formateado con DV inválido no pase por la regex de cédula.
+     */
+    private static function is_valid_colombian_tax_id( string $tax_id ): bool {
+        $raw = trim( $tax_id );
+        if ( $raw === '' ) {
+            return false;
+        }
+        $digits = preg_replace( '/\D/', '', $raw );
+        $explicit_nit = str_contains( $raw, '.' ) || str_contains( $raw, '-' );
+        if ( $explicit_nit ) {
+            if ( str_contains( $raw, '-' ) ) {
+                if ( ! preg_match( '/^[\d.\s]+-\s*(\d)$/', $raw, $m ) ) {
+                    return false;
+                }
+                $body = preg_replace( '/\D/', '', substr( $raw, 0, strrpos( $raw, '-' ) ) );
+                return self::validate_nit_dv( $body, $m[1] );
+            }
+            if ( strlen( $digits ) < 9 || strlen( $digits ) > 11 ) {
+                return false;
+            }
+            return self::validate_nit_dv( substr( $digits, 0, -1 ), substr( $digits, -1 ) );
+        }
+        if ( preg_match( '/^\d{11}$/', $digits ) ) {
+            return self::validate_nit_dv( substr( $digits, 0, 10 ), substr( $digits, 10 ) );
+        }
+        return (bool) preg_match( '/^\d{6,10}$/', $digits );
+    }
+
+    private static function is_valid_mx_fiscal_cp( string $cp, float $cart_total ): bool {
+        $valid_format = (bool) preg_match( '/^\d{5}$/', trim( $cp ) );
+        if ( $cart_total > self::MX_CP_THRESHOLD ) {
+            return $valid_format;
+        }
+        return trim( $cp ) === '' || $valid_format;
+    }
+
+    private static function get_checkout_cart_total(): float {
+        if ( function_exists( 'WC' ) ) {
+            $wc = WC();
+            if ( is_object( $wc ) && isset( $wc->cart ) && is_object( $wc->cart ) && method_exists( $wc->cart, 'get_total' ) ) {
+                return (float) $wc->cart->get_total( 'edit' );
+            }
+        }
+        return self::MX_CP_THRESHOLD + 1.0;
+    }
+
+    /**
      * Valida el formato del NIT (CO) o RFC (MX) si el checkbox está marcado.
      */
     public static function validate_invoice_fields(): void {
@@ -270,20 +332,8 @@ class LTMS_Frontend_Checkout_Optional_Invoice_Fields {
         }
 
         if ( $country === 'CO' ) {
-            // NIT: formato 999999999-X (con o sin puntos, con DV verificado módulo 11).
-            // Cédula: 6-10 dígitos (sin DV).
-            $clean      = preg_replace( '/[.\s-]/', '', $tax_id );
-            $is_valid   = false;
-            // Cédula colombiana: 6-10 dígitos numéricos puros (sin DV).
-            if ( preg_match( '/^\d{6,10}$/', $clean ) ) {
-                $is_valid = true;
-            }
-            // NIT: 8-10 dígitos numéricos sin DV → recortar para validar DV módulo 11.
-            if ( ! $is_valid && preg_match( '/^(\d{8,10})(\d)$/', $clean, $m ) ) {
-                $is_valid = self::validate_nit_dv( $m[1], $m[2] );
-            }
-            if ( ! $is_valid ) {
-                wc_add_notice( __( 'NIT o Cédula inválido. Formato esperado: 900.123.456-7 (con dígito de verificación correcto) o cédula de 6-10 dígitos.', 'ltms' ), 'error' );
+            if ( ! self::is_valid_colombian_tax_id( $tax_id ) ) {
+                wc_add_notice( __( 'NIT o Cédula inválido. Formato esperado: 900.123.456-8 (con dígito de verificación correcto) o cédula de 6-10 dígitos.', 'ltms' ), 'error' );
             }
         } elseif ( $country === 'MX' ) {
             // RFC: persona moral (12 chars: 3 letras + 6 dígitos + 3 alfanum)
@@ -292,15 +342,17 @@ class LTMS_Frontend_Checkout_Optional_Invoice_Fields {
             if ( ! preg_match( '/^([A-Z&Ñ]{3,4})(\d{6})([A-Z0-9]{3})$/', $clean ) ) {
                 wc_add_notice( __( 'RFC inválido. Verifica el formato (12-13 caracteres alfanuméricos).', 'ltms' ), 'error' );
             }
-            // Uso CFDI y Régimen fiscal obligatorios si marca factura.
-            if ( empty( $_POST['ltms_buyer_cfdi_usage'] ) ) {
-                wc_add_notice( __( 'Selecciona el uso del CFDI.', 'ltms' ), 'error' );
+            $cfdi   = sanitize_text_field( $_POST['ltms_buyer_cfdi_usage'] ?? '' );
+            $regime = sanitize_text_field( $_POST['ltms_buyer_tax_regime'] ?? '' );
+            $cp     = sanitize_text_field( $_POST['ltms_buyer_fiscal_cp'] ?? '' );
+            if ( ! in_array( $cfdi, self::MX_CFDI_USAGE_CODES, true ) ) {
+                wc_add_notice( __( 'Selecciona un uso del CFDI válido.', 'ltms' ), 'error' );
             }
-            if ( empty( $_POST['ltms_buyer_tax_regime'] ) ) {
-                wc_add_notice( __( 'Selecciona el régimen fiscal.', 'ltms' ), 'error' );
+            if ( ! in_array( $regime, self::MX_TAX_REGIME_CODES, true ) ) {
+                wc_add_notice( __( 'Selecciona un régimen fiscal válido.', 'ltms' ), 'error' );
             }
-            if ( empty( $_POST['ltms_buyer_fiscal_cp'] ) || ! preg_match( '/^\d{5}$/', $_POST['ltms_buyer_fiscal_cp'] ) ) {
-                wc_add_notice( __( 'Código postal fiscal inválido (5 dígitos).', 'ltms' ), 'error' );
+            if ( ! self::is_valid_mx_fiscal_cp( $cp, self::get_checkout_cart_total() ) ) {
+                wc_add_notice( __( 'Código postal fiscal inválido (5 dígitos, obligatorio en compras superiores a $2,000 MXN).', 'ltms' ), 'error' );
             }
         }
     }
@@ -329,9 +381,12 @@ class LTMS_Frontend_Checkout_Optional_Invoice_Fields {
             $order->update_meta_data( '_ltms_buyer_is_gran_contribuyente', ! empty( $_POST['ltms_buyer_is_gran_contribuyente'] ) ? '1' : '0' );
             $order->update_meta_data( '_ltms_buyer_is_autorretenedor',     ! empty( $_POST['ltms_buyer_is_autorretenedor'] )     ? '1' : '0' );
         } elseif ( $country === 'MX' ) {
-            $order->update_meta_data( '_ltms_buyer_cfdi_usage',  sanitize_text_field( $_POST['ltms_buyer_cfdi_usage']  ?? '' ) );
-            $order->update_meta_data( '_ltms_buyer_tax_regime',  sanitize_text_field( $_POST['ltms_buyer_tax_regime']  ?? '' ) );
-            $order->update_meta_data( '_ltms_buyer_fiscal_cp',   sanitize_text_field( $_POST['ltms_buyer_fiscal_cp']   ?? '' ) );
+            $cfdi   = sanitize_text_field( $_POST['ltms_buyer_cfdi_usage'] ?? '' );
+            $regime = sanitize_text_field( $_POST['ltms_buyer_tax_regime'] ?? '' );
+            $cp     = sanitize_text_field( $_POST['ltms_buyer_fiscal_cp']  ?? '' );
+            $order->update_meta_data( '_ltms_buyer_cfdi_usage',  in_array( $cfdi, self::MX_CFDI_USAGE_CODES, true ) ? $cfdi : '' );
+            $order->update_meta_data( '_ltms_buyer_tax_regime',  in_array( $regime, self::MX_TAX_REGIME_CODES, true ) ? $regime : '' );
+            $order->update_meta_data( '_ltms_buyer_fiscal_cp',   preg_match( '/^\d{5}$/', $cp ) ? $cp : '' );
         }
 
         // Nota interna para que el vendedor sepa que el comprador solicita factura.

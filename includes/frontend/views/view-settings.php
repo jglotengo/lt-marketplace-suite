@@ -422,7 +422,9 @@ $invoice_configured = class_exists( 'LTMS_Vendor_Invoicing_Settings' )
     ? LTMS_Vendor_Invoicing_Settings::is_configured( $vendor_id )
     : false;
 $alegra_email = $invoice_provider === 'alegra' ? get_user_meta( $vendor_id, 'ltms_vendor_alegra_email', true ) : '';
-$siigo_user   = $invoice_provider === 'siigo' ? get_user_meta( $vendor_id, 'ltms_vendor_siigo_username', true ) : '';
+$siigo_user   = $invoice_provider === 'siigo' && class_exists( 'LTMS_Vendor_Invoicing_Settings' )
+    ? LTMS_Vendor_Invoicing_Settings::get_siigo_username( $vendor_id )
+    : '';
 // Note: tokens/keys are encrypted — we don't show them back.
 ?>
 <div class="ltms-card" style="margin-bottom:20px;">

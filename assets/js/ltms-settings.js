@@ -265,9 +265,11 @@ jQuery('#ltms-save-analytics-btn').on('click', function() {
             } else {
                 showNotice('❌ ' + (resp.data && resp.data.message ? resp.data.message : 'Error al guardar.'), 'error');
             }
-        }).fail(function() {
+        }).fail(function(xhr) {
             $btn.prop('disabled', false).html('💾 Guardar credenciales');
-            showNotice('❌ Error de conexión.', 'error');
+            var msg = (xhr && xhr.responseJSON && xhr.responseJSON.data && xhr.responseJSON.data.message)
+                || 'Error de conexión.';
+            showNotice('❌ ' + msg, 'error');
         });
     });
 
@@ -285,9 +287,11 @@ jQuery('#ltms-save-analytics-btn').on('click', function() {
             } else {
                 showNotice(resp.data && resp.data.message ? resp.data.message : '❌ Error.', 'error');
             }
-        }).fail(function() {
+        }).fail(function(xhr) {
             $btn.prop('disabled', false).html('🔌 Probar conexión');
-            showNotice('❌ Error de conexión.', 'error');
+            var msg = (xhr && xhr.responseJSON && xhr.responseJSON.data && xhr.responseJSON.data.message)
+                || 'Error de conexión.';
+            showNotice('❌ ' + msg, 'error');
         });
     });
 })();

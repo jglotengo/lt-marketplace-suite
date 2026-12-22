@@ -4,6 +4,28 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-22 (AUDIT-VENDOR-INVOICING-E2E)
+
+### Fixed — AUDIT-VENDOR-INVOICING-E2E-2026-12-22: facturación electrónica de vendedores (Alegra / Siigo)
+
+> Auditoría E2E del flujo completo: checkout fiscal opcional → settings de credenciales → detalle de pedido → AJAX → generación Alegra/Siigo.
+
+- **VENDOR-INV-E2E-001 (P0):** dos bloqueos que dejaban la facturación inoperante: `ltms-settings.js`/`.min.js` y `ltms-dashboard.js`/`.min.js` usaban `ltmsDashboard.ajaxUrl` (inexistente; localizado es `ajax_url`), y `ajax_save_credentials` exigía `edit_products`, capability ausente en `ltms_vendor`/`ltms_vendor_premium` → 403 permanente al guardar. Fix: `ajax_url` en ambos JS + minificados; gate de los 3 endpoints con `LTMS_Utils::is_ltms_vendor()` vía `can_manage_invoicing()`.
+- **VENDOR-INV-E2E-002 (P1):** `alegra_get_or_create_contact()` consultaba `?identification=` (no soportado en Alegra CO) y tomaba `$body[0]` a ciegas, además de enviar payload no canónico (`email`/`phone` arrays, `address` escalar). Fix: búsqueda `?query=` + scan paginado con comparación exacta, payload canónico (`type=>['client']`, `nameObject`, `identificationObject` con DV DIAN, `email` escalar, `phonePrimary`), retry de búsqueda ante duplicado e `Idempotency-Key`.
+- **VENDOR-INV-E2E-003 (P1):** `generate_alegra_invoice()` enviaba `client` escalar, `id => 1` (producto real arbitrario de Alegra) y `description` no canónico. Fix: `client => ['id' => contact_id]`, items con `name`/`quantity`/`price`/`tax` sin `id` ni `description`.
+- **VENDOR-INV-E2E-004 (P1):** impuestos erróneos: Alegra siempre `tax => 1` (exento) y Siigo siempre `11856`. Fix: mapa CO 19→4/5→2/0→1 y MX 16→5/8→6/0→4 desde la tasa real de línea (error explícito si tasa sin ID, ej. 7% booking sin `ltms_alegra_tax_id_7`), y `LTMS_Api_Siigo::resolve_item_tax_ids()` según `_ltms_product_type` (fallback `ltms_siigo_tax_id` 29).
+- **VENDOR-INV-E2E-005 (P1):** precios desde `$product->get_price()` (catálogo actual, ignora cupones) y pago Siigo por `$order->get_total()` completo (multi-vendor/envío). Fix: precio unitario desde total pagado / cantidad y `payments[0].value` = suma de items del vendor + impuestos declarados en esos items.
+- **VENDOR-INV-E2E-006 (P1):** factura genérica reutilizaba nombre/email/teléfono/dirección del comprador junto al NIT compartido `222222222222` (fuga PII en contacto compartido) y usaba ID CO para MX. Fix: receptor neutro country-aware (CO `Consumidor Final`/`222222222222`, MX `Público en General`/`XAXX010101000`), sin PII cuando no solicita factura.
+- **VENDOR-INV-E2E-007 (P1):** customer Siigo con `type`/`person_type` arrays, siempre cédula 13 y sin responsabilidades fiscales; campos fiscales MX ignorados. Fix: shape canónico (`type` string, `person_type`, `id_type` 31 NIT / 13 CC, `fiscal_responsibilities` O-13/O-15/R-99-PN, `contacts`/`address`), country-aware e idempotencia; invoice Siigo con `stamp`/`send_email`.
+- **VENDOR-INV-E2E-008 (P1):** `view-settings.php` mostraba `ltms_vendor_siigo_username` cifrado → al guardar se cifraba el ciphertext. Fix: `LTMS_Vendor_Invoicing_Settings::get_siigo_username()` descifra de forma segura.
+- **VENDOR-INV-E2E-009 (P1):** `get_credentials()`/`encrypt()` sin try/catch sobre meta corrupta o fallo de cifrado. Fix: `safe_decrypt()`/`safe_encrypt()` con propagación controlada a HTTP 500.
+- **VENDOR-INV-E2E-010 (P2):** `ajax_save_credentials()` escribía `provider` antes de validar credenciales. Fix: validar y cifrar todo antes de persistir; limpiar credenciales del proveedor abandonado.
+- **VENDOR-INV-E2E-011/012/013 (P2):** gates de test/generate alineados con `is_ltms_vendor`, `Idempotency-Key` determinista en invoice/contact/customer y handlers `.fail`/`error` que muestran `xhr.responseJSON.data.message` (JS + minificados).
+- **VENDOR-INV-E2E-014 (P2):** NIT con DV inválido pasaba como cédula; CP MX obligatorio sin umbral y sin whitelists. Fix: `is_valid_colombian_tax_id()` format-aware (módulo 11), umbral > $2,000 MXN y whitelists de uso CFDI/régimen en validación y guardado.
+- **VENDOR-INV-E2E-015 (P2):** `ajax_get_order_detail()` desreferenciaba `$order` antes de validarlo y filtraba PII fiscal por ReDi sin considerar ownership de items. Fix: null-check temprano, `can_invoice` calculado con `LTMS_Vendor_Invoicing_Generator::is_vendor_item()` y datos fiscales expuestos solo al vendor que factura; JS/min ocultan el bloque si `can_invoice === false`.
+- **VENDOR-INV-E2E-016 (P2/P3):** decoding JSON seguro (`decode_response_body`/`extract_api_error`), `expires_in` del JWT Siigo, invalidación de cache al cambiar username y limpieza de credenciales antiguas.
+- Tests: `VendorInvoicingE2EIntegrityTest` (12 tests / 109 assertions) + verificación de invariante C33 sslverify. Suite completa local: **6,147 tests / 15,066 assertions / 3 skipped — OK** (delta +12/+109 sobre baseline 6,135/14,957). Pendiente: deploy/verificación SSH en SG.
+
 ## [Unreleased] — 2026-12-22 (AUDIT-LEGAL-COMPLIANCE-E2E)
 
 ### Fixed — AUDIT-LEGAL-COMPLIANCE-E2E-2026-12-22: cumplimiento legal, vault log y consentimientos

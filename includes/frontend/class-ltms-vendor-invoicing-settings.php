@@ -39,6 +39,42 @@ class LTMS_Vendor_Invoicing_Settings {
     }
 
     /**
+     * VENDOR-INV-E2E-009 (P1) FIX: descifrado seguro; meta corrupta o vacía
+     * devuelve cadena vacía sin lanzar excepciones al panel.
+     */
+    private static function safe_decrypt( string $value ): string {
+        if ( $value === '' ) {
+            return '';
+        }
+        if ( ! class_exists( 'LTMS_Core_Security' ) ) {
+            return $value;
+        }
+        try {
+            return (string) LTMS_Core_Security::decrypt( $value );
+        } catch ( \Throwable $e ) {
+            return '';
+        }
+    }
+
+    private static function safe_encrypt( string $value ): string {
+        if ( ! class_exists( 'LTMS_Core_Security' ) ) {
+            return $value;
+        }
+        try {
+            return (string) LTMS_Core_Security::encrypt( $value );
+        } catch ( \Throwable $e ) {
+            throw new \RuntimeException( __( 'No se pudieron cifrar las credenciales.', 'ltms' ), 0, $e );
+        }
+    }
+
+    /**
+     * VENDOR-INV-E2E-008 (P1) FIX: username Siigo descifrado para la vista.
+     */
+    public static function get_siigo_username( int $vendor_id ): string {
+        return self::safe_decrypt( (string) get_user_meta( $vendor_id, 'ltms_vendor_siigo_username', true ) );
+    }
+
+    /**
      * Obtiene las credenciales descifradas del vendor.
      *
      * @param int $vendor_id ID del usuario vendedor.
@@ -52,19 +88,18 @@ class LTMS_Vendor_Invoicing_Settings {
             if ( empty( $email ) || empty( $enc ) ) {
                 return [];
             }
-            $token = class_exists( 'LTMS_Core_Security' )
-                ? LTMS_Core_Security::decrypt( $enc )
-                : $enc;
+            $token = self::safe_decrypt( $enc );
+            if ( $token === '' ) {
+                return [];
+            }
             return [ 'email' => $email, 'token' => $token ];
         }
         if ( $provider === 'siigo' ) {
-            $enc_u = (string) get_user_meta( $vendor_id, 'ltms_vendor_siigo_username', true );
-            $enc_k = (string) get_user_meta( $vendor_id, 'ltms_vendor_siigo_key', true );
-            if ( empty( $enc_u ) || empty( $enc_k ) ) {
+            $u = self::safe_decrypt( (string) get_user_meta( $vendor_id, 'ltms_vendor_siigo_username', true ) );
+            $k = self::safe_decrypt( (string) get_user_meta( $vendor_id, 'ltms_vendor_siigo_key', true ) );
+            if ( $u === '' || $k === '' ) {
                 return [];
             }
-            $u = class_exists( 'LTMS_Core_Security' ) ? LTMS_Core_Security::decrypt( $enc_u ) : $enc_u;
-            $k = class_exists( 'LTMS_Core_Security' ) ? LTMS_Core_Security::decrypt( $enc_k ) : $enc_k;
             return [ 'username' => $u, 'key' => $k ];
         }
         return [];
@@ -78,6 +113,34 @@ class LTMS_Vendor_Invoicing_Settings {
     }
 
     /**
+     * VENDOR-INV-E2E-001 (P0) FIX: los roles ltms_vendor / ltms_vendor_premium
+     * NO tienen edit_products. Los endpoints de facturación se gobiernan por
+     * LTMS_Utils::is_ltms_vendor(), igual que el resto del SPA del vendor.
+     */
+    private static function can_manage_invoicing( int $vendor_id ): bool {
+        if ( class_exists( 'LTMS_Utils' ) && is_callable( [ 'LTMS_Utils', 'is_ltms_vendor' ] ) ) {
+            return LTMS_Utils::is_ltms_vendor( $vendor_id );
+        }
+        return user_can( $vendor_id, 'ltms_manage_own_settings' );
+    }
+
+    private static function delete_credential_meta( int $vendor_id, array $keys ): void {
+        foreach ( $keys as $key ) {
+            if ( function_exists( 'delete_user_meta' ) ) {
+                delete_user_meta( $vendor_id, $key );
+            } else {
+                update_user_meta( $vendor_id, $key, '' );
+            }
+        }
+    }
+
+    private static function clear_siigo_token_cache( string $username ): void {
+        if ( $username !== '' ) {
+            delete_transient( 'ltms_vendor_siigo_token_' . md5( $username ) );
+        }
+    }
+
+    /**
      * AJAX: guarda las credenciales del vendor (cifradas).
      */
     public static function ajax_save_credentials(): void {
@@ -88,7 +151,7 @@ class LTMS_Vendor_Invoicing_Settings {
         }
 
         $vendor_id = get_current_user_id();
-        if ( ! user_can( $vendor_id, 'edit_products' ) ) {
+        if ( ! self::can_manage_invoicing( $vendor_id ) ) {
             wp_send_json_error( [ 'message' => __( 'Sin permisos.', 'ltms' ) ], 403 );
         }
 
@@ -97,31 +160,63 @@ class LTMS_Vendor_Invoicing_Settings {
             wp_send_json_error( [ 'message' => __( 'Proveedor inválido.', 'ltms' ) ], 400 );
         }
 
-        update_user_meta( $vendor_id, 'ltms_vendor_invoice_provider', $provider );
+        $old_provider = self::get_provider( $vendor_id );
+        $old_creds    = self::get_credentials( $vendor_id );
 
+        // VENDOR-INV-E2E-010 (P2) FIX: validar y cifrar TODO antes de persistir
+        // el proveedor o cualquier credencial.
+        $updates = [];
         if ( $provider === 'alegra' ) {
             $email = sanitize_email( $_POST['alegra_email'] ?? '' );
             $token = sanitize_text_field( $_POST['alegra_token'] ?? '' );
             if ( empty( $email ) || empty( $token ) ) {
                 wp_send_json_error( [ 'message' => __( 'Email y token son obligatorios.', 'ltms' ) ], 400 );
             }
-            update_user_meta( $vendor_id, 'ltms_vendor_alegra_email', $email );
-            if ( class_exists( 'LTMS_Core_Security' ) ) {
-                $token = LTMS_Core_Security::encrypt( $token );
+            try {
+                $updates['ltms_vendor_alegra_email'] = $email;
+                $updates['ltms_vendor_alegra_token'] = self::safe_encrypt( $token );
+            } catch ( \Throwable $e ) {
+                wp_send_json_error( [ 'message' => $e->getMessage() ], 500 );
             }
-            update_user_meta( $vendor_id, 'ltms_vendor_alegra_token', $token );
         } elseif ( $provider === 'siigo' ) {
             $username = sanitize_text_field( $_POST['siigo_username'] ?? '' );
             $key      = sanitize_text_field( $_POST['siigo_key'] ?? '' );
             if ( empty( $username ) || empty( $key ) ) {
                 wp_send_json_error( [ 'message' => __( 'Username y access key son obligatorios.', 'ltms' ) ], 400 );
             }
-            if ( class_exists( 'LTMS_Core_Security' ) ) {
-                $username = LTMS_Core_Security::encrypt( $username );
-                $key      = LTMS_Core_Security::encrypt( $key );
+            try {
+                $updates['ltms_vendor_siigo_username'] = self::safe_encrypt( $username );
+                $updates['ltms_vendor_siigo_key']      = self::safe_encrypt( $key );
+            } catch ( \Throwable $e ) {
+                wp_send_json_error( [ 'message' => $e->getMessage() ], 500 );
             }
-            update_user_meta( $vendor_id, 'ltms_vendor_siigo_username', $username );
-            update_user_meta( $vendor_id, 'ltms_vendor_siigo_key', $key );
+        }
+
+        foreach ( $updates as $meta_key => $meta_value ) {
+            update_user_meta( $vendor_id, $meta_key, $meta_value );
+        }
+        update_user_meta( $vendor_id, 'ltms_vendor_invoice_provider', $provider );
+
+        // Limpiar credenciales del proveedor abandonado y JWT cacheado.
+        if ( $old_provider === 'siigo' && $provider !== 'siigo' ) {
+            self::delete_credential_meta( $vendor_id, [ 'ltms_vendor_siigo_username', 'ltms_vendor_siigo_key' ] );
+        }
+        if ( $old_provider === 'alegra' && $provider !== 'alegra' ) {
+            self::delete_credential_meta( $vendor_id, [ 'ltms_vendor_alegra_email', 'ltms_vendor_alegra_token' ] );
+        }
+        if ( $provider === '' ) {
+            self::delete_credential_meta( $vendor_id, [
+                'ltms_vendor_alegra_email',
+                'ltms_vendor_alegra_token',
+                'ltms_vendor_siigo_username',
+                'ltms_vendor_siigo_key',
+            ] );
+        }
+        if ( ! empty( $old_creds['username'] ) ) {
+            self::clear_siigo_token_cache( (string) $old_creds['username'] );
+        }
+        if ( $provider === 'siigo' ) {
+            self::clear_siigo_token_cache( $username );
         }
 
         wp_send_json_success( [
@@ -140,6 +235,9 @@ class LTMS_Vendor_Invoicing_Settings {
         }
 
         $vendor_id = get_current_user_id();
+        if ( ! self::can_manage_invoicing( $vendor_id ) ) {
+            wp_send_json_error( [ 'message' => __( 'Sin permisos.', 'ltms' ) ], 403 );
+        }
         $provider  = self::get_provider( $vendor_id );
         $creds     = self::get_credentials( $vendor_id );
 
@@ -183,6 +281,9 @@ class LTMS_Vendor_Invoicing_Settings {
         }
 
         $vendor_id = get_current_user_id();
+        if ( ! self::can_manage_invoicing( $vendor_id ) ) {
+            wp_send_json_error( [ 'message' => __( 'Sin permisos.', 'ltms' ) ], 403 );
+        }
         $order_id  = (int) ( $_POST['order_id'] ?? 0 );
         if ( ! $order_id ) {
             wp_send_json_error( [ 'message' => __( 'Pedido inválido.', 'ltms' ) ], 400 );
@@ -196,7 +297,7 @@ class LTMS_Vendor_Invoicing_Settings {
         // Verificar que el vendor tiene items en este pedido.
         $has_items = false;
         foreach ( $order->get_items() as $item ) {
-            $pid = $item->get_product_id();
+            $pid = (int) $item->get_product_id();
             $vid = (int) get_post_meta( $pid, '_ltms_vendor_id', true );
             if ( ! $vid ) {
                 $vid = (int) get_post_field( 'post_author', $pid );
@@ -227,11 +328,21 @@ class LTMS_Vendor_Invoicing_Settings {
             ], 400 );
         }
 
+        if ( ! class_exists( 'LTMS_Vendor_Invoicing_Generator' ) ) {
+            wp_send_json_error( [ 'message' => __( 'Generador de facturas no disponible.', 'ltms' ) ], 500 );
+        }
+
         // Generar factura.
-        if ( $provider === 'alegra' ) {
-            $result = LTMS_Vendor_Invoicing_Generator::generate_alegra_invoice( $vendor_id, $order, $creds );
-        } else {
-            $result = LTMS_Vendor_Invoicing_Generator::generate_siigo_invoice( $vendor_id, $order, $creds );
+        try {
+            if ( $provider === 'alegra' ) {
+                $result = LTMS_Vendor_Invoicing_Generator::generate_alegra_invoice( $vendor_id, $order, $creds );
+            } else {
+                $result = LTMS_Vendor_Invoicing_Generator::generate_siigo_invoice( $vendor_id, $order, $creds );
+            }
+        } catch ( \Throwable $e ) {
+            wp_send_json_error( [
+                'message' => sprintf( __( 'Error al generar factura: %s', 'ltms' ), $e->getMessage() ),
+            ], 500 );
         }
 
         if ( $result['success'] ) {
@@ -263,6 +374,15 @@ class LTMS_Vendor_Invoicing_Settings {
         }
     }
 
+    private static function decode_response_body( $response ): array {
+        $raw = wp_remote_retrieve_body( $response );
+        if ( ! is_string( $raw ) || trim( $raw ) === '' ) {
+            return [];
+        }
+        $decoded = json_decode( $raw, true );
+        return is_array( $decoded ) ? $decoded : [];
+    }
+
     /**
      * Prueba conexión con Alegra (GET /api/v1/company).
      */
@@ -275,18 +395,18 @@ class LTMS_Vendor_Invoicing_Settings {
                 'Authorization' => 'Basic ' . base64_encode( $email . ':' . $token ),
                 'Accept'        => 'application/json',
             ],
-            'timeout' => 20,
+            'timeout'   => 20,
             'sslverify' => ! ( defined( 'LTMS_DISABLE_SSL_VERIFY' ) && LTMS_DISABLE_SSL_VERIFY ),
         ] );
 
         if ( is_wp_error( $response ) ) {
             return [ 'success' => false, 'error' => $response->get_error_message() ];
         }
-        $code = wp_remote_retrieve_response_code( $response );
-        $body = json_decode( wp_remote_retrieve_body( $response ), true );
+        $code = (int) wp_remote_retrieve_response_code( $response );
+        $body = self::decode_response_body( $response );
         if ( $code !== 200 ) {
             $msg = $body['message'] ?? $body['error'] ?? __( 'HTTP ', 'ltms' ) . $code;
-            return [ 'success' => false, 'error' => $msg ];
+            return [ 'success' => false, 'error' => is_scalar( $msg ) ? (string) $msg : __( 'HTTP ', 'ltms' ) . $code ];
         }
         return [
             'success' => true,
@@ -310,18 +430,18 @@ class LTMS_Vendor_Invoicing_Settings {
                 'username'   => $username,
                 'access_key' => $key,
             ] ),
-            'timeout' => 20,
+            'timeout'   => 20,
             'sslverify' => ! ( defined( 'LTMS_DISABLE_SSL_VERIFY' ) && LTMS_DISABLE_SSL_VERIFY ),
         ] );
 
         if ( is_wp_error( $response ) ) {
             return [ 'success' => false, 'error' => $response->get_error_message() ];
         }
-        $code = wp_remote_retrieve_response_code( $response );
-        $body = json_decode( wp_remote_retrieve_body( $response ), true );
+        $code = (int) wp_remote_retrieve_response_code( $response );
+        $body = self::decode_response_body( $response );
         if ( $code !== 200 || empty( $body['access_token'] ) ) {
             $msg = $body['message'] ?? $body['error'] ?? __( 'HTTP ', 'ltms' ) . $code;
-            return [ 'success' => false, 'error' => $msg ];
+            return [ 'success' => false, 'error' => is_scalar( $msg ) ? (string) $msg : __( 'HTTP ', 'ltms' ) . $code ];
         }
         return [ 'success' => true, 'company' => 'Siigo' ];
     }

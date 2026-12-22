@@ -1392,7 +1392,7 @@
                 $btn.prop('disabled', true).html('â³ Generando...');
 
                 $.ajax({
-                    url: ltmsDashboard.ajaxUrl,
+                    url: ltmsDashboard.ajax_url,
                     type: 'POST',
                     data: {
                         action: 'ltms_vendor_generate_invoice',
@@ -1428,12 +1428,14 @@
                             }
                         }
                     },
-                    error: function () {
+                    error: function (xhr) {
                         $btn.prop('disabled', false).html(originalText);
+                        const msg = (xhr && xhr.responseJSON && xhr.responseJSON.data && xhr.responseJSON.data.message)
+                            || 'No se pudo conectar con el servidor.';
                         if (typeof LTMS.UX !== 'undefined' && LTMS.UX.toast) {
-                            LTMS.UX.toast('error', 'Error', 'No se pudo conectar con el servidor.', { duration: 5000 });
+                            LTMS.UX.toast('error', 'Error', msg, { duration: 5000 });
                         } else {
-                            alert('No se pudo conectar con el servidor.');
+                            alert(msg);
                         }
                     },
                 });
@@ -1564,8 +1566,11 @@
          * Si no tiene credenciales, muestra un link para configurarlas.
          */
         renderInvoiceBlock(d) {
-            // Si no viene invoice_data del backend, asumir no configurado.
+            // VENDOR-INV-E2E-015 (P2) FIX: ocultar bloque cuando el usuario no posee items facturables.
             const invoiceData = d.invoice_data || {};
+            if (invoiceData.can_invoice === false) {
+                return '';
+            }
             const hasCreds = invoiceData.has_credentials === true;
             const existing = invoiceData.existing_invoice || null;
             const needsInvoice = invoiceData.buyer_needs_invoice === true;

@@ -1489,12 +1489,16 @@ final class LTMS_Dashboard_Logic {
         }
 
         $order = wc_get_order( $order_id );
+        // VENDOR-INV-E2E-015 (P2) FIX: validar $order antes de desreferenciarlo.
+        if ( ! $order ) {
+            wp_send_json_error( __( 'Pedido no encontrado o no te pertenece.', 'ltms' ), 404 );
+        }
         // AUDIT-REDI-UX-GAPS GAP-7 FIX: permitir acceso al origin vendor
         // además del reseller. Antes solo `_ltms_vendor_id === user_id`
         // bloqueaba al origin vendor de ver el detalle del pedido ReDi.
         $order_vendor_id = (int) $order->get_meta( '_ltms_vendor_id' );
         $redi_origin_id  = (int) $order->get_meta( '_ltms_redi_origin_vendor_id' );
-        if ( ! $order || ( $order_vendor_id !== $user_id && $redi_origin_id !== $user_id ) ) {
+        if ( $order_vendor_id !== $user_id && $redi_origin_id !== $user_id ) {
             wp_send_json_error( __( 'Pedido no encontrado o no te pertenece.', 'ltms' ), 404 );
         }
 
@@ -1508,9 +1512,23 @@ final class LTMS_Dashboard_Logic {
             }
         }
 
-        $items = [];
+        $items            = [];
+        $has_vendor_items = false;
         foreach ( $order->get_items() as $item ) {
             $product = $item->get_product();
+            if ( class_exists( 'LTMS_Vendor_Invoicing_Generator' ) ) {
+                $owns_item = LTMS_Vendor_Invoicing_Generator::is_vendor_item( $user_id, $item );
+            } else {
+                $pid = (int) $item->get_product_id();
+                $vid = (int) get_post_meta( $pid, '_ltms_vendor_id', true );
+                if ( ! $vid ) {
+                    $vid = (int) get_post_field( 'post_author', $pid );
+                }
+                $owns_item = $vid === $user_id;
+            }
+            if ( $owns_item ) {
+                $has_vendor_items = true;
+            }
             $items[] = [
                 'name'     => $item->get_name(),
                 'qty'      => $item->get_quantity(),
@@ -1587,18 +1605,20 @@ final class LTMS_Dashboard_Logic {
             'redi_role'       => $redi_role,
             'allowed_transitions' => $this->get_allowed_status_transitions( $order->get_status() ),
             'edit_url'        => $order->get_edit_order_url(),
-            // v2.9.222: datos para el bloque de facturación electrónica del vendor.
+            // VENDOR-INV-E2E-015 (P2) FIX: can_invoice/ownership del item;
+            // datos fiscales del comprador solo para quien factura el item.
             'invoice_data'    => [
-                'has_credentials'      => class_exists( 'LTMS_Vendor_Invoicing_Settings' )
+                'can_invoice'          => $has_vendor_items,
+                'has_credentials'      => $has_vendor_items && class_exists( 'LTMS_Vendor_Invoicing_Settings' )
                     ? LTMS_Vendor_Invoicing_Settings::is_configured( $user_id )
                     : false,
-                'provider'             => class_exists( 'LTMS_Vendor_Invoicing_Settings' )
+                'provider'             => $has_vendor_items && class_exists( 'LTMS_Vendor_Invoicing_Settings' )
                     ? LTMS_Vendor_Invoicing_Settings::get_provider( $user_id )
                     : '',
-                'buyer_needs_invoice'  => $order->get_meta( '_ltms_buyer_needs_invoice' ) === '1',
-                'buyer_tax_id'         => (string) $order->get_meta( '_ltms_buyer_tax_id' ),
-                'buyer_company_name'   => (string) $order->get_meta( '_ltms_buyer_company_name' ),
-                'existing_invoice'     => $order->get_meta( '_ltms_vendor_invoice_' . $user_id ),
+                'buyer_needs_invoice'  => $has_vendor_items && $order->get_meta( '_ltms_buyer_needs_invoice' ) === '1',
+                'buyer_tax_id'         => $has_vendor_items ? (string) $order->get_meta( '_ltms_buyer_tax_id' ) : '',
+                'buyer_company_name'   => $has_vendor_items ? (string) $order->get_meta( '_ltms_buyer_company_name' ) : '',
+                'existing_invoice'     => $has_vendor_items ? $order->get_meta( '_ltms_vendor_invoice_' . $user_id ) : null,
             ],
         ] );
     }
