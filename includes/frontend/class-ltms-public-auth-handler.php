@@ -1538,6 +1538,13 @@ final class LTMS_Public_Auth_Handler {
             $login_url
         );
 
+        // GOAUTH-E2E-007 (P2) FIX (RE-AUDIT-GOOGLE-OAUTH-E2E-2026-12-22): desde
+        // GOAUTH-E2E-004 los vendors de Google también reciben este email. Se
+        // detectan por ltms_registration_method=google_oauth (solo lo setea el
+        // alta con Google; el registro manual no) para que el template no les
+        // pida una contraseña que nunca registraron (user_pass es aleatorio).
+        $is_google_sso = ( 'google_oauth' === (string) get_user_meta( $user_id, 'ltms_registration_method', true ) );
+
         $data = [
             'vendor_name'   => $user->first_name . ' ' . $user->last_name,
             // CICLO33-P1-AUTH-EMAIL-FLOW FIX (2026-09-23): el vendor no sabía cuál era
@@ -1556,6 +1563,7 @@ final class LTMS_Public_Auth_Handler {
             // se completa dentro del panel tras el primer acceso.
             'site_name'     => get_bloginfo( 'name' ),
             'country'       => LTMS_Core_Config::get_country(),
+            'is_google_sso' => $is_google_sso,
         ];
 
         $template = LTMS_TEMPLATES_DIR . 'emails/email-welcome-vendor.php';
@@ -1568,11 +1576,19 @@ final class LTMS_Public_Auth_Handler {
         include $template;
         $body = ob_get_clean();
 
-        $subject = sprintf(
-            /* translators: %s: site name */
-            __( '¡Bienvenido a %s! Verifica tu cuenta', 'ltms' ),
-            get_bloginfo( 'name' )
-        );
+        // GOAUTH-E2E-007 (P2): el vendor de Google ya tiene email verificado
+        // (ltms_email_verified=1); no pedirle "Verifica tu cuenta" en el asunto.
+        $subject = $is_google_sso
+            ? sprintf(
+                /* translators: %s: site name */
+                __( '¡Bienvenido a %s! Tu cuenta está lista', 'ltms' ),
+                get_bloginfo( 'name' )
+            )
+            : sprintf(
+                /* translators: %s: site name */
+                __( '¡Bienvenido a %s! Verifica tu cuenta', 'ltms' ),
+                get_bloginfo( 'name' )
+            );
 
         $headers = [ 'Content-Type: text/html; charset=UTF-8' ];
 

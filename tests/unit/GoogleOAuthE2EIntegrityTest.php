@@ -32,6 +32,14 @@
  *     terms_and_conditions + data_treatment=true sin aviso visible en el form de
  *     login. Fix: aviso "Al continuar con Google aceptas..." con links a Términos
  *     (ltms_terms_page_id) y Privacidad (ltms_privacy_page_id) junto al botón.
+ *   - GOAUTH-E2E-007 (P2, RE-AUDITORÍA): expuesto por 004 — el email de
+ *     bienvenida canónico asumía registro manual: pedía "Contraseña: la que
+ *     registraste en el formulario" (la cuenta Google tiene user_pass aleatorio),
+ *     asunto "Verifica tu cuenta" y "Sin verificar no podrás iniciar sesión"
+ *     (el email ya está verificado por Google), y "Tu tienda "" ha sido creada"
+ *     (ltms_store_name aún vacío hasta el wizard). Fix: send_welcome_email pasa
+ *     is_google_sso (ltms_registration_method=google_oauth) + asunto condicional
+ *     y el template adapta el copy.
  *
  * Tests source-based (file_get_contents + asserts), deterministas en UNIT_ONLY.
  *
@@ -49,8 +57,9 @@ require_once __DIR__ . '/class-ltms-unit-test-case.php';
  */
 final class GoogleOAuthE2EIntegrityTest extends LTMS_Unit_Test_Case {
 
-	private const OAUTH_PATH   = __DIR__ . '/../../includes/frontend/class-ltms-google-oauth.php';
-	private const HANDLER_PATH = __DIR__ . '/../../includes/frontend/class-ltms-public-auth-handler.php';
+	private const OAUTH_PATH    = __DIR__ . '/../../includes/frontend/class-ltms-google-oauth.php';
+	private const HANDLER_PATH  = __DIR__ . '/../../includes/frontend/class-ltms-public-auth-handler.php';
+	private const TEMPLATE_PATH = __DIR__ . '/../../templates/emails/email-welcome-vendor.php';
 
 	private function oauth_src(): string {
 		$this->assertFileExists( self::OAUTH_PATH );
@@ -60,6 +69,11 @@ final class GoogleOAuthE2EIntegrityTest extends LTMS_Unit_Test_Case {
 	private function handler_src(): string {
 		$this->assertFileExists( self::HANDLER_PATH );
 		return (string) file_get_contents( self::HANDLER_PATH );
+	}
+
+	private function template_src(): string {
+		$this->assertFileExists( self::TEMPLATE_PATH );
+		return (string) file_get_contents( self::TEMPLATE_PATH );
 	}
 
 	private function slice( string $src, string $from, string $to ): string {
@@ -311,6 +325,76 @@ final class GoogleOAuthE2EIntegrityTest extends LTMS_Unit_Test_Case {
 			'rel="noopener noreferrer"',
 			$btn,
 			'GOAUTH-E2E-006: los enlaces deben llevar rel="noopener noreferrer" (patrón UX-008).'
+		);
+	}
+
+	// ── GOAUTH-E2E-007 (P2): email de bienvenida correcto para vendors de Google ──
+
+	/**
+	 * @test
+	 */
+	public function test_goauth_e2e_007_handler_detects_google_sso_and_adapts_subject(): void {
+		$handler = $this->handler_src();
+		$fn      = $this->slice( $handler, 'function send_welcome_email', 'private function render_already_logged_in' );
+
+		$this->assertStringContainsString(
+			"'google_oauth' === (string) get_user_meta( \$user_id, 'ltms_registration_method', true )",
+			$fn,
+			'GOAUTH-E2E-007: send_welcome_email debe detectar el alta Google por ltms_registration_method=google_oauth.'
+		);
+		$this->assertStringContainsString(
+			"'is_google_sso' => \$is_google_sso,",
+			$fn,
+			'GOAUTH-E2E-007: el flag is_google_sso debe pasarse al template.'
+		);
+		$this->assertStringContainsString(
+			'¡Bienvenido a %s! Tu cuenta está lista',
+			$fn,
+			'GOAUTH-E2E-007: el asunto para vendor Google no debe pedir "Verifica tu cuenta" (ya está verificado).'
+		);
+		$this->assertStringContainsString(
+			'¡Bienvenido a %s! Verifica tu cuenta',
+			$fn,
+			'GOAUTH-E2E-007 no-regresión: el asunto del vendor manual se conserva.'
+		);
+	}
+
+	/**
+	 * @test
+	 */
+	public function test_goauth_e2e_007_template_adapts_google_sso_copy(): void {
+		$tpl = $this->template_src();
+
+		$this->assertStringContainsString(
+			"\$data['is_google_sso']",
+			$tpl,
+			'GOAUTH-E2E-007: el template debe leer el flag is_google_sso.'
+		);
+		$this->assertStringContainsString(
+			'«Continuar con Google»',
+			$tpl,
+			'GOAUTH-E2E-007: el copy para Google debe indicar el login con Google.'
+		);
+		$this->assertStringContainsString(
+			'Tu cuenta de vendedor ha sido creada exitosamente.',
+			$tpl,
+			'GOAUTH-E2E-007: si store_name está vacío no debe renderizarse "Tu tienda "" ha sido creada".'
+		);
+		$this->assertStringContainsString(
+			'Email Verificado',
+			$tpl,
+			'GOAUTH-E2E-007: para Google el email ya está verificado (no "Sin verificar no podrás iniciar sesión").'
+		);
+		// El copy manual se conserva intacto (lo cubre WelcomeEmailAccessFlowTest).
+		$this->assertStringContainsString(
+			'la que registraste en el formulario.',
+			$tpl,
+			'GOAUTH-E2E-007 no-regresión: el copy de contraseña para registro manual se conserva.'
+		);
+		$this->assertStringContainsString(
+			'Verificar mi email e ir a mi Panel',
+			$tpl,
+			'GOAUTH-E2E-007 no-regresión: el CTA manual se conserva.'
 		);
 	}
 }

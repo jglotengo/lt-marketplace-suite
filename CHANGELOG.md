@@ -48,8 +48,17 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 >   visible en el form de login. Fix: aviso "Al continuar con Google aceptas
 >   los Términos y Condiciones y la Política de Privacidad" con links a
 >   `ltms_terms_page_id` / `ltms_privacy_page_id` junto al botón.
-> - Tests: `GoogleOAuthE2EIntegrityTest` (10) + batch auth/OAuth 183/183.
->   Suite completa local: **6,119 tests / 14,822 assertions / 3 skipped — OK**.
+> - **GOAUTH-E2E-007 (P2, RE-AUDITORÍA):** el email de bienvenida canónico
+>   (ahora sí enviado por 004) asumía registro manual: pedía "Contraseña: la
+>   que registraste en el formulario" (cuenta Google con `user_pass`
+>   aleatorio), asunto "Verifica tu cuenta" (email ya verificado por Google) y
+>   `Tu tienda "" ha sido creada` (`ltms_store_name` vacío hasta el wizard).
+>   Fix: `send_welcome_email()` pasa `is_google_sso`
+>   (`ltms_registration_method=google_oauth`) + asunto condicional, y
+>   `email-welcome-vendor.php` adapta el copy (login con Google, tarjeta
+>   "Email Verificado", fallback de header, CTA "Ir a mi Panel").
+> - Tests: `GoogleOAuthE2EIntegrityTest` (12) + batch auth/email 75/75.
+>   Suite completa local: **6,121 tests / 14,836 assertions / 3 skipped — OK**.
 
 ## [Unreleased] — 2026-12-22 (AUDIT-TPTC-E2E)
 

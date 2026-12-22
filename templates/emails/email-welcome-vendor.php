@@ -3,13 +3,21 @@
  * Email Template: Bienvenida al Vendedor
  *
  * @package    LTMS\Templates\Emails
- * @var array  $data   { vendor_name, username, login_url, store_name, referral_code, dashboard_url, site_name, country }
- * @version    1.5.0
+ * @var array  $data   { vendor_name, username, login_url, store_name, referral_code, dashboard_url, site_name, country, is_google_sso }
+ * @version    1.6.0
  */
 
 defined( 'ABSPATH' ) || exit;
 
 $country = $data['country'] ?? 'CO';
+
+// GOAUTH-E2E-007 (P2) FIX (RE-AUDIT-GOOGLE-OAUTH-E2E-2026-12-22): los vendors
+// registrados con Google reciben este email desde GOAUTH-E2E-004. Su cuenta no
+// tiene contraseña conocida (user_pass aleatorio), su email ya está verificado
+// por Google y ltms_store_name aún está vacío (la tienda se crea en el wizard).
+// El copy adaptado evita mandarlos a iniciar sesión con una contraseña que
+// nunca registraron.
+$is_google_sso = ! empty( $data['is_google_sso'] );
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -61,20 +69,32 @@ $country = $data['country'] ?? 'CO';
         <span class="logo">🚀</span>
         <h1><?php esc_html_e( '¡Bienvenido a la plataforma!', 'ltms' ); ?></h1>
         <p>
-            <?php printf(
-                esc_html__( 'Tu tienda "%s" ha sido creada exitosamente.', 'ltms' ),
-                esc_html( $data['store_name'] ?? '' )
-            ); ?>
+            <?php if ( ! empty( $data['store_name'] ) ) : ?>
+                <?php printf(
+                    esc_html__( 'Tu tienda "%s" ha sido creada exitosamente.', 'ltms' ),
+                    esc_html( $data['store_name'] )
+                ); ?>
+            <?php else : ?>
+                <?php esc_html_e( 'Tu cuenta de vendedor ha sido creada exitosamente.', 'ltms' ); ?>
+            <?php endif; ?>
         </p>
     </div>
 
     <div class="body">
         <p class="welcome-msg">
-            <?php printf(
-                esc_html__( 'Hola %s, ¡nos alegra que te hayas unido! Ahora eres parte de la red de vendedores de %s. Para entrar a tu panel primero verifica tu email — es un solo clic.', 'ltms' ),
-                esc_html( $data['vendor_name'] ?? '' ),
-                esc_html( $data['site_name'] ?? get_bloginfo( 'name' ) )
-            ); ?>
+            <?php if ( $is_google_sso ) : ?>
+                <?php printf(
+                    esc_html__( 'Hola %s, ¡nos alegra que te hayas unido! Ahora eres parte de la red de vendedores de %s. Tu email ya está verificado con Google; este correo tiene tu usuario y los pasos para completar tu registro.', 'ltms' ),
+                    esc_html( $data['vendor_name'] ?? '' ),
+                    esc_html( $data['site_name'] ?? get_bloginfo( 'name' ) )
+                ); ?>
+            <?php else : ?>
+                <?php printf(
+                    esc_html__( 'Hola %s, ¡nos alegra que te hayas unido! Ahora eres parte de la red de vendedores de %s. Para entrar a tu panel primero verifica tu email — es un solo clic.', 'ltms' ),
+                    esc_html( $data['vendor_name'] ?? '' ),
+                    esc_html( $data['site_name'] ?? get_bloginfo( 'name' ) )
+                ); ?>
+            <?php endif; ?>
         </p>
 
         <?php if ( ! empty( $data['username'] ) ) : ?>
@@ -84,6 +104,25 @@ $country = $data['country'] ?? 'CO';
                 <?php esc_html_e( 'Usuario:', 'ltms' ); ?>
                 <span class="access-username"><?php echo esc_html( $data['username'] ); ?></span>
             </p>
+            <?php if ( $is_google_sso ) : ?>
+            <p class="access-credential">
+                <?php esc_html_e( 'Acceso:', 'ltms' ); ?>
+                <?php esc_html_e( 'te registraste con Google; inicia sesión con el botón «Continuar con Google».', 'ltms' ); ?>
+            </p>
+            <p class="access-steps">
+                <strong><?php esc_html_e( '1.', 'ltms' ); ?></strong>
+                <?php esc_html_e( 'Haz clic en el botón de abajo para ir a tu panel y completar tu registro.', 'ltms' ); ?><br>
+                <strong><?php esc_html_e( '2.', 'ltms' ); ?></strong>
+                <?php
+                $access_login_url = ! empty( $data['login_url'] ) ? $data['login_url'] : '';
+                printf(
+                    /* translators: %s: login URL */
+                    esc_html__( 'En tus próximos accesos, inicia sesión con «Continuar con Google» desde: %s', 'ltms' ),
+                    $access_login_url ? '<a href="' . esc_url( $access_login_url ) . '">' . esc_html( $access_login_url ) . '</a>' : esc_html__( 'página de inicio de sesión', 'ltms' )
+                );
+                ?>
+            </p>
+            <?php else : ?>
             <p class="access-credential">
                 <?php esc_html_e( 'Contraseña:', 'ltms' ); ?>
                 <?php esc_html_e( 'la que registraste en el formulario.', 'ltms' ); ?>
@@ -101,15 +140,24 @@ $country = $data['country'] ?? 'CO';
                 );
                 ?>
             </p>
+            <?php endif; ?>
         </div>
         <?php endif; ?>
 
         <div class="steps-grid">
+            <?php if ( $is_google_sso ) : ?>
+            <div class="step-card">
+                <span class="step-icon">✅</span>
+                <div class="step-title"><?php esc_html_e( 'Email Verificado', 'ltms' ); ?></div>
+                <div class="step-desc"><?php esc_html_e( 'Tu email ya fue verificado con Google. El botón de abajo te lleva a tu panel.', 'ltms' ); ?></div>
+            </div>
+            <?php else : ?>
             <div class="step-card">
                 <span class="step-icon">✅</span>
                 <div class="step-title"><?php esc_html_e( 'Verificar tu Email', 'ltms' ); ?></div>
                 <div class="step-desc"><?php esc_html_e( 'Con el botón de abajo. Sin verificar no podrás iniciar sesión.', 'ltms' ); ?></div>
             </div>
+            <?php endif; ?>
             <div class="step-card">
                 <span class="step-icon">📦</span>
                 <div class="step-title"><?php esc_html_e( 'Publicar Productos', 'ltms' ); ?></div>
@@ -149,10 +197,14 @@ $country = $data['country'] ?? 'CO';
         <?php endif; ?>
 
         <a href="<?php echo esc_url( $data['dashboard_url'] ?? '#' ); ?>" class="cta-primary">
-            ✅ <?php esc_html_e( 'Verificar mi email e ir a mi Panel', 'ltms' ); ?>
+            ✅ <?php echo $is_google_sso
+                ? esc_html__( 'Ir a mi Panel', 'ltms' )
+                : esc_html__( 'Verificar mi email e ir a mi Panel', 'ltms' ); ?>
         </a>
         <p style="text-align:center;font-size:12px;color:#9ca3af;margin:4px 0 24px;">
-            <?php esc_html_e( 'Al hacer clic en este botón, verificamos tu correo y te llevamos a tu panel de vendedor. El KYC y la configuración de pagos se completan dentro del panel, después de tu primer acceso.', 'ltms' ); ?>
+            <?php echo $is_google_sso
+                ? esc_html__( 'Al hacer clic en este botón te llevamos a tu panel de vendedor. Completa tu perfil (teléfono, documento y configuración de pagos) para empezar a publicar.', 'ltms' )
+                : esc_html__( 'Al hacer clic en este botón, verificamos tu correo y te llevamos a tu panel de vendedor. El KYC y la configuración de pagos se completan dentro del panel, después de tu primer acceso.', 'ltms' ); ?>
         </p>
 
     </div>
