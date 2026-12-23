@@ -138,6 +138,11 @@ class LTMS_Vendor_Invoicing_Generator {
      * @return array{success:bool, invoice_id?:string, invoice_number?:string, error?:string}
      */
     public static function generate_siigo_invoice( int $vendor_id, \WC_Order $order, array $creds ): array {
+        // BACKLOG-SIIGO-MX FIX: el país del vendor decide el Siigo (host/API MX vs CO).
+        if ( 'MX' === self::vendor_country( $vendor_id ) ) {
+            return self::generate_siigo_mx_invoice( $vendor_id, $order, $creds );
+        }
+
         // 1. Autenticar y obtener JWT.
         $token = self::siigo_authenticate( $creds['username'], $creds['key'] );
         if ( empty( $token ) ) {
@@ -228,7 +233,96 @@ class LTMS_Vendor_Invoicing_Generator {
         ];
     }
 
+    /**
+     * BACKLOG-SIIGO-MX FIX: emisión de factura con Siigo México.
+     *
+     * Sigue la documentación oficial MX: auth en api.siigo.mx/auth, header
+     * SiigoAPI-Application-Id, cliente con person_type Moral/Physical y RFC,
+     * factura con use CFDI + payment{method,conditions} y sin items.taxes
+     * (los impuestos los aplica Siigo desde la configuración del producto).
+     *
+     * @param int       $vendor_id ID del vendedor.
+     * @param \WC_Order $order     Pedido WooCommerce.
+     * @param array     $creds     Credenciales {username, key}.
+     * @return array{success:bool, invoice_id?:string, invoice_number?:string, error?:string}
+     */
+    private static function generate_siigo_mx_invoice( int $vendor_id, \WC_Order $order, array $creds ): array {
+        $buyer = self::build_buyer_payload( $order, 'MX' );
+        try {
+            $items = self::build_vendor_items_siigo( $vendor_id, $order, 'MX' );
+            if ( empty( $items ) ) {
+                return [ 'success' => false, 'error' => __( 'No se encontraron items del vendedor en el pedido.', 'ltms' ) ];
+            }
+            $settings = self::siigo_mx_settings( $buyer );
+        } catch ( \Throwable $e ) {
+            return [ 'success' => false, 'error' => $e->getMessage() ];
+        }
+
+        $token = self::siigo_authenticate(
+            (string) ( $creds['username'] ?? '' ),
+            (string) ( $creds['key'] ?? '' ),
+            'MX'
+        );
+        if ( empty( $token ) ) {
+            return [ 'success' => false, 'error' => __( 'No se pudo autenticar con Siigo MX.', 'ltms' ) ];
+        }
+
+        $customer = self::siigo_mx_ensure_customer( $vendor_id, $token, $buyer, $settings );
+        if ( ! $customer['ok'] ) {
+            return [
+                'success' => false,
+                'error'   => $customer['error'] !== ''
+                    ? $customer['error']
+                    : __( 'No se pudo crear el cliente en Siigo MX.', 'ltms' ),
+            ];
+        }
+
+        $vendor_total = self::calculate_siigo_mx_vendor_total( $vendor_id, $order );
+        $payload      = self::build_siigo_mx_invoice_payload( $vendor_id, $order, $buyer, $items, $settings, $vendor_total );
+        $headers      = self::siigo_mx_headers( $token, (string) $settings['application_id'] );
+        $headers['Idempotency-Key'] = self::invoice_idempotency_key( $vendor_id, $order );
+
+        // BACKLOG-SIIGO-MX FIX: sslverify explícito. Invariante INTEGRATIONS-AUDIT P1
+        // (C18/C32/C33 regla #3): la petición lleva datos fiscales del comprador y del
+        // vendor; un MITM podía leerlos o inyectar una respuesta de factura falsa.
+        $response = wp_remote_post( 'https://api.siigo.mx/v1/invoices', [
+            'headers'   => $headers,
+            'body'      => wp_json_encode( $payload ),
+            'timeout'   => 60,
+            'sslverify' => ! ( defined( 'LTMS_DISABLE_SSL_VERIFY' ) && LTMS_DISABLE_SSL_VERIFY ),
+        ] );
+
+        if ( is_wp_error( $response ) ) {
+            return [ 'success' => false, 'error' => $response->get_error_message() ];
+        }
+
+        $code = (int) wp_remote_retrieve_response_code( $response );
+        $body = self::decode_response_body( $response );
+
+        if ( ! in_array( $code, [ 200, 201 ], true ) || empty( $body['id'] ) ) {
+            return [ 'success' => false, 'error' => self::extract_siigo_mx_error( $body, $code ) ];
+        }
+
+        return [
+            'success'        => true,
+            'invoice_id'     => (string) $body['id'],
+            'invoice_number' => (string) ( $body['number'] ?? $body['id'] ),
+        ];
+    }
+
     // ── HELPERS ──────────────────────────────────────────────────────────
+
+    /**
+     * BACKLOG-SIIGO-MX FIX: país de facturación del vendor (meta ltms_country,
+     * fallback país de operación). Determina host/API Siigo (CO vs MX).
+     */
+    public static function vendor_country( int $vendor_id ): string {
+        $country = strtoupper( trim( (string) get_user_meta( $vendor_id, 'ltms_country', true ) ) );
+        if ( ! in_array( $country, [ 'CO', 'MX' ], true ) ) {
+            $country = strtoupper( trim( (string) LTMS_Core_Config::get_country() ) );
+        }
+        return in_array( $country, [ 'CO', 'MX' ], true ) ? $country : 'CO';
+    }
 
     private static function invoice_idempotency_key( int $vendor_id, \WC_Order $order ): string {
         return 'ltms_vendor_invoice_' . (int) $order->get_id() . '_' . $vendor_id;
@@ -289,8 +383,10 @@ class LTMS_Vendor_Invoicing_Generator {
      * VENDOR-INV-E2E-006 (P1) FIX: construye receptor country-aware sin
      * reutilizar PII del comprador en facturas genéricas.
      */
-    private static function build_buyer_payload( \WC_Order $order ): array {
-        $country       = self::order_country( $order );
+    private static function build_buyer_payload( \WC_Order $order, string $country_override = '' ): array {
+        $country       = in_array( $country_override, [ 'CO', 'MX' ], true )
+            ? $country_override
+            : self::order_country( $order );
         $needs_invoice = $order->get_meta( '_ltms_buyer_needs_invoice' ) === '1';
         $tax_id        = trim( (string) $order->get_meta( '_ltms_buyer_tax_id' ) );
         $company       = trim( (string) $order->get_meta( '_ltms_buyer_company_name' ) );
@@ -477,9 +573,12 @@ class LTMS_Vendor_Invoicing_Generator {
     /**
      * VENDOR-INV-E2E-004/005 (P1) FIX: Taxes resueltos por tipo de producto
      * y precio unitario desde el total pagado; sin 11856 hardcodeado.
+     * BACKLOG-SIIGO-MX FIX: la factura MX no recibe items.taxes (los impuestos
+     * se configuran en Siigo Nube por producto).
      */
-    private static function build_vendor_items_siigo( int $vendor_id, \WC_Order $order ): array {
+    private static function build_vendor_items_siigo( int $vendor_id, \WC_Order $order, string $country = 'CO' ): array {
         $items = [];
+        $is_mx = 'MX' === $country;
         foreach ( $order->get_items() as $item ) {
             if ( ! self::is_vendor_item( $vendor_id, $item ) ) {
                 continue;
@@ -487,18 +586,20 @@ class LTMS_Vendor_Invoicing_Generator {
             $product      = method_exists( $item, 'get_product' ) ? $item->get_product() : null;
             $pid          = (int) $item->get_product_id();
             $product_type = (string) get_post_meta( $pid, '_ltms_product_type', true );
-            $taxes        = class_exists( 'LTMS_Api_Siigo' )
-                ? LTMS_Api_Siigo::resolve_item_tax_ids( $product_type )
-                : [ [ 'id' => (int) LTMS_Core_Config::get( 'ltms_siigo_tax_id', 29 ) ] ];
             $qty          = max( 1, (int) $item->get_quantity() );
-            $items[]      = [
+            $item_payload = [
                 'code'        => $product && method_exists( $product, 'get_sku' ) && $product->get_sku() ? $product->get_sku() : 'LTMS-PROD-' . $pid,
                 'description' => substr( sanitize_text_field( $item->get_name() ), 0, 80 ),
                 'quantity'    => $qty,
                 'price'       => round( (float) $item->get_total() / $qty, 2 ),
                 'discount'    => 0,
-                'taxes'       => $taxes,
             ];
+            if ( ! $is_mx ) {
+                $item_payload['taxes'] = class_exists( 'LTMS_Api_Siigo' )
+                    ? LTMS_Api_Siigo::resolve_item_tax_ids( $product_type )
+                    : [ [ 'id' => (int) LTMS_Core_Config::get( 'ltms_siigo_tax_id', 29 ) ] ];
+            }
+            $items[] = $item_payload;
         }
         return $items;
     }
@@ -506,6 +607,28 @@ class LTMS_Vendor_Invoicing_Generator {
     /**
      * VENDOR-INV-E2E-005 (P1) FIX: el total del payment coincide con la suma
      * de price*quantity + impuestos DECLARADOS en los items emitidos.
+     * BACKLOG-SIIGO-MX FIX: la factura MX no declara impuestos por ítem; el
+     * valor de pago se calcula con la tasa MX (general/frontera/exentos).
+     */
+    private static function calculate_siigo_mx_vendor_total( int $vendor_id, \WC_Order $order ): float {
+        $total = 0.0;
+        foreach ( $order->get_items() as $item ) {
+            if ( ! self::is_vendor_item( $vendor_id, $item ) ) {
+                continue;
+            }
+            $qty          = max( 1, (int) $item->get_quantity() );
+            $price        = round( (float) $item->get_total() / $qty, 2 );
+            $base         = round( $qty * $price, 2 );
+            $product_type = (string) get_post_meta( (int) $item->get_product_id(), '_ltms_product_type', true );
+            $iva          = round( $base * self::resolve_siigo_tax_rate( $product_type, 'MX', $vendor_id ), 2 );
+            $total       += round( $base + $iva, 2 );
+        }
+        return round( $total, 2 );
+    }
+
+    /**
+     * VENDOR-INV-E2E-005 (P1) FIX: total CO desde items + impuestos declarados.
+     * MX usa calculate_siigo_mx_vendor_total() porque no envía items.taxes.
      */
     private static function calculate_siigo_vendor_total( int $vendor_id, \WC_Order $order ): float {
         $total = 0.0;
@@ -521,8 +644,21 @@ class LTMS_Vendor_Invoicing_Generator {
         return round( $total, 2 );
     }
 
-    private static function resolve_siigo_tax_rate( string $product_type ): float {
+    private static function resolve_siigo_tax_rate( string $product_type, string $country = 'CO', int $vendor_id = 0 ): float {
         $type = sanitize_key( $product_type );
+        if ( 'MX' === $country ) {
+            if ( in_array( $type, [ 'basic_food', 'medicine', 'baby_food', 'tortillas', 'masa', 'tamales' ], true ) ) {
+                return 0.0;
+            }
+            $is_border = in_array(
+                strtolower( (string) get_user_meta( $vendor_id, 'ltms_is_border_north_zone', true ) ),
+                [ '1', 'yes', 'true', 'on' ],
+                true
+            );
+            return $is_border
+                ? (float) LTMS_Core_Config::get( 'ltms_mx_iva_frontera', 0.08 )
+                : (float) LTMS_Core_Config::get( 'ltms_mx_iva_general', 0.16 );
+        }
         if ( in_array( $type, [ 'basic_food', 'medicine', 'health_service', 'education', 'agricultural_basic' ], true ) ) {
             return 0.0;
         }
@@ -674,19 +810,32 @@ class LTMS_Vendor_Invoicing_Generator {
         return null;
     }
 
-    private static function siigo_authenticate( string $username, string $key ): string {
-        $cache_key = 'ltms_vendor_siigo_token_' . md5( $username );
+    private static function siigo_authenticate( string $username, string $key, string $country = 'CO' ): string {
+        $is_mx     = 'MX' === $country;
+        $cache_key = ( $is_mx ? 'ltms_vendor_siigo_mx_token_' : 'ltms_vendor_siigo_token_' ) . md5( $username );
         $cached = get_transient( $cache_key );
         if ( is_string( $cached ) && $cached !== '' ) {
             return $cached;
         }
-        // CICLO33-P1-SSL-SIIGO-AUTH FIX: sslverify explicito. Invariante INTEGRATIONS-AUDIT P1
-        // (establecida C18, extendida C32 Leccion 32.1 regla #3). Patron canonico con override.
-        $response = wp_remote_post( 'https://api.siigo.com/auth/token-b2b/v1', [
-            'headers' => [
+        if ( $is_mx ) {
+            // BACKLOG-SIIGO-MX FIX: auth oficial MX (POST /auth + SiigoAPI-Application-Id).
+            $url = 'https://api.siigo.mx/auth';
+            $headers = [
+                'Content-Type'            => 'application/json',
+                'Accept'                  => 'application/json',
+                'SiigoAPI-Application-Id' => self::siigo_mx_application_id(),
+            ];
+        } else {
+            $url = 'https://api.siigo.com/auth/token-b2b/v1';
+            $headers = [
                 'Content-Type' => 'application/json',
                 'Partner-Id'   => 'ltms',
-            ],
+            ];
+        }
+        // CICLO33-P1-SSL-SIIGO-AUTH FIX: sslverify explicito. Invariante INTEGRATIONS-AUDIT P1
+        // (establecida C18, extendida C32 Leccion 32.1 regla #3). Patron canonico con override.
+        $response = wp_remote_post( $url, [
+            'headers' => $headers,
             'body' => wp_json_encode( [
                 'username'   => $username,
                 'access_key' => $key,
@@ -694,7 +843,8 @@ class LTMS_Vendor_Invoicing_Generator {
             'timeout'   => 30,
             'sslverify' => ! ( defined( 'LTMS_DISABLE_SSL_VERIFY' ) && LTMS_DISABLE_SSL_VERIFY ),
         ] );
-        if ( is_wp_error( $response ) || 200 !== (int) wp_remote_retrieve_response_code( $response ) ) {
+        $accepted_codes = $is_mx ? [ 200, 201 ] : [ 200 ];
+        if ( is_wp_error( $response ) || ! in_array( (int) wp_remote_retrieve_response_code( $response ), $accepted_codes, true ) ) {
             return '';
         }
         $body  = self::decode_response_body( $response );
@@ -704,6 +854,288 @@ class LTMS_Vendor_Invoicing_Generator {
             set_transient( $cache_key, $token, $ttl );
         }
         return $token;
+    }
+
+    /**
+     * BACKLOG-SIIGO-MX FIX: valida y resuelve la configuración obligatoria de
+     * facturación MX. Falla explícitamente (sin llamar a la API) si falta algo.
+     *
+     * @param array $buyer Buyer payload del pedido.
+     * @return array<string, mixed>
+     * @throws \RuntimeException Si falta o es inválida una configuración.
+     */
+    private static function siigo_mx_settings( array $buyer ): array {
+        $application_id = trim( (string) LTMS_Core_Config::get( 'ltms_siigo_mx_application_id', 'ltms' ) );
+        if ( '' === $application_id ) {
+            $application_id = 'ltms';
+        }
+        if ( ! preg_match( '/^[A-Za-z0-9]{3,100}$/', $application_id ) ) {
+            throw new \RuntimeException( 'Siigo MX: Application ID inválido (ltms_siigo_mx_application_id debe ser alfanumérico de 3 a 100 caracteres, sin espacios).' );
+        }
+        $document_id = (int) LTMS_Core_Config::get( 'ltms_siigo_mx_document_id', 0 );
+        if ( $document_id <= 0 ) {
+            throw new \RuntimeException( 'Siigo MX: falta configurar el ID del documento de factura (ltms_siigo_mx_document_id).' );
+        }
+        $seller_id = (int) LTMS_Core_Config::get( 'ltms_siigo_mx_seller_id', 0 );
+        if ( $seller_id <= 0 ) {
+            throw new \RuntimeException( 'Siigo MX: falta configurar el ID del vendedor (ltms_siigo_mx_seller_id).' );
+        }
+        $rfc        = strtoupper( trim( (string) ( $buyer['identification'] ?? '' ) ) );
+        $is_generic = in_array( $rfc, [ 'XAXX010101000', 'XEXX010101000' ], true );
+        $cfdi_use   = strtoupper( trim( (string) ( $buyer['cfdi_usage'] ?? '' ) ) );
+        if ( $is_generic ) {
+            // SAT: público en general / extranjero genérico exige S01 + régimen 616.
+            $cfdi_use = 'S01';
+        } else {
+            if ( '' === $cfdi_use ) {
+                $cfdi_use = strtoupper( trim( (string) LTMS_Core_Config::get( 'ltms_siigo_mx_cfdi_use', '' ) ) );
+            }
+            if ( ! preg_match( '/^[A-Z][A-Z0-9]{1,3}$/', $cfdi_use ) ) {
+                throw new \RuntimeException( 'Siigo MX: falta un uso de CFDI válido (captúralo en el checkout o configura ltms_siigo_mx_cfdi_use).' );
+            }
+        }
+        $payment_method = strtoupper( trim( (string) LTMS_Core_Config::get( 'ltms_siigo_mx_payment_method', 'PUE' ) ) );
+        if ( '' === $payment_method ) {
+            $payment_method = 'PUE';
+        }
+        if ( ! in_array( $payment_method, [ 'PUE', 'PPD' ], true ) ) {
+            throw new \RuntimeException( 'Siigo MX: método de pago inválido (ltms_siigo_mx_payment_method debe ser PUE o PPD).' );
+        }
+        $payment_condition_id = (int) LTMS_Core_Config::get( 'ltms_siigo_mx_payment_condition_id', 0 );
+        if ( $payment_condition_id <= 0 ) {
+            throw new \RuntimeException( 'Siigo MX: falta configurar la condición de pago (ltms_siigo_mx_payment_condition_id).' );
+        }
+        $term_days = (int) LTMS_Core_Config::get( 'ltms_siigo_mx_payment_term_days', 0 );
+        $term_days = max( 0, min( 365, $term_days ) );
+        if ( $is_generic ) {
+            $fiscal_regime = '616';
+        } else {
+            $fiscal_regime = trim( (string) ( $buyer['tax_regime'] ?? '' ) );
+            if ( '' === $fiscal_regime ) {
+                $fiscal_regime = trim( (string) LTMS_Core_Config::get( 'ltms_siigo_mx_fiscal_regime', '616' ) );
+            }
+            if ( '' === $fiscal_regime ) {
+                $fiscal_regime = '616';
+            }
+            if ( ! preg_match( '/^\d{3}$/', $fiscal_regime ) ) {
+                throw new \RuntimeException( 'Siigo MX: régimen fiscal inválido (ltms_siigo_mx_fiscal_regime debe ser un código SAT de 3 dígitos).' );
+            }
+        }
+        return [
+            'application_id'       => $application_id,
+            'document_id'          => $document_id,
+            'seller_id'            => $seller_id,
+            'cfdi_use'             => $cfdi_use,
+            'payment_method'       => $payment_method,
+            'payment_condition_id' => $payment_condition_id,
+            'payment_term_days'    => $term_days,
+            'fiscal_regime'        => $fiscal_regime,
+        ];
+    }
+
+    private static function siigo_mx_application_id(): string {
+        $application_id = trim( (string) LTMS_Core_Config::get( 'ltms_siigo_mx_application_id', 'ltms' ) );
+        return '' === $application_id ? 'ltms' : $application_id;
+    }
+
+    private static function siigo_mx_headers( string $token, string $application_id = '' ): array {
+        if ( '' === $application_id ) {
+            $application_id = self::siigo_mx_application_id();
+        }
+        return [
+            'Authorization'           => 'Bearer ' . $token,
+            'Content-Type'            => 'application/json',
+            'Accept'                  => 'application/json',
+            'SiigoAPI-Application-Id' => $application_id,
+        ];
+    }
+
+    private static function truncate_mx_field( string $value, int $limit ): string {
+        $value = trim( $value );
+        return function_exists( 'mb_substr' ) ? mb_substr( $value, 0, $limit, 'UTF-8' ) : substr( $value, 0, $limit );
+    }
+
+    /**
+     * BACKLOG-SIIGO-MX FIX: payload canónico de cliente Siigo MX (person_type
+     * Moral/Physical, RFC, régimen, address con postal_code; contacts/phones
+     * son objetos singulares, no arrays como en CO).
+     */
+    private static function build_siigo_mx_customer_payload( array $buyer, array $settings = [] ): array {
+        $rfc         = strtoupper( trim( (string) ( $buyer['identification'] ?? '' ) ) );
+        $name        = trim( (string) ( $buyer['name'] ?? '' ) );
+        $person_type = 12 === strlen( $rfc ) ? 'Moral' : 'Physical';
+        $fiscal_regime = (string) ( $settings['fiscal_regime'] ?? '' );
+        if ( '' === $fiscal_regime ) {
+            $fiscal_regime = trim( (string) ( $buyer['tax_regime'] ?? '' ) );
+        }
+        if ( '' === $fiscal_regime ) {
+            $fiscal_regime = '616';
+        }
+
+        if ( 'Physical' === $person_type ) {
+            $name_parts = preg_split( '/\s+/', $name, 2 );
+            $name_value = [ self::truncate_mx_field( (string) ( $name_parts[0] ?? $name ), 100 ) ];
+            if ( ! empty( $name_parts[1] ) ) {
+                $name_value[] = self::truncate_mx_field( (string) $name_parts[1], 100 );
+            }
+        } else {
+            $name_value = [ self::truncate_mx_field( $name, 100 ) ];
+        }
+
+        $address_text = trim( (string) ( $buyer['address'] ?? '' ) );
+        if ( '' === $address_text ) {
+            $address_text = 'Domicilio no especificado';
+        }
+        $address = [ 'address' => self::truncate_mx_field( $address_text, 256 ) ];
+        $postal  = trim( (string) ( $buyer['fiscal_cp'] ?? '' ) );
+        if ( preg_match( '/^\d{5}$/', $postal ) ) {
+            $address['postal_code'] = $postal;
+        }
+
+        $payload = [
+            'type'          => 'Customer',
+            'person_type'   => $person_type,
+            'rfc_id'        => $rfc,
+            'name'          => $name_value,
+            'branch_office' => 0,
+            'fiscal_regime' => $fiscal_regime,
+            'active'        => true,
+            'address'       => $address,
+        ];
+
+        $phone_digits = preg_replace( '/\D/', '', (string) ( $buyer['phone'] ?? '' ) );
+        $phone_number = substr( $phone_digits, -10 );
+        $has_phone    = strlen( $phone_number ) >= 7;
+        if ( $has_phone ) {
+            $payload['phones'] = [ 'number' => $phone_number ];
+        }
+        $email = trim( (string) ( $buyer['email'] ?? '' ) );
+        if ( '' !== $email || $has_phone ) {
+            $contact = [ 'first_name' => self::truncate_mx_field( $name !== '' ? $name : $rfc, 50 ) ];
+            if ( '' !== $email ) {
+                $contact['email'] = self::truncate_mx_field( $email, 100 );
+            }
+            if ( $has_phone ) {
+                $contact['phone'] = [ 'number' => $phone_number ];
+            }
+            $payload['contacts'] = $contact;
+        }
+        return $payload;
+    }
+
+    private static function siigo_mx_error_code( array $body ): string {
+        $errors = $body['Errors'] ?? $body['errors'] ?? [];
+        if ( is_array( $errors ) && isset( $errors[0] ) && is_array( $errors[0] ) ) {
+            return strtolower( (string) ( $errors[0]['Code'] ?? $errors[0]['code'] ?? '' ) );
+        }
+        return '';
+    }
+
+    private static function extract_siigo_mx_error( array $body, int $code ): string {
+        $msg    = __( 'HTTP ', 'ltms' ) . $code;
+        $errors = $body['Errors'] ?? $body['errors'] ?? null;
+        if ( is_array( $errors ) && ! empty( $errors ) ) {
+            $details = [];
+            foreach ( $errors as $err ) {
+                if ( is_array( $err ) ) {
+                    $err_code = (string) ( $err['Code'] ?? $err['code'] ?? '' );
+                    $err_msg  = (string) ( $err['Message'] ?? $err['message'] ?? '' );
+                    $err_det  = (string) ( $err['Detail'] ?? $err['detail'] ?? '' );
+                    $text     = '' !== $err_msg ? $err_msg : $err_det;
+                    if ( '' !== $err_code && '' !== $text ) {
+                        $text = $err_code . ': ' . $text;
+                    } elseif ( '' === $text ) {
+                        $text = $err_code;
+                    }
+                    if ( '' !== $text ) {
+                        $details[] = $text;
+                    }
+                } elseif ( is_scalar( $err ) ) {
+                    $details[] = (string) $err;
+                }
+            }
+            if ( ! empty( $details ) ) {
+                return $msg . ' — ' . implode( '; ', $details );
+            }
+        }
+        foreach ( [ 'Message', 'message', 'error' ] as $key ) {
+            if ( isset( $body[ $key ] ) && is_scalar( $body[ $key ] ) && (string) $body[ $key ] !== '' ) {
+                return (string) $body[ $key ];
+            }
+        }
+        return $msg;
+    }
+
+    /**
+     * BACKLOG-SIIGO-MX FIX: asegura el cliente en Siigo MX. La factura solo
+     * referencia customer.rfc_id; un already_exists significa que el RFC ya
+     * existe en Siigo Nube y permite continuar con la factura.
+     *
+     * @return array{ok:bool,error:string}
+     */
+    private static function siigo_mx_ensure_customer( int $vendor_id, string $token, array $buyer, array $settings ): array {
+        $headers = self::siigo_mx_headers( $token, (string) $settings['application_id'] );
+        $headers['Idempotency-Key'] = 'ltms_vendor_customer_mx_' . $vendor_id . '_' . md5( (string) $buyer['identification'] );
+        // BACKLOG-SIIGO-MX FIX: sslverify explícito. Invariante INTEGRATIONS-AUDIT P1.
+        $response = wp_remote_post( 'https://api.siigo.mx/v1/customers', [
+            'headers'   => $headers,
+            'body'      => wp_json_encode( self::build_siigo_mx_customer_payload( $buyer, $settings ) ),
+            'timeout'   => 30,
+            'sslverify' => ! ( defined( 'LTMS_DISABLE_SSL_VERIFY' ) && LTMS_DISABLE_SSL_VERIFY ),
+        ] );
+        if ( is_wp_error( $response ) ) {
+            return [ 'ok' => false, 'error' => $response->get_error_message() ];
+        }
+        $code = (int) wp_remote_retrieve_response_code( $response );
+        $body = self::decode_response_body( $response );
+        if ( in_array( $code, [ 200, 201 ], true ) ) {
+            return [ 'ok' => true, 'error' => '' ];
+        }
+        $err_code = self::siigo_mx_error_code( $body );
+        $err_msg  = self::extract_siigo_mx_error( $body, $code );
+        if ( in_array( $code, [ 400, 409, 422 ], true ) ) {
+            $haystack = strtolower( $err_code . ' ' . $err_msg );
+            if ( 'already_exists' === $err_code
+                || str_contains( $haystack, 'already_exists' )
+                || str_contains( $haystack, 'already exists' )
+                || str_contains( $haystack, 'ya existe' ) ) {
+                return [ 'ok' => true, 'error' => '' ];
+            }
+        }
+        return [ 'ok' => false, 'error' => $err_msg ];
+    }
+
+    /**
+     * BACKLOG-SIIGO-MX FIX: payload de factura MX según docs oficiales.
+     */
+    private static function build_siigo_mx_invoice_payload( int $vendor_id, \WC_Order $order, array $buyer, array $items, array $settings, float $vendor_total ): array {
+        $term_days = 'PPD' === $settings['payment_method'] ? (int) $settings['payment_term_days'] : 0;
+        $due_date  = gmdate( 'Y-m-d', strtotime( '+' . $term_days . ' days' ) );
+        return [
+            'document'     => [ 'id' => (int) $settings['document_id'] ],
+            'customer'     => [
+                'rfc_id'        => (string) $buyer['identification'],
+                'branch_office' => 0,
+            ],
+            'seller'       => (int) $settings['seller_id'],
+            'observations' => sprintf(
+                'Pedido Lo Tengo #%s — Vendor #%d',
+                $order->get_order_number(),
+                $vendor_id
+            ),
+            'use'          => (string) $settings['cfdi_use'],
+            'items'        => $items,
+            'stamp'        => [ 'send' => true ],
+            'mail'         => [ 'send' => '' !== (string) ( $buyer['email'] ?? '' ) ],
+            'payment'      => [
+                'method'     => (string) $settings['payment_method'],
+                'conditions' => [
+                    'id'       => (int) $settings['payment_condition_id'],
+                    'value'    => $vendor_total,
+                    'due_date' => $due_date,
+                ],
+            ],
+        ];
     }
 
     private static function build_siigo_customer_payload( array $buyer ): array {

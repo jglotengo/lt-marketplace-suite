@@ -23,6 +23,15 @@ $fields = [
     'ltms_siigo_seller_id'           => [ 'label' => 'ID Vendedor Siigo',           'type' => 'text', 'desc' => 'ID del vendedor por defecto en Siigo' ],
     'ltms_siigo_payment_method_id'   => [ 'label' => 'ID Método de Pago Siigo',    'type' => 'text', 'default' => '5396' ],
     'ltms_siigo_tax_id'              => [ 'label' => 'ID Impuesto IVA Siigo',       'type' => 'text', 'default' => '29', 'desc' => 'ID del impuesto IVA en Siigo (por defecto 29 = IVA 19%)' ],
+    // BACKLOG-SIIGO-MX FIX: configuración de la API Siigo México (api.siigo.mx).
+    'ltms_siigo_mx_application_id'         => [ 'label' => 'Siigo MX — Application ID',       'type' => 'text', 'default' => 'ltms', 'desc' => 'Header SiigoAPI-Application-Id (3 a 100 caracteres alfanuméricos, sin espacios).' ],
+    'ltms_siigo_mx_document_id'            => [ 'label' => 'Siigo MX — ID Documento Factura', 'type' => 'text', 'default' => '', 'desc' => 'Obligatorio para vendedores de México: ID numérico del tipo de comprobante en Siigo Nube.' ],
+    'ltms_siigo_mx_seller_id'              => [ 'label' => 'Siigo MX — ID Vendedor',          'type' => 'text', 'default' => '', 'desc' => 'Obligatorio para vendedores de México: ID del vendedor en Siigo Nube.' ],
+    'ltms_siigo_mx_cfdi_use'               => [ 'label' => 'Siigo MX — Uso CFDI por defecto', 'type' => 'text', 'default' => '', 'desc' => 'Uso CFDI por defecto para compradores que piden factura sin uso capturado (ej: G03). El público en general siempre usa S01.' ],
+    'ltms_siigo_mx_payment_method'         => [ 'label' => 'Siigo MX — Método de Pago',       'type' => 'text', 'default' => 'PUE', 'desc' => 'PUE (una exhibición) o PPD (diferido).' ],
+    'ltms_siigo_mx_payment_condition_id'   => [ 'label' => 'Siigo MX — ID Condición de Pago', 'type' => 'text', 'default' => '', 'desc' => 'Obligatorio para vendedores de México: ID de condición de pago activa en Siigo Nube (/payment-types).' ],
+    'ltms_siigo_mx_payment_term_days'      => [ 'label' => 'Siigo MX — Días de crédito PPD',  'type' => 'text', 'default' => '0', 'desc' => 'Días para payment.conditions.due_date cuando el método es PPD (0 = mismo día).' ],
+    'ltms_siigo_mx_fiscal_regime'          => [ 'label' => 'Siigo MX — Régimen Fiscal',       'type' => 'text', 'default' => '616', 'desc' => 'Régimen fiscal SAT por defecto (ej: 601 general de ley moral). El público en general siempre usa 616.' ],
     'ltms_siigo_webhook_token'       => [ 'label' => 'Token Webhook Siigo',         'type' => 'text', 'desc' => 'Token secreto para validar webhooks entrantes de Siigo' ],
     'ltms_siigo_auto_invoice'   => [ 'label' => 'Facturación Automática',      'type' => 'checkbox', 'desc' => 'Crear factura en Siigo al completarse un pedido' ],
     'ltms_siigo_sandbox'        => [ 'label' => 'Modo Sandbox Siigo',          'type' => 'checkbox', 'desc' => 'Usar API de pruebas de Siigo' ],
@@ -67,4 +76,9 @@ $fields = [
     </tr>
     <?php endforeach; ?>
     </tbody></table>
+    <?php // BACKLOG-SIIGO-MX FIX: factura MX no acepta items.taxes; impuestos viven en Siigo Nube. ?>
+    <div class="notice notice-warning inline" style="margin:8px 0;"><p>
+        <strong>Siigo México:</strong> los productos deben existir en Siigo Nube con el mismo código (SKU) y tener su IVA configurado allí;
+        la API de facturación MX no recibe impuestos por ítem. El país del vendedor (<code>ltms_country</code>) decide si se usa Siigo CO o Siigo MX.
+    </p></div>
 </div>

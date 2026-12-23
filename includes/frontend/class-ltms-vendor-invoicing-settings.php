@@ -137,7 +137,22 @@ class LTMS_Vendor_Invoicing_Settings {
     private static function clear_siigo_token_cache( string $username ): void {
         if ( $username !== '' ) {
             delete_transient( 'ltms_vendor_siigo_token_' . md5( $username ) );
+            // BACKLOG-SIIGO-MX FIX: el token MX usa una clave separada del CO.
+            delete_transient( 'ltms_vendor_siigo_mx_token_' . md5( $username ) );
         }
+    }
+
+    /**
+     * BACKLOG-SIIGO-MX FIX: país del vendor para elegir el auth de Siigo (CO/MX).
+     */
+    private static function get_vendor_country( int $vendor_id ): string {
+        $country = strtoupper( trim( (string) get_user_meta( $vendor_id, 'ltms_country', true ) ) );
+        if ( ! in_array( $country, [ 'CO', 'MX' ], true ) ) {
+            $country = class_exists( 'LTMS_Core_Config' )
+                ? strtoupper( trim( (string) LTMS_Core_Config::get_country() ) )
+                : 'CO';
+        }
+        return in_array( $country, [ 'CO', 'MX' ], true ) ? $country : 'CO';
     }
 
     /**
@@ -248,7 +263,8 @@ class LTMS_Vendor_Invoicing_Settings {
         if ( $provider === 'alegra' ) {
             $result = self::test_alegra( $creds['email'], $creds['token'] );
         } else {
-            $result = self::test_siigo( $creds['username'], $creds['key'] );
+            // BACKLOG-SIIGO-MX FIX: probar el auth del país real del vendor.
+            $result = self::test_siigo( $creds['username'], $creds['key'], self::get_vendor_country( $vendor_id ) );
         }
 
         if ( $result['success'] ) {
@@ -415,17 +431,36 @@ class LTMS_Vendor_Invoicing_Settings {
     }
 
     /**
-     * Prueba conexión con Siigo (POST /auth/token-b2b/v1).
+     * Prueba conexión con Siigo (CO: /auth/token-b2b/v1, MX: /auth).
      */
-    private static function test_siigo( string $username, string $key ): array {
+    private static function test_siigo( string $username, string $key, string $country = 'CO' ): array {
+        $is_mx = 'MX' === $country;
+        if ( $is_mx ) {
+            $application_id = trim( (string) LTMS_Core_Config::get( 'ltms_siigo_mx_application_id', 'ltms' ) );
+            if ( '' === $application_id ) {
+                $application_id = 'ltms';
+            }
+            if ( ! preg_match( '/^[A-Za-z0-9]{3,100}$/', $application_id ) ) {
+                return [ 'success' => false, 'error' => __( 'Siigo MX: Application ID inválido (ltms_siigo_mx_application_id).', 'ltms' ) ];
+            }
+            $url     = 'https://api.siigo.mx/auth';
+            $headers = [
+                'Content-Type'            => 'application/json',
+                'Accept'                  => 'application/json',
+                'SiigoAPI-Application-Id' => $application_id,
+            ];
+        } else {
+            $url     = 'https://api.siigo.com/auth/token-b2b/v1';
+            $headers = [
+                'Content-Type' => 'application/json',
+                'Partner-Id'   => 'ltms',
+            ];
+        }
         // CICLO33-P1-SSL-SIIGO-TEST FIX: sslverify explicito. Invariante INTEGRATIONS-AUDIT P1
         // (establecida C18, extendida C32 Leccion 32.1 regla #3). Test de conexion envia access_key;
         // un MITM podia interceptar la key. Patron canonico con override.
-        $response = wp_remote_post( 'https://api.siigo.com/auth/token-b2b/v1', [
-            'headers' => [
-                'Content-Type' => 'application/json',
-                'Partner-Id'   => 'ltms',
-            ],
+        $response = wp_remote_post( $url, [
+            'headers' => $headers,
             'body' => wp_json_encode( [
                 'username'   => $username,
                 'access_key' => $key,
@@ -439,8 +474,18 @@ class LTMS_Vendor_Invoicing_Settings {
         }
         $code = (int) wp_remote_retrieve_response_code( $response );
         $body = self::decode_response_body( $response );
-        if ( $code !== 200 || empty( $body['access_token'] ) ) {
-            $msg = $body['message'] ?? $body['error'] ?? __( 'HTTP ', 'ltms' ) . $code;
+        $accepted_codes = $is_mx ? [ 200, 201 ] : [ 200 ];
+        if ( ! in_array( $code, $accepted_codes, true ) || empty( $body['access_token'] ) ) {
+            $msg = '';
+            if ( $is_mx && isset( $body['Errors'] ) && is_array( $body['Errors'] ) && isset( $body['Errors'][0] ) && is_array( $body['Errors'][0] ) ) {
+                $first = $body['Errors'][0];
+                $err_code = (string) ( $first['Code'] ?? '' );
+                $err_msg  = (string) ( $first['Message'] ?? $first['Detail'] ?? '' );
+                $msg      = '' !== $err_msg ? ( '' !== $err_code ? $err_code . ': ' . $err_msg : $err_msg ) : $err_code;
+            }
+            if ( '' === $msg ) {
+                $msg = $body['message'] ?? $body['Message'] ?? $body['error'] ?? __( 'HTTP ', 'ltms' ) . $code;
+            }
             return [ 'success' => false, 'error' => is_scalar( $msg ) ? (string) $msg : __( 'HTTP ', 'ltms' ) . $code ];
         }
         return [ 'success' => true, 'company' => 'Siigo' ];

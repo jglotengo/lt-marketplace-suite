@@ -4,6 +4,19 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-22 (BACKLOG-SIIGO-MX / BACKLOG-ALEGRA-MX)
+
+### Fixed — BACKLOG-SIIGO-MX (P2) y BACKLOG-ALEGRA-MX (P3): facturación de vendedores en México
+
+> Cierre de los dos pendientes de facturación electrónica fuera de Colombia: API Siigo México (`api.siigo.mx`) para vendedores con `ltms_country=MX` y tipo de identificación `RFC` en Alegra México.
+
+- **BACKLOG-SIIGO-MX (P2):** `generate_siigo_invoice()` usaba siempre Siigo Colombia (`api.siigo.com`, catálogo de impuestos CO, `id_type`/cédula y sin campos CFDI MX). Fix: despacho por `ltms_country` del vendor (fallback país de operación, default CO) a `generate_siigo_mx_invoice()`; auth `POST https://api.siigo.mx/auth` con `SiigoAPI-Application-Id` y caché de token MX separada (`ltms_vendor_siigo_mx_token_*`); parser de errores MX (`Errors[].Code/Message/Detail`).
+- **BACKLOG-SIIGO-MX (P2, cliente MX):** payload canónico `type=Customer`, `person_type` Moral (RFC 12) / Physical (RFC 13), `name` array, `rfc_id`, `fiscal_regime`, `address` con `postal_code` de 5 dígitos, `contacts`/`phones` como objetos singulares; sin `id_type`/`identification`/`fiscal_responsibilities` CO. `already_exists` en `POST /v1/customers` se acepta como RFC existente en Siigo Nube. Receptor genérico `XAXX010101000` fuerza `use=S01` y régimen `616` (SAT).
+- **BACKLOG-SIIGO-MX (P2, factura MX):** payload sin `items.taxes` (Siigo aplica impuestos según configuración del producto en Nube), con `document.id`, `customer{rfc_id, branch_office}`, `seller`, `observations`, `use`, `stamp.send`, `mail.send` según email del buyer y `payment{method, conditions{id, value, due_date}}`; `due_date` = hoy en PUE y + días de crédito en PPD. Total de pago MX calculado con tasa general 16% / frontera 8% / exentos de alimentos y medicamentos.
+- **BACKLOG-SIIGO-MX (P2, configuración):** 8 opciones nuevas `ltms_siigo_mx_*` en sección Siigo + defaults en activator (`application_id`, `document_id`, `seller_id`, `cfdi_use`, `payment_method`, `payment_condition_id`, `payment_term_days`, `fiscal_regime`); validación explícita antes de cualquier llamada HTTP; test de conexión Siigo MX/CO elige endpoint según país del vendor; limpieza de caché de tokens CO y MX al cambiar credenciales; notice de productos en Siigo Nube. `LTMS_Api_Siigo` (integración marketplace CO) no se modifica.
+- **BACKLOG-ALEGRA-MX (P3):** `LTMS_Api_Alegra::create_contact()` reemplazaba `identificationType='RFC'` por `'CC'` al no estar en la whitelist. Fix: se conserva `'RFC'` en la whitelist de tipos de identificación.
+- Tests: `VendorInvoicingE2EIntegrityTest` (17 tests / 218 assertions) + `AlegraApiTest` (10/10). Suite completa local: **6,153 tests / 15,177 assertions / 3 skipped — OK** (delta +6 tests / +108 assertions sobre baseline 6,147/15,069).
+
 ## [Unreleased] — 2026-12-22 (AUDIT-VENDOR-INVOICING-E2E)
 
 ### Fixed — AUDIT-VENDOR-INVOICING-E2E-2026-12-22: facturación electrónica de vendedores (Alegra / Siigo)

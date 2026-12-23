@@ -118,7 +118,8 @@ final class LTMS_Api_Alegra extends LTMS_Abstract_API_Client {
             $regime = 'SIMPLIFIED_REGIME';
         }
         $id_type = $contact_data['identificationType'] ?? 'CC';
-        if ( ! in_array( $id_type, [ 'CC', 'CE', 'NIT', 'TI', 'PP', 'PASSPORT' ], true ) ) {
+        // BACKLOG-ALEGRA-MX (P3) FIX: Alegra México identifica al contacto con RFC.
+        if ( ! in_array( $id_type, [ 'CC', 'CE', 'NIT', 'TI', 'PP', 'PASSPORT', 'RFC' ], true ) ) {
             $id_type = 'CC';
         }
 

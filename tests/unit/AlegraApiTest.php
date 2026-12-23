@@ -146,6 +146,39 @@ class AlegraApiTest extends TestCase
     }
 
     /** @test */
+    public function test_create_contact_preserves_rfc_identification_type_for_mexico(): void
+    {
+        $client = $this->make_client();
+        $captured = [];
+        Functions\stubs([
+            'is_wp_error' => false,
+            'wp_json_encode' => static fn( mixed $data ): string => json_encode( $data ),
+            'wp_remote_retrieve_response_code' => 201,
+            'wp_remote_retrieve_body' => static fn( array $response ): string => $response['body'],
+            'sanitize_email' => static fn( string $s ): string => $s,
+        ]);
+        Functions\when('wp_remote_request')->alias(
+            static function ( string $url, array $args ) use ( &$captured ): array {
+                $captured = [ $url, $args ];
+                return [ 'body' => json_encode( [ 'id' => 77, 'name' => 'Empresa MX', 'identification' => 'ABC123456789' ] ) ];
+            }
+        );
+
+        $client->create_contact([
+            'name' => 'Empresa MX',
+            'identification' => 'ABC123456789',
+            'identificationType' => 'RFC',
+            'kindOfPerson' => 'COMPANY',
+            'regime' => 'GENERAL_REGIME_OF_MORAL_PEOPLE_LAW',
+            'type' => [ 'client' ],
+        ]);
+
+        $payload = json_decode($captured[1]['body'], true);
+        $this->assertSame('RFC', $payload['identificationObject']['type']);
+        $this->assertSame('ABC123456789', $payload['identificationObject']['number']);
+    }
+
+    /** @test */
     public function test_credit_note_uses_supplied_refund_date_in_real_payload(): void
     {
         $client = $this->make_client();

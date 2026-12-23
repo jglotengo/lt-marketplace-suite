@@ -130,7 +130,7 @@ class VendorInvoicingE2EIntegrityTest extends LTMS_Unit_Test_Case {
         ] );
     }
 
-    private function stub_http(): void {
+    private function stub_http( array $user_meta = [] ): void {
         Functions\stubs( [
             'is_wp_error'                      => false,
             'wp_remote_retrieve_response_code' => static fn( array $r ): int => (int) ( $r['code'] ?? 200 ),
@@ -138,7 +138,40 @@ class VendorInvoicingE2EIntegrityTest extends LTMS_Unit_Test_Case {
             'get_transient'                    => false,
             'set_transient'                    => true,
             'delete_transient'                 => true,
+            'get_user_meta'                    => static fn( int $id, string $key, bool $single = false ) => $user_meta[ $key ] ?? '',
         ] );
+    }
+
+    private function configure_siigo_mx( array $overrides = [] ): void {
+        $defaults = [
+            'ltms_siigo_mx_application_id'       => 'LTMSTEST',
+            'ltms_siigo_mx_document_id'          => '12',
+            'ltms_siigo_mx_seller_id'            => '34',
+            'ltms_siigo_mx_cfdi_use'             => 'G03',
+            'ltms_siigo_mx_payment_method'       => 'PUE',
+            'ltms_siigo_mx_payment_condition_id' => '56',
+            'ltms_siigo_mx_payment_term_days'    => '0',
+            'ltms_siigo_mx_fiscal_regime'        => '616',
+            'ltms_mx_iva_general'                => '0.16',
+            'ltms_mx_iva_frontera'               => '0.08',
+        ];
+        foreach ( array_merge( $defaults, $overrides ) as $key => $value ) {
+            \LTMS_Core_Config::set( $key, $value );
+        }
+    }
+
+    private function make_mx_order( bool $with_invoice = true ): VendorInvoiceTestOrder {
+        $order                  = $this->make_order( $with_invoice );
+        $order->billing_country = 'MX';
+        if ( $with_invoice ) {
+            $order->order_meta['_ltms_buyer_tax_id']                = 'ABC123456789';
+            $order->order_meta['_ltms_buyer_company_name']          = 'Empresa MX S.A. de C.V.';
+            $order->order_meta['_ltms_buyer_cfdi_usage']            = 'G01';
+            $order->order_meta['_ltms_buyer_tax_regime']            = '601';
+            $order->order_meta['_ltms_buyer_fiscal_cp']             = '01000';
+            $order->order_meta['_ltms_buyer_is_gran_contribuyente'] = '0';
+        }
+        return $order;
     }
 
     public function test_authz_uses_vendor_role_and_not_edit_products(): void {
@@ -225,6 +258,9 @@ class VendorInvoicingE2EIntegrityTest extends LTMS_Unit_Test_Case {
         $this->assertSame( 'new-key-123', \LTMS_Core_Security::decrypt( $updates['ltms_vendor_siigo_key'] ) );
         $this->assertContains( 'ltms_vendor_siigo_token_' . md5( $old_user ), $transients );
         $this->assertContains( 'ltms_vendor_siigo_token_' . md5( 'new@siigo.test' ), $transients );
+        // BACKLOG-SIIGO-MX FIX: la limpieza de cache también invalida el token MX.
+        $this->assertContains( 'ltms_vendor_siigo_mx_token_' . md5( $old_user ), $transients );
+        $this->assertContains( 'ltms_vendor_siigo_mx_token_' . md5( 'new@siigo.test' ), $transients );
     }
 
     public function test_get_credentials_and_siigo_username_handle_corrupt_ciphertext(): void {
@@ -420,6 +456,301 @@ class VendorInvoicingE2EIntegrityTest extends LTMS_Unit_Test_Case {
         $order->order_items = [ new VendorInvoiceTestItem( 101, 'Medicamento', 1, 100.0, 100.0, 0.0 ) ];
         $items = $this->invoke_private( 'LTMS_Vendor_Invoicing_Generator', 'build_vendor_items_siigo', [ 7, $order ] );
         $this->assertSame( [], $items[0]['taxes'] );
+    }
+
+    public function test_siigo_mx_full_flow_authenticates_and_builds_mexico_payloads(): void {
+        $this->load_classes();
+        $this->configure_siigo_mx();
+        $this->stub_post_meta();
+        $this->stub_http( [
+            'ltms_country'              => 'MX',
+            'ltms_is_border_north_zone' => '',
+        ] );
+        $captured   = [ 'post' => [] ];
+        $transients = [];
+        Functions\when( 'get_transient' )->justReturn( false );
+        Functions\when( 'set_transient' )->alias( static function ( string $key, $value, int $ttl = 0 ) use ( &$transients ) {
+            $transients[] = [ 'key' => $key, 'value' => $value, 'ttl' => $ttl ];
+            return true;
+        } );
+        Functions\when( 'wp_remote_post' )->alias( static function ( string $url, array $args ) use ( &$captured ): array {
+            $captured['post'][] = [ $url, $args ];
+            if ( str_ends_with( $url, '/auth' ) ) {
+                return [ 'code' => 200, 'body' => '{"access_token":"mx-token","expires_in":86400}' ];
+            }
+            if ( str_ends_with( $url, '/customers' ) ) {
+                return [ 'code' => 201, 'body' => '{"id":"cust-mx"}' ];
+            }
+            return [ 'code' => 201, 'body' => '{"id":"inv-mx","number":"FX-1"}' ];
+        } );
+
+        $result = \LTMS_Vendor_Invoicing_Generator::generate_siigo_invoice(
+            7,
+            $this->make_mx_order(),
+            [ 'username' => 'vendor@siigo.test', 'key' => 'secret' ]
+        );
+        $this->assertTrue( $result['success'], $result['error'] ?? '' );
+        $this->assertSame( 'inv-mx', $result['invoice_id'] );
+        $this->assertSame( 'FX-1', $result['invoice_number'] );
+        $this->assertCount( 3, $captured['post'] );
+
+        [ $auth_url, $auth_args ] = $captured['post'][0];
+        $this->assertSame( 'https://api.siigo.mx/auth', $auth_url );
+        $this->assertSame( 'LTMSTEST', $auth_args['headers']['SiigoAPI-Application-Id'] );
+        $this->assertArrayNotHasKey( 'Authorization', $auth_args['headers'] );
+        $this->assertTrue( $auth_args['sslverify'] );
+        $this->assertSame(
+            [ 'username' => 'vendor@siigo.test', 'access_key' => 'secret' ],
+            json_decode( $auth_args['body'], true )
+        );
+        $this->assertSame( 'ltms_vendor_siigo_mx_token_' . md5( 'vendor@siigo.test' ), $transients[0]['key'] );
+        $this->assertSame( 86100, $transients[0]['ttl'] );
+
+        [ $customer_url, $customer_args ] = $captured['post'][1];
+        $this->assertSame( 'https://api.siigo.mx/v1/customers', $customer_url );
+        $this->assertSame( 'Bearer mx-token', $customer_args['headers']['Authorization'] );
+        $this->assertSame( 'LTMSTEST', $customer_args['headers']['SiigoAPI-Application-Id'] );
+        $this->assertStringStartsWith( 'ltms_vendor_customer_mx_7_', $customer_args['headers']['Idempotency-Key'] );
+        $customer = json_decode( $customer_args['body'], true );
+        $this->assertSame( 'Customer', $customer['type'] );
+        $this->assertSame( 'Moral', $customer['person_type'] );
+        $this->assertSame( 'ABC123456789', $customer['rfc_id'] );
+        $this->assertSame( [ 'Empresa MX S.A. de C.V.' ], $customer['name'] );
+        $this->assertSame( '601', $customer['fiscal_regime'] );
+        $this->assertSame( 0, $customer['branch_office'] );
+        $this->assertTrue( $customer['active'] );
+        $this->assertSame( 'Calle 1 # 2-3', $customer['address']['address'] );
+        $this->assertSame( '01000', $customer['address']['postal_code'] );
+        $this->assertFalse( array_is_list( $customer['address'] ) );
+        $this->assertSame( '3001234567', $customer['phones']['number'] );
+        $this->assertFalse( array_is_list( $customer['phones'] ) );
+        $this->assertSame( 'compras@empresa.test', $customer['contacts']['email'] );
+        $this->assertFalse( array_is_list( $customer['contacts'] ) );
+        $this->assertArrayNotHasKey( 'id_type', $customer );
+        $this->assertArrayNotHasKey( 'identification', $customer );
+        $this->assertArrayNotHasKey( 'fiscal_responsibilities', $customer );
+
+        [ $invoice_url, $invoice_args ] = $captured['post'][2];
+        $this->assertSame( 'https://api.siigo.mx/v1/invoices', $invoice_url );
+        $this->assertSame( 'ltms_vendor_invoice_9001_7', $invoice_args['headers']['Idempotency-Key'] );
+        $this->assertTrue( $invoice_args['sslverify'] );
+        $invoice = json_decode( $invoice_args['body'], true );
+        $this->assertSame( [ 'id' => 12 ], $invoice['document'] );
+        $this->assertSame( [ 'rfc_id' => 'ABC123456789', 'branch_office' => 0 ], $invoice['customer'] );
+        $this->assertSame( 34, $invoice['seller'] );
+        $this->assertSame( 'G01', $invoice['use'] );
+        $this->assertSame( [ 'send' => true ], $invoice['stamp'] );
+        $this->assertSame( [ 'send' => true ], $invoice['mail'] );
+        $this->assertCount( 1, $invoice['items'] );
+        $this->assertArrayNotHasKey( 'taxes', $invoice['items'][0] );
+        $this->assertSame( 750.0, (float) $invoice['items'][0]['price'] );
+        $this->assertSame( 0, $invoice['items'][0]['discount'] );
+        $this->assertSame( 'PUE', $invoice['payment']['method'] );
+        $this->assertSame( 56, $invoice['payment']['conditions']['id'] );
+        $this->assertSame( 1740.0, (float) $invoice['payment']['conditions']['value'] );
+        $this->assertSame( gmdate( 'Y-m-d' ), $invoice['payment']['conditions']['due_date'] );
+        $this->assertArrayNotHasKey( 'payments', $invoice );
+        $this->assertArrayNotHasKey( 'date', $invoice );
+        $this->assertArrayNotHasKey( 'number', $invoice );
+    }
+
+    public function test_siigo_mx_generic_buyer_and_existing_customer_are_supported(): void {
+        $this->load_classes();
+        $this->configure_siigo_mx( [
+            'ltms_siigo_mx_cfdi_use'      => 'G03',
+            'ltms_siigo_mx_fiscal_regime' => '601',
+        ] );
+        $this->stub_post_meta();
+        $this->stub_http( [ 'ltms_country' => 'MX' ] );
+        Functions\when( 'get_transient' )->justReturn( 'mx-token' );
+        $captured = [ 'post' => [] ];
+        Functions\when( 'wp_remote_post' )->alias( static function ( string $url, array $args ) use ( &$captured ): array {
+            $captured['post'][] = [ $url, $args ];
+            if ( str_ends_with( $url, '/customers' ) ) {
+                return [
+                    'code' => 400,
+                    'body' => '{"Status":400,"Errors":[{"Code":"already_exists","Message":"El registro ya existe"}]}',
+                ];
+            }
+            return [ 'code' => 201, 'body' => '{"id":"inv-mx-2"}' ];
+        } );
+
+        $result = \LTMS_Vendor_Invoicing_Generator::generate_siigo_invoice(
+            7,
+            $this->make_mx_order( false ),
+            [ 'username' => 'vendor@siigo.test', 'key' => 'secret' ]
+        );
+        $this->assertTrue( $result['success'], $result['error'] ?? '' );
+        $this->assertSame( 'inv-mx-2', $result['invoice_id'] );
+        $this->assertCount( 2, $captured['post'] );
+
+        [ $customer_url, $customer_args ] = $captured['post'][0];
+        $this->assertSame( 'https://api.siigo.mx/v1/customers', $customer_url );
+        $customer = json_decode( $customer_args['body'], true );
+        $this->assertSame( 'Physical', $customer['person_type'] );
+        $this->assertSame( 'XAXX010101000', $customer['rfc_id'] );
+        $this->assertSame( [ 'Público', 'en General' ], $customer['name'] );
+        $this->assertSame( '616', $customer['fiscal_regime'] );
+        $this->assertSame( 'Domicilio no especificado', $customer['address']['address'] );
+        $this->assertArrayNotHasKey( 'postal_code', $customer['address'] );
+        $this->assertArrayNotHasKey( 'contacts', $customer );
+        $this->assertArrayNotHasKey( 'phones', $customer );
+        $customer_json = $customer_args['body'];
+        $this->assertStringNotContainsString( 'compras@empresa.test', $customer_json );
+        $this->assertStringNotContainsString( '3001234567', $customer_json );
+        $this->assertStringNotContainsString( 'Calle 1', $customer_json );
+
+        [ $invoice_url, $invoice_args ] = $captured['post'][1];
+        $this->assertSame( 'https://api.siigo.mx/v1/invoices', $invoice_url );
+        $invoice = json_decode( $invoice_args['body'], true );
+        $this->assertSame( 'XAXX010101000', $invoice['customer']['rfc_id'] );
+        $this->assertSame( 'S01', $invoice['use'] );
+        $this->assertSame( [ 'send' => false ], $invoice['mail'] );
+        $this->assertSame( 1740.0, (float) $invoice['payment']['conditions']['value'] );
+    }
+
+    public function test_siigo_mx_settings_validate_explicitly_and_fail_before_http(): void {
+        $this->load_classes();
+        $this->stub_post_meta();
+        $buyer = [ 'cfdi_usage' => '', 'tax_regime' => '' ];
+        $cases = [
+            'application id inválido' => [ [ 'ltms_siigo_mx_application_id' => 'bad app' ], 'ltms_siigo_mx_application_id' ],
+            'documento faltante'      => [ [ 'ltms_siigo_mx_document_id' => '0' ], 'ltms_siigo_mx_document_id' ],
+            'vendedor faltante'       => [ [ 'ltms_siigo_mx_seller_id' => '0' ], 'ltms_siigo_mx_seller_id' ],
+            'uso CFDI faltante'       => [ [ 'ltms_siigo_mx_cfdi_use' => '' ], 'ltms_siigo_mx_cfdi_use' ],
+            'método inválido'         => [ [ 'ltms_siigo_mx_payment_method' => 'XYZ' ], 'ltms_siigo_mx_payment_method' ],
+            'condición faltante'      => [ [ 'ltms_siigo_mx_payment_condition_id' => '0' ], 'ltms_siigo_mx_payment_condition_id' ],
+            'régimen inválido'        => [ [ 'ltms_siigo_mx_fiscal_regime' => 'ABC' ], 'ltms_siigo_mx_fiscal_regime' ],
+        ];
+        foreach ( $cases as $label => [ $overrides, $needle ] ) {
+            $this->configure_siigo_mx( $overrides );
+            try {
+                $this->invoke_private( 'LTMS_Vendor_Invoicing_Generator', 'siigo_mx_settings', [ $buyer ] );
+                $this->fail( 'Se esperaba RuntimeException: ' . $label );
+            } catch ( \RuntimeException $e ) {
+                $this->assertStringContainsString( $needle, $e->getMessage(), $label );
+            }
+        }
+
+        $this->configure_siigo_mx( [
+            'ltms_siigo_mx_payment_method'    => 'PPD',
+            'ltms_siigo_mx_payment_term_days' => '30',
+        ] );
+        $settings = $this->invoke_private( 'LTMS_Vendor_Invoicing_Generator', 'siigo_mx_settings', [
+            [ 'cfdi_usage' => 'G01', 'tax_regime' => '601' ],
+        ] );
+        $this->assertSame( 'G01', $settings['cfdi_use'] );
+        $this->assertSame( '601', $settings['fiscal_regime'] );
+        $this->assertSame( 'PPD', $settings['payment_method'] );
+        $this->assertSame( 30, $settings['payment_term_days'] );
+
+        $this->configure_siigo_mx( [ 'ltms_siigo_mx_document_id' => '0' ] );
+        $this->stub_http( [ 'ltms_country' => 'MX' ] );
+        $calls = 0;
+        Functions\when( 'wp_remote_post' )->alias( static function () use ( &$calls ): array {
+            $calls++;
+            return [ 'code' => 200, 'body' => '{}' ];
+        } );
+        $result = \LTMS_Vendor_Invoicing_Generator::generate_siigo_invoice(
+            7,
+            $this->make_mx_order(),
+            [ 'username' => 'vendor@siigo.test', 'key' => 'secret' ]
+        );
+        $this->assertFalse( $result['success'] );
+        $this->assertStringContainsString( 'ltms_siigo_mx_document_id', $result['error'] );
+        $this->assertSame( 0, $calls );
+    }
+
+    public function test_siigo_mx_border_zone_exempt_tax_and_ppd_due_date(): void {
+        $this->load_classes();
+        $this->configure_siigo_mx( [
+            'ltms_siigo_mx_payment_method'    => 'PPD',
+            'ltms_siigo_mx_payment_term_days' => '30',
+        ] );
+        $this->stub_post_meta();
+        $this->stub_http( [
+            'ltms_country'              => 'MX',
+            'ltms_is_border_north_zone' => 'yes',
+        ] );
+        $order = $this->make_mx_order();
+        $total = $this->invoke_private( 'LTMS_Vendor_Invoicing_Generator', 'calculate_siigo_mx_vendor_total', [ 7, $order ] );
+        $this->assertSame( 1620.0, $total );
+
+        $buyer    = $this->invoke_private( 'LTMS_Vendor_Invoicing_Generator', 'build_buyer_payload', [ $order, 'MX' ] );
+        $settings = $this->invoke_private( 'LTMS_Vendor_Invoicing_Generator', 'siigo_mx_settings', [ $buyer ] );
+        $payload  = $this->invoke_private(
+            'LTMS_Vendor_Invoicing_Generator',
+            'build_siigo_mx_invoice_payload',
+            [ 7, $order, $buyer, [ [ 'code' => 'V-101' ] ], $settings, $total ]
+        );
+        $this->assertSame( 'PPD', $payload['payment']['method'] );
+        $this->assertSame( 1620.0, (float) $payload['payment']['conditions']['value'] );
+        $this->assertSame( gmdate( 'Y-m-d', strtotime( '+30 days' ) ), $payload['payment']['conditions']['due_date'] );
+
+        Functions\when( 'get_post_meta' )->alias( static function ( int $pid, string $key, bool $single = false ) {
+            return $key === '_ltms_vendor_id' ? '7' : 'medicine';
+        } );
+        $exempt = $this->make_mx_order( false );
+        $exempt->order_items = [ new VendorInvoiceTestItem( 101, 'Medicamento', 1, 100.0, 100.0, 0.0 ) ];
+        $exempt_total = $this->invoke_private( 'LTMS_Vendor_Invoicing_Generator', 'calculate_siigo_mx_vendor_total', [ 7, $exempt ] );
+        $this->assertSame( 100.0, $exempt_total );
+    }
+
+    public function test_siigo_mx_connection_test_and_ajax_route_by_vendor_country(): void {
+        $this->load_classes();
+        $this->configure_siigo_mx();
+        $this->stub_http();
+        $captured = [];
+        Functions\when( 'wp_remote_post' )->alias( static function ( string $url, array $args ) use ( &$captured ): array {
+            $captured[] = [ $url, $args ];
+            return [ 'code' => 200, 'body' => '{"access_token":"tok"}' ];
+        } );
+
+        $mx = $this->invoke_private( 'LTMS_Vendor_Invoicing_Settings', 'test_siigo', [ 'vendor@siigo.test', 'secret', 'MX' ] );
+        $this->assertTrue( $mx['success'] );
+        $this->assertSame( 'https://api.siigo.mx/auth', $captured[0][0] );
+        $this->assertSame( 'LTMSTEST', $captured[0][1]['headers']['SiigoAPI-Application-Id'] );
+        $this->assertArrayNotHasKey( 'Partner-Id', $captured[0][1]['headers'] );
+        $this->assertTrue( $captured[0][1]['sslverify'] );
+
+        $co = $this->invoke_private( 'LTMS_Vendor_Invoicing_Settings', 'test_siigo', [ 'vendor@siigo.test', 'secret', 'CO' ] );
+        $this->assertTrue( $co['success'] );
+        $this->assertSame( 'https://api.siigo.com/auth/token-b2b/v1', $captured[1][0] );
+        $this->assertSame( 'ltms', $captured[1][1]['headers']['Partner-Id'] );
+        $this->assertArrayNotHasKey( 'SiigoAPI-Application-Id', $captured[1][1]['headers'] );
+
+        $GLOBALS['__ltms_current_uid'] = 42;
+        $meta = [
+            'ltms_vendor_invoice_provider' => 'siigo',
+            'ltms_vendor_siigo_username'   => \LTMS_Core_Security::encrypt( 'vendor@siigo.test' ),
+            'ltms_vendor_siigo_key'        => \LTMS_Core_Security::encrypt( 'secret' ),
+            'ltms_country'                 => 'MX',
+        ];
+        Functions\stubs( [
+            'check_ajax_referer'               => true,
+            'is_user_logged_in'                => true,
+            'user_can'                         => true,
+            'get_userdata'                     => static fn( int $id ) => (object) [ 'ID' => $id, 'roles' => [ 'ltms_vendor' ] ],
+            'get_user_meta'                    => static fn( int $id, string $key, bool $single = false ) => $meta[ $key ] ?? '',
+            'wp_remote_retrieve_response_code' => static fn( array $r ): int => (int) ( $r['code'] ?? 200 ),
+            'wp_remote_retrieve_body'          => static fn( array $r ): string => (string) ( $r['body'] ?? '' ),
+            'is_wp_error'                      => false,
+        ] );
+        Functions\when( 'wp_send_json_success' )->alias( static function ( $data = null ) {
+            throw new \RuntimeException( 'OK' );
+        } );
+        Functions\when( 'wp_send_json_error' )->alias( static function ( $data = null, int $status = 200 ) {
+            throw new \RuntimeException( 'ERR:' . $status . ':' . ( is_array( $data ) ? ( $data['message'] ?? '' ) : (string) $data ) );
+        } );
+        try {
+            \LTMS_Vendor_Invoicing_Settings::ajax_test_connection();
+            $this->fail( 'Se esperaba wp_send_json_success' );
+        } catch ( \RuntimeException $e ) {
+            $this->assertSame( 'OK', $e->getMessage() );
+        }
+        $this->assertCount( 3, $captured );
+        $this->assertSame( 'https://api.siigo.mx/auth', $captured[2][0] );
+        $this->assertSame( 'LTMSTEST', $captured[2][1]['headers']['SiigoAPI-Application-Id'] );
     }
 
     public function test_checkout_nit_dv_and_mx_validations(): void {
