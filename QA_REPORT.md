@@ -2299,7 +2299,7 @@ All PHP files modified in v2.9.97-98 were validated with the real AST parser.
 
 **Scope:** flujo E2E checkout fiscal opcional → settings de credenciales → detalle de pedido → AJAX → Alegra/Siigo (generator, settings, view, JS + minificados, dashboard-logic).
 **Findings:** 16 (P0·1, P1·8, P2·6, P3·1)
-**Status:** 100% RESOLVED en local; pendiente deploy y verificación SSH en SG.
+**Status:** 100% RESOLVED; desplegado y verificado en SG (`d0fb2c20`).
 
 | ID | Prioridad | Evidencia | Fix |
 |----|-----------|-----------|-----|
@@ -2319,11 +2319,12 @@ All PHP files modified in v2.9.97-98 were validated with the real AST parser.
 | VENDOR-INV-E2E-014 | P2 | NIT con DV malo pasaba como cédula; CP MX sin umbral/whitelist | `is_valid_colombian_tax_id`, umbral >$2,000 MXN, whitelists CFDI/régimen |
 | VENDOR-INV-E2E-015 | P2 | `$order` null deref; PII fiscal ReDi sin ownership | Null-check, `can_invoice` por `is_vendor_item()`, ocultar bloque en JS/min |
 | VENDOR-INV-E2E-016 | P2/P3 | `json_decode` sin guard, JWT stale, `$email_enc` muerto | Decoder seguro, `expires_in`, invalidación de cache, limpieza |
+| FUERA-DE-ALCANCE-DASH-001 | P2 | `ajax_update_order_status()` desreferencia `$order` en `get_meta()` antes del null-check | Null-check temprano con 404 + assertion de orden de guardas |
 
-**Tests:** `tests/unit/VendorInvoicingE2EIntegrityTest.php` — 12 tests / 109 assertions (`--group vendor-invoicing-e2e`), cubre flujos HTTP reales de Alegra y Siigo con stubs Brain Monkey, buyer neutral, impuestos, NIT/DV, whitelists MX, sync JS/min y authz.
+**Tests:** `tests/unit/VendorInvoicingE2EIntegrityTest.php` — 12 tests / 112 assertions (`--group vendor-invoicing-e2e`), cubre flujos HTTP reales de Alegra y Siigo con stubs Brain Monkey, buyer neutral, impuestos, NIT/DV, whitelists MX, sync JS/min, authz y orden de guardas de pedido.
 **Regresión:** `AuditCiclo33SSLVerifyTransversalTest` 66/66 (tags C33 restaurados en los 8 sitios del generator), `CheckoutAuditFixTest` 8/8, `CheckoutInvoiceToggleTest` 2/2, `SiigoApiTest` 33/33, `AlegraApiTest` 9/9.
-**Suite completa:** **6,147 tests / 15,066 assertions / 3 skipped — OK** (baseline pre-ciclo: 6,135 / 14,957 / 3 skipped).
-**Nota de deploy:** no se ha desplegado a SiteGround en esta sesión; queda `php -l`, recarga de plugin, `wp cache flush` y sonda funcional tras autorización.
+**Suite completa:** **6,147 tests / 15,069 assertions / 3 skipped — OK** (baseline pre-ciclo: 6,135 / 14,957 / 3 skipped).
+**Nota de deploy:** desplegado y verificado en SiteGround (`d0fb2c20`): `php -l`, reset OPcache, `wp cache flush`, reactivación plugin, `HTTP=200`, `class_exists` OK y `error_log` sin fatales. Follow-up `FUERA-DE-ALCANCE-DASH-001` resuelto en commit posterior.
 
 ---
 

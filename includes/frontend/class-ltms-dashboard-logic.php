@@ -1660,11 +1660,15 @@ final class LTMS_Dashboard_Logic {
         }
 
         $order = wc_get_order( $order_id );
+        // FUERA-DE-ALCANCE-DASH-001 (P2) FIX: validar $order antes de desreferenciarlo.
+        if ( ! $order ) {
+            wp_send_json_error( __( 'Pedido no encontrado o no te pertenece.', 'ltms' ), 404 );
+        }
         // AUDIT-REDI-UX-GAPS GAP-7 FIX: permitir al origin vendor cambiar
         // estado del pedido ReDi (ej: marcar como completado cuando envía).
         $order_vendor_id = (int) $order->get_meta( '_ltms_vendor_id' );
         $redi_origin_id  = (int) $order->get_meta( '_ltms_redi_origin_vendor_id' );
-        if ( ! $order || ( $order_vendor_id !== $user_id && $redi_origin_id !== $user_id ) ) {
+        if ( $order_vendor_id !== $user_id && $redi_origin_id !== $user_id ) {
             wp_send_json_error( __( 'Pedido no encontrado o no te pertenece.', 'ltms' ), 404 );
         }
 

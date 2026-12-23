@@ -474,6 +474,17 @@ class VendorInvoicingE2EIntegrityTest extends LTMS_Unit_Test_Case {
         $this->assertNotFalse( $null_pos );
         $this->assertNotFalse( $meta_pos );
         $this->assertLessThan( $meta_pos, $null_pos );
+
+        // FUERA-DE-ALCANCE-DASH-001 (P2) FIX: null-check antes de get_meta() también
+        // en ajax_update_order_status.
+        $update_start = strpos( $logic, 'function ajax_update_order_status' );
+        $update_end   = strpos( $logic, 'function get_wallet_transactions', $update_start );
+        $update       = substr( $logic, $update_start, $update_end - $update_start );
+        $update_null  = strpos( $update, 'if ( ! $order )' );
+        $update_meta  = strpos( $update, "get_meta( '_ltms_vendor_id' )" );
+        $this->assertNotFalse( $update_null );
+        $this->assertNotFalse( $update_meta );
+        $this->assertLessThan( $update_meta, $update_null );
         $this->assertStringContainsString( "'can_invoice'          => \$has_vendor_items", $logic );
         $this->assertStringContainsString( 'LTMS_Vendor_Invoicing_Generator::is_vendor_item', $logic );
         $this->assertStringContainsString( 'LTMS_Vendor_Invoicing_Settings::get_siigo_username', $view );

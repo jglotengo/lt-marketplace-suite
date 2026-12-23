@@ -24,7 +24,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - **VENDOR-INV-E2E-014 (P2):** NIT con DV inválido pasaba como cédula; CP MX obligatorio sin umbral y sin whitelists. Fix: `is_valid_colombian_tax_id()` format-aware (módulo 11), umbral > $2,000 MXN y whitelists de uso CFDI/régimen en validación y guardado.
 - **VENDOR-INV-E2E-015 (P2):** `ajax_get_order_detail()` desreferenciaba `$order` antes de validarlo y filtraba PII fiscal por ReDi sin considerar ownership de items. Fix: null-check temprano, `can_invoice` calculado con `LTMS_Vendor_Invoicing_Generator::is_vendor_item()` y datos fiscales expuestos solo al vendor que factura; JS/min ocultan el bloque si `can_invoice === false`.
 - **VENDOR-INV-E2E-016 (P2/P3):** decoding JSON seguro (`decode_response_body`/`extract_api_error`), `expires_in` del JWT Siigo, invalidación de cache al cambiar username y limpieza de credenciales antiguas.
-- Tests: `VendorInvoicingE2EIntegrityTest` (12 tests / 109 assertions) + verificación de invariante C33 sslverify. Suite completa local: **6,147 tests / 15,066 assertions / 3 skipped — OK** (delta +12/+109 sobre baseline 6,135/14,957). Pendiente: deploy/verificación SSH en SG.
+- **FUERA-DE-ALCANCE-DASH-001 (P2, follow-up):** `ajax_update_order_status()` desreferenciaba `$order` en `get_meta()` antes de validarlo (mismo patrón que E2E-015 en `ajax_get_order_detail()`). Fix: null-check temprano con 404; assertion de orden de guardas en `VendorInvoicingE2EIntegrityTest`.
+- Tests: `VendorInvoicingE2EIntegrityTest` (12 tests / 112 assertions) + verificación de invariante C33 sslverify. Suite completa local: **6,147 tests / 15,069 assertions / 3 skipped — OK** (delta +12/+112 sobre baseline 6,135/14,957). Deploy/verificación SSH en SG: OK (`d0fb2c20`).
 
 ## [Unreleased] — 2026-12-22 (AUDIT-LEGAL-COMPLIANCE-E2E)
 
