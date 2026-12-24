@@ -98,4 +98,49 @@ class SitemapTest extends TestCase {
         // La URL del sitemap debe terminar en .xml
         $this->assertMatchesRegularExpression( '/\.xml$/', 'ltms-sitemap.xml' );
     }
+
+    // ── UIQA-FIX-001: rutas públicas y flush ─────────────────────────────
+
+    public function test_vendor_store_url_uses_public_vendedor_route(): void {
+        Monkey\Functions\when( 'get_user_meta' )->justReturn( 'mi-tienda' );
+        Monkey\Functions\when( 'sanitize_title' )->alias( static fn( string $s ): string => trim( strtolower( preg_replace( '/[^a-z0-9]+/i', '-', $s ) ), '-' ) );
+
+        $url = \LTMS_Sitemap::get_vendor_store_url( (object) [ 'ID' => 7, 'user_login' => 'login' ] );
+
+        $this->assertSame( 'http://localhost/vendedor/mi-tienda/', $url );
+        $this->assertStringNotContainsString( '/tienda/', $url );
+    }
+
+    public function test_vendor_store_url_falls_back_to_user_login(): void {
+        Monkey\Functions\when( 'get_user_meta' )->justReturn( '' );
+        Monkey\Functions\when( 'sanitize_title' )->alias( static fn( string $s ): string => $s );
+
+        $url = \LTMS_Sitemap::get_vendor_store_url( (object) [ 'ID' => 8, 'user_login' => 'vendedor-demo' ] );
+
+        $this->assertSame( 'http://localhost/vendedor/vendedor-demo/', $url );
+    }
+
+    public function test_sitemap_includes_premium_vendors(): void {
+        $source = file_get_contents( __DIR__ . '/../../includes/frontend/class-ltms-sitemap.php' );
+        $this->assertStringContainsString( "'role__in' => [ 'ltms_vendor', 'ltms_vendor_premium' ]", $source );
+        $this->assertStringNotContainsString( "'loc'        => home_url( '/tienda/'", $source );
+    }
+
+    public function test_maybe_flush_rewrite_rules_runs_once_per_version(): void {
+        Monkey\Functions\when( 'get_option' )->justReturn( 'version-anterior' );
+        Monkey\Functions\expect( 'flush_rewrite_rules' )->once()->with( false );
+        Monkey\Functions\expect( 'update_option' )->once()->with( 'ltms_sitemap_rewrite_version', LTMS_VERSION );
+
+        \LTMS_Sitemap::maybe_flush_rewrite_rules();
+        $this->addToAssertionCount( 2 );
+    }
+
+    public function test_maybe_flush_rewrite_rules_skips_same_version(): void {
+        Monkey\Functions\when( 'get_option' )->justReturn( LTMS_VERSION );
+        Monkey\Functions\expect( 'flush_rewrite_rules' )->never();
+        Monkey\Functions\expect( 'update_option' )->never();
+
+        \LTMS_Sitemap::maybe_flush_rewrite_rules();
+        $this->addToAssertionCount( 2 );
+    }
 }

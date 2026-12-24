@@ -60,8 +60,13 @@ $pv_request_key = isset( $_GET['key'] ) ? wc_clean( wp_unslash( $_GET['key'] ) )
 $order = $pv_request_order_id ? wc_get_order( $pv_request_order_id ) : false;
 
 $access_denied_reason = '';
+$pv_tracking_state    = 'search';
 
-if ( ! $order ) {
+if ( ! $pv_request_order_id ) {
+    // UIQA-FIX-001: sin order_id es el estado inicial de consulta, no un error.
+    $access_denied_reason = __( 'Ingresa tu número de orden para consultar el estado de tu envío.', 'ltms' );
+} elseif ( ! $order ) {
+    $pv_tracking_state    = 'not_found';
     $access_denied_reason = __( 'No encontramos la orden solicitada. Verifica el enlace o contáctanos.', 'ltms' );
 } else {
     $order_customer_id = (int) $order->get_customer_id();
@@ -94,6 +99,7 @@ if ( ! $order ) {
     $access_granted = (bool) apply_filters( 'ltms_order_tracking_access', $access_granted, $order );
 
     if ( ! $access_granted ) {
+        $pv_tracking_state    = 'denied';
         $access_denied_reason = __( 'No tienes permiso para ver el seguimiento de esta orden. Inicia sesión con la cuenta asociada o usa el enlace desde tu correo.', 'ltms' );
     }
 }
@@ -102,15 +108,26 @@ if ( ! $order ) {
  * 2. Si no hay acceso, mostrar bloque de acceso denegado / búsqueda.
  * ------------------------------------------------------------------------- */
 if ( $access_denied_reason ) {
+    if ( 'search' === $pv_tracking_state ) {
+        $pv_tracking_title = __( 'Sigue tu pedido', 'ltms' );
+    } elseif ( 'denied' === $pv_tracking_state ) {
+        $pv_tracking_title = __( 'Inicia sesión para ver tu pedido', 'ltms' );
+    } else {
+        $pv_tracking_title = __( 'Orden no encontrada', 'ltms' );
+    }
     get_header();
     ?>
     <div class="pv-scope pv-tracking">
-        <main class="pv-section pv-tracking__main pv-tracking__main--error" role="main">
+        <main class="pv-section pv-tracking__main<?php echo 'search' === $pv_tracking_state ? '' : ' pv-tracking__main--error'; ?>" role="main">
             <div class="pv-card pv-tracking__error-card">
                 <div class="pv-tracking__error-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" width="56" height="56" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="10"/><path d="M12 8v5M12 16h.01" stroke-linecap="round"/></svg>
+                    <?php if ( 'search' === $pv_tracking_state ) : ?>
+                        <svg viewBox="0 0 24 24" width="56" height="56" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65" stroke-linecap="round"/></svg>
+                    <?php else : ?>
+                        <svg viewBox="0 0 24 24" width="56" height="56" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="10"/><path d="M12 8v5M12 16h.01" stroke-linecap="round"/></svg>
+                    <?php endif; ?>
                 </div>
-                <h1 class="pv-tracking__error-title"><?php esc_html_e( 'Orden no encontrada', 'ltms' ); ?></h1>
+                <h1 class="pv-tracking__error-title"><?php echo esc_html( $pv_tracking_title ); ?></h1>
                 <p class="pv-tracking__error-sub"><?php echo esc_html( $access_denied_reason ); ?></p>
                 <form class="pv-tracking__search-form" method="get" action="<?php echo esc_url( home_url( '/seguimiento' ) ); ?>">
                     <label for="pv-tracking-search" class="pv-visually-hidden"><?php esc_html_e( 'Número de orden o correo', 'ltms' ); ?></label>

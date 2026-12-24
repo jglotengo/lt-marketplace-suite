@@ -114,7 +114,8 @@ class LTMS_SEO_Enhanced {
         add_action( 'template_redirect', [ __CLASS__, 'serve_llms_txt' ] );
 
         // Sitemap index.
-        add_filter( 'init', [ __CLASS__, 'register_sitemap_index_rewrite' ] );
+        add_filter( 'query_vars', [ __CLASS__, 'add_public_query_vars' ] );
+        add_action( 'init', [ __CLASS__, 'register_sitemap_index_rewrite' ] );
         add_action( 'template_redirect', [ __CLASS__, 'serve_sitemap_index' ] );
 
         // robots.txt.
@@ -156,11 +157,29 @@ class LTMS_SEO_Enhanced {
         // 7. Productos por ciudad+categoría: /feed/{ciudad}/{categoria}.xml
         add_feed( 'ltms-city-category', [ __CLASS__, 'render_city_category_feed' ] );
 
-        // Flush rewrite rules solo una vez tras activación.
-        if ( ! get_option( 'ltms_seo_feeds_flushed' ) ) {
-            flush_rewrite_rules( false );
-            update_option( 'ltms_seo_feeds_flushed', '1' );
-        }
+        // UIQA-FIX-001: URLs públicas amigables de los feeds (las de add_feed usan
+        // el slug interno y no los .xml que anuncian robots.txt y llms.txt).
+        add_rewrite_rule( '^feed/productos/([^/]+)\.xml$', 'index.php?feed=ltms-products-city&ltms_city=$matches[1]', 'top' );
+        add_rewrite_rule( '^feed/vendedor/([^/]+)\.xml$', 'index.php?feed=ltms-vendor-products&ltms_vendor_slug=$matches[1]', 'top' );
+        add_rewrite_rule( '^feed/categoria/([^/]+)\.xml$', 'index.php?feed=ltms-category-products&ltms_category=$matches[1]', 'top' );
+        add_rewrite_rule( '^feed/nuevos-productos\.xml$', 'index.php?feed=ltms-new-products', 'top' );
+        add_rewrite_rule( '^feed/ofertas\.xml$', 'index.php?feed=ltms-offers', 'top' );
+        add_rewrite_rule( '^feed/vendedores-nuevos\.xml$', 'index.php?feed=ltms-new-vendors', 'top' );
+        add_rewrite_rule( '^feed/([^/]+)/([^/]+)\.xml$', 'index.php?feed=ltms-city-category&ltms_city=$matches[1]&ltms_category=$matches[2]', 'top' );
+    }
+
+    /**
+     * UIQA-FIX-001: WP descarta query vars no registrados antes de aplicar
+     * rewrite rules; sin esto /ltms-sitemap-index.xml, /llms.txt y los feeds
+     * con parámetros caen en 404.
+     */
+    public static function add_public_query_vars( array $vars ): array {
+        $vars[] = 'ltms_sitemap_index';
+        $vars[] = 'ltms_llms_txt';
+        $vars[] = 'ltms_city';
+        $vars[] = 'ltms_vendor_slug';
+        $vars[] = 'ltms_category';
+        return $vars;
     }
 
     /**
@@ -712,10 +731,6 @@ class LTMS_SEO_Enhanced {
      */
     public static function register_llms_txt_rewrite(): void {
         add_rewrite_rule( '^llms\.txt$', 'index.php?ltms_llms_txt=1', 'top' );
-        if ( ! get_option( 'ltms_llms_txt_flushed' ) ) {
-            flush_rewrite_rules( false );
-            update_option( 'ltms_llms_txt_flushed', '1' );
-        }
     }
 
     /**
@@ -805,25 +820,30 @@ class LTMS_SEO_Enhanced {
     /**
      * Sirve el sitemap index que referencia sub-sitemaps.
      */
+    /**
+     * UIQA-FIX-001: solo se anuncian sub-sitemaps que existen. Los de vendors,
+     * categories, cities y blog nunca se implementaron y devolvían 404.
+     */
+    public static function get_sitemap_index_entries(): array {
+        $sub_sitemaps = [
+            [ 'loc' => home_url( '/ltms-sitemap.xml' ), 'type' => 'products' ],
+        ];
+
+        $extra = apply_filters( 'ltms_sitemap_index_entries', [] );
+        if ( is_array( $extra ) ) {
+            $sub_sitemaps = array_merge( $sub_sitemaps, $extra );
+        }
+
+        return $sub_sitemaps;
+    }
+
     public static function serve_sitemap_index(): void {
         if ( ! get_query_var( 'ltms_sitemap_index' ) ) return;
 
         header( 'Content-Type: application/xml; charset=utf-8' );
         header( 'Cache-Control: public, max-age=3600' );
 
-        $sub_sitemaps = [
-            [ 'loc' => home_url( '/ltms-sitemap.xml' ),                  'type' => 'products' ],
-            [ 'loc' => home_url( '/ltms-sitemap-vendors.xml' ),          'type' => 'vendors' ],
-            [ 'loc' => home_url( '/ltms-sitemap-categories.xml' ),       'type' => 'categories' ],
-            [ 'loc' => home_url( '/ltms-sitemap-cities.xml' ),           'type' => 'cities' ],
-            [ 'loc' => home_url( '/ltms-sitemap-blog.xml' ),             'type' => 'blog' ],
-        ];
-
-        // Disparar hook para que otros módulos añadan sub-sitemaps.
-        $extra = apply_filters( 'ltms_sitemap_index_entries', [] );
-        if ( is_array( $extra ) ) {
-            $sub_sitemaps = array_merge( $sub_sitemaps, $extra );
-        }
+        $sub_sitemaps = self::get_sitemap_index_entries();
 
         echo '<?xml version="1.0" encoding="UTF-8"?>' . "\n";
         echo '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . "\n";

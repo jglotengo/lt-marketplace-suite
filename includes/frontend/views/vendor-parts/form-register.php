@@ -43,13 +43,13 @@ $profile_incomplete = $current_user_id && get_user_meta( $current_user_id, 'ltms
     </div>
 
     <?php if ( $complete_profile || $profile_incomplete ) : ?>
-        <h2 class="ltms-auth-title"><?php esc_html_e( 'Completa tu Perfil de Vendedor', 'ltms' ); ?></h2>
+        <h1 class="ltms-auth-title"><?php esc_html_e( 'Completa tu Perfil de Vendedor', 'ltms' ); ?></h1>
         <p class="ltms-auth-subtitle"><?php esc_html_e( 'Necesitamos algunos datos adicionales para activar tu cuenta.', 'ltms' ); ?></p>
         <div class="ltms-notice ltms-notice-info" role="alert">
             <p>ℹ️ <?php esc_html_e( 'Tu cuenta fue creada con Google. Completa estos campos para poder publicar productos.', 'ltms' ); ?></p>
         </div>
     <?php else : ?>
-    <h2 class="ltms-auth-title"><?php esc_html_e( 'Crear Cuenta de Vendedor', 'ltms' ); ?></h2>
+    <h1 class="ltms-auth-title"><?php esc_html_e( 'Crear Cuenta de Vendedor', 'ltms' ); ?></h1>
     <p class="ltms-auth-subtitle"><?php esc_html_e( 'Únete a la plataforma y empieza a vender.', 'ltms' ); ?></p>
 
     <?php

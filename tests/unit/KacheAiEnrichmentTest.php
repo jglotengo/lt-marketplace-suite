@@ -180,6 +180,9 @@ final class KacheAiEnrichmentTest extends LTMS_Unit_Test_Case {
 		$this->assertStringNotContainsString( '<script>', $html );
 		$this->assertStringContainsString( '&lt;script&gt;', $html );
 		$this->assertStringContainsString( 'Envíos y entregas', $html );
+		$this->assertStringContainsString( '<h3>Envíos y entregas</h3>', $html, 'UIQA-FIX-002: las secciones de la ficha deben ser H3, no H4.' );
+		$this->assertStringContainsString( '<h3>Garantía y soporte</h3>', $html, 'UIQA-FIX-002: las secciones de la ficha deben ser H3, no H4.' );
+		$this->assertStringNotContainsString( '<h4>', $html, 'UIQA-FIX-002: la ficha no debe emitir H4 bajo el H2 de descripción.' );
 		$this->assertStringNotContainsString( 'Proveedor Privado', $html );
 	}
 

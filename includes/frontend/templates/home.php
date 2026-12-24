@@ -423,6 +423,8 @@ do_action( 'ltms_before_home_plazaviva' );
     ?>
 
     <main id="pv-main">
+        <?php /* UIQA-FIX-002: H1 accesible sin restaurar el titular visible que eliminó el operador. */ ?>
+        <h1 class="pv-visually-hidden"><?php esc_html_e( 'Lo Tengo, tu marketplace en Colombia', 'ltms' ); ?></h1>
 
     <?php
     /* =====================================================================
@@ -545,6 +547,9 @@ do_action( 'ltms_before_home_plazaviva' );
                     <?php endif; ?>
                     <?php if ( ! empty( $pv_hero_banner['cta_text'] ) ) : ?>
                         <span class="pv-home-hero__banner-cta"><?php echo esc_html( (string) $pv_hero_banner['cta_text'] ); ?></span>
+                    <?php endif; ?>
+                    <?php if ( empty( $pv_hero_banner['title'] ) && empty( $pv_hero_banner['cta_text'] ) ) : ?>
+                        <span class="pv-visually-hidden"><?php esc_html_e( 'Ver ofertas', 'ltms' ); ?></span>
                     <?php endif; ?>
                 </span>
             </a>

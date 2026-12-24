@@ -343,7 +343,7 @@ if ( $_show_drivers ) {
         <!-- Topbar -->
         <header class="ltms-topbar">
             <button type="button" class="ltms-mobile-menu-btn" id="ltms-mobile-menu-btn">☰</button>
-            <h2 class="ltms-topbar-title"><?php esc_html_e( 'Inicio', 'ltms' ); ?></h2>
+            <h1 class="ltms-topbar-title"><?php esc_html_e( 'Inicio', 'ltms' ); ?></h1>
 
             <!-- v2.9.84 P1: Global search (Woodmart-inspired) -->
             <div class="ltms-topbar-search" style="flex:1;max-width:300px;margin:0 16px;display:none;" id="ltms-topbar-search-wrap">

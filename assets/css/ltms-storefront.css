@@ -196,6 +196,7 @@ body.pv-pv-header .ltms-sf-topbar { display: none !important; }
 /* El tema fuerza color de texto oscuro con !important; la identidad sobre
    rojo necesita sus propios selectores de alto contraste, no herencia. */
 body.ltms-storefront-page .ltms-sf-banner .ltms-sf-name { color: #FFFFFF !important; }
+body.ltms-storefront-page .ltms-sf-banner .ltms-sf-name { font-size: clamp(22px, 2.4vw, 30px) !important; line-height: 1.2 !important; }
 body.ltms-storefront-page .ltms-sf-banner .ltms-sf-city,
 body.ltms-storefront-page .ltms-sf-banner .ltms-sf-rnt,
 body.ltms-storefront-page .ltms-sf-banner .ltms-sf-count { color: rgba(255,255,255,0.92) !important; }
@@ -908,6 +909,7 @@ body.ltms-storefront-filters-open {
   .ltms-sf-logo { width: 56px; height: 56px; }
   .ltms-sf-logo-placeholder { font-size: 22px; }
   .ltms-sf-name { font-size: 16px; gap: 6px; margin-bottom: 4px; }
+  body.ltms-storefront-page .ltms-sf-banner .ltms-sf-name { font-size: 16px !important; }
   .ltms-sf-verified { width: 16px; height: 16px; font-size: 9px; }
   .ltms-sf-meta-row { gap: 6px; margin-bottom: 0; }
   .ltms-sf-city, .ltms-sf-rnt, .ltms-sf-count { font-size: 11px; }

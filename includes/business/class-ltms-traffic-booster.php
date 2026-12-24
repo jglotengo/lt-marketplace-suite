@@ -490,7 +490,7 @@ class LTMS_Traffic_Booster {
             <h3 style="margin:0 0 8px;font-size:18px;">📬 <?php esc_html_e( 'Recibe ofertas exclusivas cada semana', 'ltms' ); ?></h3>
             <p style="font-size:13px;margin:0 0 12px;opacity:0.9;"><?php esc_html_e( 'Productos nuevos, flash sales y descuentos especiales directo en tu correo.', 'ltms' ); ?></p>
             <div style="display:flex;gap:8px;max-width:400px;margin:0 auto;">
-                <input type="email" id="ltms-newsletter-email" placeholder="<?php esc_attr_e( 'tu@email.com', 'ltms' ); ?>"
+                <input type="email" id="ltms-newsletter-email" aria-label="<?php esc_attr_e( 'Correo electrónico', 'ltms' ); ?>" placeholder="<?php esc_attr_e( 'tu@email.com', 'ltms' ); ?>"
                        style="flex:1;padding:10px 14px;border:none;border-radius:6px;font-size:14px;" />
                 <button id="ltms-newsletter-submit" class="button"
                         style="background:#f59e0b;color:#fff;border:none;padding:10px 20px;border-radius:6px;font-weight:bold;font-size:14px;cursor:pointer;">

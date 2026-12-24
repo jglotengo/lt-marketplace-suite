@@ -142,7 +142,7 @@ if ( current_user_can( 'manage_options' ) && class_exists( 'LTMS_Google_OAuth' )
         <?php endif; ?>
     </div>
 
-    <h2 class="ltms-auth-title"><?php esc_html_e( 'Panel de Vendedor', 'ltms' ); ?></h2>
+    <h1 class="ltms-auth-title"><?php esc_html_e( 'Panel de Vendedor', 'ltms' ); ?></h1>
     <p class="ltms-auth-subtitle"><?php esc_html_e( 'Inicia sesión para acceder a tu panel.', 'ltms' ); ?></p>
 
     <div id="ltms-login-notice" class="ltms-notice" style="display:none;" role="alert"></div>

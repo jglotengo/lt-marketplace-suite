@@ -1133,14 +1133,8 @@
             var linkEl = card.querySelector('.woocommerce-loop-product__link');
             if (!titleEl) return;
 
-            // 1. Inyectar rating si no existe
-            if (!card.querySelector('.star-rating, .pv-card-rating')) {
-                var ratingEl = document.createElement('div');
-                ratingEl.className = 'pv-card-rating';
-                ratingEl.style.cssText = 'display:flex;align-items:center;gap:4px;margin-top:4px;font-size:12px;color:#f59e0b;';
-                ratingEl.innerHTML = '<span style="color:#f59e0b;">★★★★★</span><span style="color:#9ca3af;font-size:11px;">(0)</span>';
-                titleEl.parentElement.insertBefore(ratingEl, titleEl.nextSibling);
-            }
+            // 1. Rating: UIQA-FIX-001 — no inyectar estrellas ni "(0)" sin reseñas.
+            // El rating real lo renderiza la plantilla de producto.
 
             // 2. Inyectar vendor name si no existe.
             // VENDOR-CARD-NAME FIX: antes se inyectaba el literal "Tienda Lo

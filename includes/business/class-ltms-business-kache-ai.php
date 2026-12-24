@@ -349,9 +349,10 @@ class LTMS_Business_Kache_AI {
 		$brand = class_exists( 'LTMS_Business_Dropi_Brand' )
 			? (string) LTMS_Business_Dropi_Brand::config()['brand_name']
 			: 'KACHÉ';
-		$html .= '<h4>Envíos y entregas</h4>'
+		// UIQA-FIX-002: la ficha se muestra bajo el H2 de descripción; las secciones internas son H3.
+		$html .= '<h3>Envíos y entregas</h3>'
 			. '<p>Despacho por transportadora aliada con guía de rastreo a todo el país. Al confirmar tu compra recibirás el número de guía para seguir tu pedido.</p>'
-			. '<h4>Garantía y soporte</h4>'
+			. '<h3>Garantía y soporte</h3>'
 			. '<p>Compra protegida: soporte y garantía ' . esc_html( $brand ) . '. Tienes derecho de retracto dentro de los 5 días hábiles siguientes a la compra (Ley 1480 de 2011), siempre que el producto esté sin uso y con su empaque original.</p>';
 
 		return $html;

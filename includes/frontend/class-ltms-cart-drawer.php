@@ -450,22 +450,23 @@ JS;
     public static function render_drawer_html(): void {
         $cart_url     = function_exists( 'wc_get_cart_url' ) ? wc_get_cart_url() : home_url( '/carrito/' );
         $checkout_url = function_exists( 'wc_get_checkout_url' ) ? wc_get_checkout_url() : home_url( '/finalizar-compra/' );
+        /* UIQA-FIX-002: el drawer es una región de nivel superior; título H2 y upsells H3 para no saltar niveles. */
         ?>
 <div class="ltms-minicart-overlay" aria-hidden="true"></div>
 <aside class="ltms-minicart" role="dialog" aria-modal="true" aria-label="<?php esc_attr_e( 'Carrito de compras', 'ltms' ); ?>">
     <header class="ltms-minicart__header">
-        <h3 class="ltms-minicart__title">
+        <h2 class="ltms-minicart__title">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
             <?php esc_html_e( 'Tu carrito', 'ltms' ); ?>
             <span class="ltms-minicart__count"></span>
-        </h3>
+        </h2>
         <button type="button" class="ltms-minicart__close" aria-label="<?php esc_attr_e( 'Cerrar carrito', 'ltms' ); ?>">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
     </header>
     <div class="ltms-minicart__body"></div>
     <section class="ltms-minicart__upsells" aria-label="<?php esc_attr_e( 'También te puede interesar', 'ltms' ); ?>" hidden>
-        <h4 class="ltms-minicart__upsells-title"><?php esc_html_e( 'También te puede interesar', 'ltms' ); ?></h4>
+        <h3 class="ltms-minicart__upsells-title"><?php esc_html_e( 'También te puede interesar', 'ltms' ); ?></h3>
         <div class="ltms-minicart__upsells-list"></div>
     </section>
     <footer class="ltms-minicart__footer">

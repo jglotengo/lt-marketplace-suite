@@ -65,6 +65,7 @@ if ( ! is_user_logged_in() ) {
     ?>
     <div class="pv-scope pv-account">
         <main class="pv-section pv-account__main pv-account__main--guest" role="main">
+            <h1 class="pv-visually-hidden"><?php esc_html_e( 'Mi cuenta', 'ltms' ); ?></h1>
             <aside class="pv-account__seller-net" aria-label="<?php esc_attr_e( 'Quiero vender', 'ltms' ); ?>">
                 <p class="pv-account__seller-net-text"><?php esc_html_e( '¿Quieres vender tus productos en el marketplace?', 'ltms' ); ?></p>
                 <a class="pv-account__seller-net-cta" href="<?php echo esc_url( $pv_seller_register_url ); ?>">

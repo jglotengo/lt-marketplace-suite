@@ -758,12 +758,13 @@ wp_body_open();
         $active_filters = array_filter( [ $cat_slugs ? implode( ',', $cat_slugs ) : '', $in_stock, $ages_raw, $search_q ] );
 
         self::print_head( $vendor );
+        /* UIQA-FIX-002: el storefront es el landmark principal de la página. */
         ?>
-        <div class="ltms-storefront" itemscope itemtype="https://schema.org/Store">
+        <main class="ltms-storefront" itemscope itemtype="https://schema.org/Store">
             <meta itemprop="name" content="<?php echo esc_attr( $vendor->name ); ?>">
 
             <!-- BANNER -->
-            <div class="ltms-sf-banner">
+            <div class="ltms-sf-banner<?php echo $vendor->banner ? '' : ' ltms-sf-banner--fallback'; ?>">
                 <?php if ( $vendor->banner ) : ?>
                 <img class="ltms-sf-banner-img"
                      src="<?php echo esc_url( $vendor->banner ); ?>"
@@ -1200,7 +1201,7 @@ wp_body_open();
 
                 </div><!-- .ltms-sf-content -->
             </div><!-- .ltms-sf-layout -->
-        </div><!-- .ltms-storefront -->
+        </main><!-- .ltms-storefront -->
 
         <!-- P1-2: Quick View modal (hidden, populated by JS) -->
         <div class="ltms-sf-qv-overlay" id="ltms-sf-qv-overlay" aria-hidden="true">

@@ -139,6 +139,7 @@ do_action( 'ltms_before_help_center_plazaviva' );
 ?>
 
 <div class="pv-scope pv-help">
+<main class="pv-help__main">
 
     <?php
     /* =====================================================================
@@ -375,6 +376,7 @@ do_action( 'ltms_before_help_center_plazaviva' );
         </div>
     </section>
 
+</main>
 </div><!-- /.pv-scope.pv-help -->
 
 <?php

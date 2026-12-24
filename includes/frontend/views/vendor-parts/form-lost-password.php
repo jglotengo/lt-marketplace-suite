@@ -39,7 +39,7 @@ defined( 'ABSPATH' ) || exit;
         <?php endif; ?>
     </div>
 
-    <h2 class="ltms-auth-title"><?php esc_html_e( 'Recuperar contraseña', 'ltms' ); ?></h2>
+    <h1 class="ltms-auth-title"><?php esc_html_e( 'Recuperar contraseña', 'ltms' ); ?></h1>
     <p class="ltms-auth-subtitle"><?php esc_html_e( 'Ingresa tu email o usuario de vendedor y te enviaremos un enlace para restablecer tu contraseña.', 'ltms' ); ?></p>
 
     <div id="ltms-lost-password-notice" class="ltms-notice" style="display:none;" role="alert"></div>

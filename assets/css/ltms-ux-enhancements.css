@@ -10811,24 +10811,62 @@ background: var(--ltms-gray-100);
     opacity: 0.7;
 }
 
+/* UIQA-FIX-002: banner de cookies compacto en móvil (no bloquea el viewport)
+   manteniendo targets táctiles de 40px y texto legible. */
 @media (max-width: 768px) {
     .ltms-cookie-consent {
         flex-direction: column;
         align-items: stretch;
-        padding: 16px;
+        gap: 10px;
+        padding: 12px 14px;
     }
 
     .ltms-cookie-content {
         flex-direction: row;
+        align-items: flex-start;
+        gap: 10px;
+        min-width: 0;
+    }
+
+    .ltms-cookie-icon {
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
+    }
+
+    .ltms-cookie-icon svg {
+        width: 22px;
+        height: 22px;
+    }
+
+    .ltms-cookie-text strong {
+        font-size: 0.85rem;
+        margin-bottom: 2px;
+    }
+
+    .ltms-cookie-text p {
+        font-size: 0.72rem;
+        line-height: 1.32;
     }
 
     .ltms-cookie-actions {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 6px;
         justify-content: stretch;
     }
 
     .ltms-cookie-btn {
-        flex: 1;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: initial;
+        min-height: 40px;
+        padding: 6px 5px;
+        font-size: 0.72rem;
+        line-height: 1.2;
         text-align: center;
+        white-space: normal;
     }
 }
 
@@ -12870,11 +12908,11 @@ background: var(--ltms-gray-100);
         left: 0 !important;
         border-radius: 12px 12px 0 0 !important;
     }
-    /* Cookie consent: compacto, no bloquea todo */
+    /* Cookie consent: compacto, no bloquea todo (UIQA-FIX-002) */
     .ltms-cookie-consent {
         max-height: 35vh !important;
         overflow-y: auto !important;
-        padding: 12px 16px !important;
+        padding: 12px 14px !important;
     }
     .ltms-cookie-consent .ltms-cookie-text {
         font-size: 0.75rem !important;

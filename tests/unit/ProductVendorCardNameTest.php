@@ -207,4 +207,17 @@ final class ProductVendorCardNameTest extends LTMS_Unit_Test_Case {
 			'El JS no debe hardcodear "Tienda Lo Tengo" (doble comilla) en las cards.'
 		);
 	}
+
+	public function test_js_does_not_inject_fake_zero_rating(): void {
+		foreach ( [ self::PLUGIN_JS, str_replace( '.js', '.min.js', self::PLUGIN_JS ) ] as $file ) {
+			$this->assertFileExists( $file );
+			$source = file_get_contents( $file );
+			$this->assertStringNotContainsString(
+				'pv-card-rating',
+				$source,
+				'UIQA-FIX-001: enhanceElementorCards no debe inyectar ★★★★★ (0) en tarjetas sin reseñas.'
+			);
+			$this->assertStringNotContainsString( 'ratingEl.innerHTML', $source );
+		}
+	}
 }

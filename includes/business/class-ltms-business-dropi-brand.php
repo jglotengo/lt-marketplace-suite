@@ -134,10 +134,11 @@ class LTMS_Business_Dropi_Brand {
 			$html .= '<p><strong>' . $e( 'Categoría' ) . ':</strong> ' . $e( implode( ', ', array_slice( $cats, 0, 3 ) ) ) . '</p>';
 		}
 
-		$html .= '<h4>' . $e( 'Envíos y entregas' ) . '</h4>'
+		// UIQA-FIX-002: la ficha se muestra bajo el H2 de descripción; las secciones internas son H3.
+		$html .= '<h3>' . $e( 'Envíos y entregas' ) . '</h3>'
 			. '<p>' . $e( 'Despacho por transportadora aliada con guía de rastreo a todo el país. Al confirmar tu compra recibirás el número de guía para seguir tu pedido.' ) . '</p>';
 
-		$html .= '<h4>' . $e( 'Garantía y soporte' ) . '</h4>'
+		$html .= '<h3>' . $e( 'Garantía y soporte' ) . '</h3>'
 			. '<p>' . $e( 'Compra protegida: soporte y garantía ' . $cfg['brand_name'] . '.' ) . ' '
 			. $e( 'Tienes derecho de retracto dentro de los 5 días hábiles siguientes a la compra (Ley 1480 de 2011), siempre que el producto esté sin uso y con su empaque original.' ) . '</p>';
 

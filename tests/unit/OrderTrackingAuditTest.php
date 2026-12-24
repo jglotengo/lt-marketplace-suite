@@ -541,6 +541,24 @@ final class OrderTrackingAuditTest extends LTMS_Unit_Test_Case {
 	}
 
 	/**
+	 * UIQA-FIX-001: /seguimiento sin order_id mostraba el estado de error
+	 * "Orden no encontrada". Debe ser el estado inicial de consulta con H1
+	 * "Sigue tu pedido"; el error queda reservado para órdenes inexistentes o
+	 * sin permiso.
+	 */
+	public function test_uiqa_initial_lookup_state_is_not_error(): void {
+		$this->assertFileExists( $this->template_path );
+		$src = file_get_contents( $this->template_path );
+
+		$this->assertStringContainsString( "\$pv_tracking_state    = 'search';", $src );
+		$this->assertStringContainsString( "if ( ! \$pv_request_order_id ) {", $src );
+		$this->assertStringContainsString( "__( 'Ingresa tu número de orden para consultar el estado de tu envío.', 'ltms' )", $src );
+		$this->assertStringContainsString( "\$pv_tracking_title = __( 'Sigue tu pedido', 'ltms' );", $src );
+		$this->assertStringContainsString( "'search' === \$pv_tracking_state ? '' : ' pv-tracking__main--error'", $src );
+		$this->assertStringContainsString( '<?php echo esc_html( $pv_tracking_title ); ?>', $src );
+	}
+
+	/**
 	 * Re-audit (regresión del header): el header del template aún muestra
 	 * número de orden, fecha, total y status — los fixes OT-001/002/003
 	 * son de la lógica de acceso/timeline/auto-reload, no del header.

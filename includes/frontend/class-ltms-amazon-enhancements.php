@@ -247,11 +247,12 @@ class LTMS_Amazon_Enhancements {
         ] );
 
         if ( ! $query->have_posts() ) return;
+        /* UIQA-FIX-002: el bloque se inyecta tras el H1 del producto; su título es H2. */
         ?>
         <div class="ltms-addon-items" style="margin:20px 0;padding:16px;border:1px solid #e5e7eb;border-radius:10px;">
-            <h4 style="margin:0 0 12px;font-size:14px;font-weight:700;">
+            <h2 style="margin:0 0 12px;font-size:14px;font-weight:700;">
                 &#x1F4E6; <?php esc_html_e( 'Añade estos productos complementarios', 'ltms' ); ?>
-            </h4>
+            </h2>
             <div class="ltms-addon-items__grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;">
                 <?php while ( $query->have_posts() ) : $query->the_post();
                     $addon = wc_get_product( get_the_ID() );

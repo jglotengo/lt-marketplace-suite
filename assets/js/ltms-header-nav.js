@@ -134,7 +134,7 @@
         var clienteUrl = d.mi_cuenta_url || '/mi-cuenta/';
 
         // Construir HTML de botones (en la home nativa: solo cuenta)
-        var $wrap = $('<div class="ltms-header-access" id="ltms-header-access"></div>');
+        var $wrap = $('<div class="ltms-header-access"></div>');
         if (!isNativeHome) $wrap.append(buildSellerBtn(sellerUrl));
         var cHTML = buildClienteBtn(clienteUrl);
         if (cHTML) $wrap.append(cHTML);

@@ -110,6 +110,8 @@ final class PublicUxPolishTest extends LTMS_Unit_Test_Case {
 
 		$this->assertStringContainsString( '<h1 class="ltms-sf-name" itemprop="name">', $php, 'El nombre del vendedor debe ser visible incluso con banner propio.' );
 		$this->assertStringNotContainsString( 'ltms-sf-name<?php', $php, 'El H1 no debe volver a ocultarse condicionalmente.' );
+		$this->assertStringContainsString( "ltms-sf-banner<?php echo \$vendor->banner ? '' : ' ltms-sf-banner--fallback'; ?>", $php, 'UIQA-FIX-001: sin banner el fallback debe activarse en servidor para que el overlay no desborde hacia el header sticky.' );
+		$this->assertStringContainsString( 'body.ltms-storefront-page .ltms-sf-banner .ltms-sf-name { font-size: clamp(22px, 2.4vw, 30px) !important; line-height: 1.2 !important; }', $css, 'UIQA-FIX-001: el H1 debe conservar la escala del storefront y no la del tema.' );
 		$this->assertStringContainsString( '.ltms-sf-banner-img.is-broken', $css );
 		$this->assertStringContainsString( '.ltms-sf-banner--fallback .ltms-sf-banner-overlay', $css );
 		$this->assertStringContainsString( 'body.ltms-storefront-page .ltms-sf-banner .ltms-sf-name { color: #FFFFFF !important; }', $css, 'El nombre debe conservar contraste AA sobre el fallback rojo.' );

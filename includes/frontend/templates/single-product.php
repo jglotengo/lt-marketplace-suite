@@ -139,13 +139,24 @@ if ( $manage_stock && null !== $stock_qty ) {
         $stock_pct = (int) min( 100, max( 4, round( ( $stock_qty / $cap ) * 100 ) ) );
         if ( $stock_qty <= $low_amount ) {
             $stock_bar_class = 'pv-stock-bar--danger';
-            /* translators: %d: unidades restantes. */
-            $stock_label = sprintf( __( '¡Solo quedan %d unidades!', 'ltms' ), $stock_qty );
+            $stock_label = sprintf(
+                /* translators: %d: unidades restantes. */
+                _n( '¡Solo queda %d unidad!', '¡Solo quedan %d unidades!', $stock_qty, 'ltms' ),
+                $stock_qty
+            );
         } elseif ( $stock_qty <= $low_amount * 2 ) {
             $stock_bar_class = 'pv-stock-bar--warn';
-            $stock_label = sprintf( __( 'Stock limitado (%d unidades)', 'ltms' ), $stock_qty );
+            $stock_label = sprintf(
+                /* translators: %d: unidades restantes. */
+                _n( 'Stock limitado (%d unidad)', 'Stock limitado (%d unidades)', $stock_qty, 'ltms' ),
+                $stock_qty
+            );
         } else {
-            $stock_label = sprintf( __( '%d unidades disponibles', 'ltms' ), $stock_qty );
+            $stock_label = sprintf(
+                /* translators: %d: unidades disponibles. */
+                _n( '%d unidad disponible', '%d unidades disponibles', $stock_qty, 'ltms' ),
+                $stock_qty
+            );
         }
     }
 } elseif ( $in_stock ) {
@@ -642,9 +653,10 @@ do_action( 'woocommerce_before_main_content' );
                     $_has_dims = $product->has_dimensions();
                     $_shipping_class = $product->get_shipping_class();
                     if ( $_has_weight || $_has_dims || $_shipping_class ) :
+                    // UIQA-FIX-002: la tarjeta va bajo el H2 de envíos; su título es H3.
                     ?>
                     <div class="pv-info-card pv-info-card--neutral">
-                        <h4 class="pv-info-card__title">📦 <?php esc_html_e( 'Datos de envío', 'ltms' ); ?></h4>
+                        <h3 class="pv-info-card__title">📦 <?php esc_html_e( 'Datos de envío', 'ltms' ); ?></h3>
                         <ul class="pv-info-card__list">
                             <?php if ( $_has_weight ) : ?>
                             <li><strong><?php esc_html_e( 'Peso:', 'ltms' ); ?></strong> <?php echo esc_html( wc_format_weight( $product->get_weight() ) ); ?></li>

@@ -121,23 +121,23 @@ $pv_cats     = array_slice( array_values( $pv_cats_raw ), 0, 15 );
             </div>
 
             <div class="pv-shop__filter">
-                <h4 class="pv-shop__filter-title"><?php esc_html_e( 'Precio', 'ltms' ); ?></h4>
+                <h3 class="pv-shop__filter-title"><?php esc_html_e( 'Precio', 'ltms' ); ?></h3>
                 <form method="get" action="<?php echo esc_url( $pv_shop_base ); ?>" class="pv-shop__filter-price">
                     <?php if ( $pv_instock ) : ?><input type="hidden" name="instock" value="1"><?php endif; ?>
                     <?php if ( $pv_is_kache ) : ?><input type="hidden" name="ltms_kache" value="1"><?php endif; ?>
                     <?php if ( $pv_cat_slug ) : ?><input type="hidden" name="product_cat" value="<?php echo esc_attr( $pv_cat_slug ); ?>"><?php endif; ?>
                     <?php if ( ! empty( $pv_cat_slugs ) ) : ?><input type="hidden" name="ltms_cats" value="<?php echo esc_attr( implode( ',', $pv_cat_slugs ) ); ?>"><?php endif; ?>
                     <div class="pv-shop__price-field">
-                        <input type="number" name="min_price" min="0" step="1" placeholder="<?php esc_attr_e( 'Min', 'ltms' ); ?>" value="<?php echo esc_attr( $pv_min ); ?>">
+                        <input type="number" name="min_price" min="0" step="1" placeholder="<?php esc_attr_e( 'Min', 'ltms' ); ?>" aria-label="<?php esc_attr_e( 'Precio mínimo', 'ltms' ); ?>" value="<?php echo esc_attr( $pv_min ); ?>">
                         <span>&ndash;</span>
-                        <input type="number" name="max_price" min="0" step="1" placeholder="<?php esc_attr_e( 'Max', 'ltms' ); ?>" value="<?php echo esc_attr( $pv_max ); ?>">
+                        <input type="number" name="max_price" min="0" step="1" placeholder="<?php esc_attr_e( 'Max', 'ltms' ); ?>" aria-label="<?php esc_attr_e( 'Precio máximo', 'ltms' ); ?>" value="<?php echo esc_attr( $pv_max ); ?>">
                     </div>
                     <button type="submit" class="pv-btn pv-btn--sm pv-btn--block pv-shop__price-apply"><?php esc_html_e( 'Aplicar', 'ltms' ); ?></button>
                 </form>
             </div>
 
             <div class="pv-shop__filter">
-                <h4 class="pv-shop__filter-title"><?php esc_html_e( 'Categoría', 'ltms' ); ?></h4>
+                <h3 class="pv-shop__filter-title"><?php esc_html_e( 'Categoría', 'ltms' ); ?></h3>
                 <?php
                 /**
                  * CAT-NORM-002 + SHOP-CATS-MULTI (2026-09-29): links
@@ -163,7 +163,7 @@ $pv_cats     = array_slice( array_values( $pv_cats_raw ), 0, 15 );
             </div>
 
             <div class="pv-shop__filter">
-                <h4 class="pv-shop__filter-title"><?php esc_html_e( 'Disponibilidad', 'ltms' ); ?></h4>
+                <h3 class="pv-shop__filter-title"><?php esc_html_e( 'Disponibilidad', 'ltms' ); ?></h3>
                 <?php
                 $pv_qs_stock = $pv_filter;
                 if ( $pv_instock ) { unset( $pv_qs_stock['instock'] ); } else { $pv_qs_stock['instock'] = '1'; }
@@ -281,6 +281,7 @@ $pv_cats     = array_slice( array_values( $pv_cats_raw ), 0, 15 );
             <?php else : ?>
                 <div class="pv-shop__empty">
                     <?php do_action( 'woocommerce_no_products_found' ); ?>
+                    <a class="pv-btn pv-btn--sm pv-shop__empty-cta" href="<?php echo esc_url( $pv_shop_base ); ?>"><?php esc_html_e( 'Ver todos los productos', 'ltms' ); ?></a>
                 </div>
             <?php endif; ?>
 
