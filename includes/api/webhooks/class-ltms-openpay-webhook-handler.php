@@ -1081,13 +1081,3 @@ class LTMS_Openpay_Webhook_Handler {
         return sanitize_text_field( $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0' );
     }
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// SIIGO
-// ─────────────────────────────────────────────────────────────────────────────
-
-/**
- * Class LTMS_Siigo_Webhook_Handler
- *
- * Procesa callbacks de Siigo (estado de facturas electrónicas DIAN).
- */

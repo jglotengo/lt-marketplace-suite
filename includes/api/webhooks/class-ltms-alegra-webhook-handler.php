@@ -80,7 +80,7 @@ final class LTMS_Alegra_Webhook_Handler {
             LTMS_Core_Logger::warning(
                 'ALEGRA_WEBHOOK_AUTH',
                 'Token de webhook Alegra inválido o ausente',
-                [ 'ip' => sanitize_text_field( $_SERVER['REMOTE_ADDR'] ?? '' ) ]
+                [ 'ip' => self::client_ip() ]
             );
             return new \WP_REST_Response( [ 'error' => 'Unauthorized' ], 401 );
         }
@@ -277,16 +277,22 @@ final class LTMS_Alegra_Webhook_Handler {
     /**
      * Resuelve la IP del cliente para rate limiting (API-BUG-19).
      *
+     * WH-AUDIT-002 FIX (AUDIT-WEBHOOKS-PAGOS-2026-12-28, P2 — regresión del
+     * patrón CICLO25-P2-AD-GAP-003): este handler (v2.1.0, posterior al ciclo
+     * C25) reintrodujo la resolución manual del X-Forwarded-For tomando el
+     * ÚLTIMO elemento del chain sin validar el proxy contra
+     * ltms_trusted_proxies — IP spoofing posible para bypassear el rate limit
+     * (cada IP spoofed tendría su propio contador). El test transversal de C25
+     * no lo detectó porque su lista de handlers no incluía a Alegra (ver
+     * AuditCiclo25WebhookConsolidationTest, ahora extendido). Delegar a
+     * get_client_ip_safe(), mismo patrón que Openpay/Addi/Uber/Siigo/ZapSign.
+     *
      * @return string
      */
     private static function client_ip(): string {
-        $ip = sanitize_text_field( $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0' );
-        if ( ! empty( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) {
-            $forwarded = array_filter( array_map( 'trim', explode( ',', sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) ) ) );
-            if ( ! empty( $forwarded ) ) {
-                $ip = end( $forwarded );
-            }
+        if ( class_exists( 'LTMS_Core_Security' ) ) {
+            return LTMS_Core_Security::get_client_ip_safe();
         }
-        return $ip;
+        return sanitize_text_field( $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0' );
     }
 }

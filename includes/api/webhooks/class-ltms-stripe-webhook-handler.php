@@ -510,8 +510,24 @@ class LTMS_Stripe_Webhook_Handler {
         }
 
         // Buscar el pedido por el PaymentIntent que originó la transferencia.
+        // WH-AUDIT-006 FIX (AUDIT-WEBHOOKS-PAGOS-2026-12-28, P3): en Stripe,
+        // transfer.source_transaction es el ID del CARGO (ch_...), no del
+        // PaymentIntent (pi_...). El lookup por meta de PI solo matchea si el
+        // origen es un pi_ — con ch_ la búsqueda fallaba EN SILENCIO y la nota
+        // jamás se escribía (feature muerta). No se persiste mapeo charge→orden
+        // (solo existe _ltms_stripe_payment_intent_id), así que no hay lookup
+        // alternativo honesto: registrar el evento huérfano para visibilidad en
+        // lugar de descartarlo calladamente (patrón OPENPAY_WEBHOOK_ORPHAN_EVENT).
         $order = self::find_order_by_payment_intent( (string) $source_tx );
         if ( ! $order ) {
+            LTMS_Core_Logger::info(
+                'STRIPE_TRANSFER_NO_ORDER',
+                sprintf(
+                    'Transfer %s (source_transaction %s) sin orden vinculada — el origen es un charge id sin mapeo charge→orden. Nota no registrada.',
+                    (string) $transfer_id,
+                    (string) $source_tx
+                )
+            );
             return;
         }
 

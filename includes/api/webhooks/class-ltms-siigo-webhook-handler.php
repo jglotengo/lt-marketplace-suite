@@ -107,13 +107,3 @@ class LTMS_Siigo_Webhook_Handler {
         return sanitize_text_field( $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0' );
     }
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// AVEONLINE
-// ─────────────────────────────────────────────────────────────────────────────
-
-/**
- * Class LTMS_Aveonline_Webhook_Handler
- *
- * Procesa eventos de estado de envío de Aveonline.
- */

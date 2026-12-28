@@ -160,6 +160,43 @@ class LTMS_Aveonline_Webhook_Handler {
             self::log_warning( 'IP_ALLOWLIST_EMPTY', 'ltms_aveonline_webhook_ips no configurado; saltando verificación de IP.' );
         }
 
+        // ── 1. Validar token ──────────────────────────────────────────────────
+        // AO-BUG-1 FIX: fail-closed when the configured token is empty AND use
+        // hash_equals() for timing-safe comparison (prevents timing attacks on
+        // the token). Previously, an empty option made the check pass for any
+        // payload, allowing forged delivery webhooks.
+        //
+        // WH-AUDIT-003 FIX (AUDIT-WEBHOOKS-PAGOS-2026-12-28, P2): la validación
+        // de token debe ejecutarse ANTES de tocar el transient de dedup. Antes,
+        // la clave de idempotencia se escribía ANTES del token check — un
+        // atacante SIN token podía pre-quemar la clave dedup de un evento
+        // futuro legítimo (el event_id deriva solo de guia/estado/fecha, que
+        // son predecibles): cuando el evento real llegaba, caía en "Evento ya
+        // procesado" y su actualización de estado se PERDÍA. Mismo orden que
+        // Addi/Siigo/Openpay/Alegra/Stripe: autenticar primero, dedup después.
+        $token_recibido  = sanitize_text_field( (string) ( $body['token'] ?? '' ) );
+        $token_esperado  = trim( (string) get_option( 'ltms_aveonline_webhook_token', '' ) );
+
+        if ( $token_esperado === '' ) {
+            self::log_warning( 'TOKEN_NOT_CONFIGURED', 'ltms_aveonline_webhook_token vacío — fail-closed.' );
+            return new WP_REST_Response(
+                [ 'success' => false, 'messages' => 'Webhook no configurado.' ],
+                403
+            );
+        }
+
+        if ( ! hash_equals( $token_esperado, $token_recibido ) ) {
+            // WH-AUDIT-005 FIX: el token recibido es material sensible (puede
+            // ser el token real con un typo de la integración) — no loguearlo
+            // completo; solo un prefijo para correlacionar intentos.
+            self::log_warning( 'TOKEN_MISMATCH', 'recibido=' . substr( $token_recibido, 0, 4 ) . '...' );
+            return new WP_REST_Response(
+                [ 'success' => false, 'messages' => 'Token inválido.' ],
+                401
+            );
+        }
+
+        // ── 2. Dedup de eventos (post-autenticación) ──────────────────────────
         // AO-BUG-2 FIX: event-level idempotency. AveOnline retries the same
         // webhook on timeout. Without dedup, retries produce duplicate rows in
         // lt_aveonline_tracking_events and re-fire `ltms_shipping_delivered`
@@ -181,31 +218,7 @@ class LTMS_Aveonline_Webhook_Handler {
         }
         set_transient( $cache_key, true, HOUR_IN_SECONDS );
 
-        // ── 1. Validar token ──────────────────────────────────────────────────
-        // AO-BUG-1 FIX: fail-closed when the configured token is empty AND use
-        // hash_equals() for timing-safe comparison (prevents timing attacks on
-        // the token). Previously, an empty option made the check pass for any
-        // payload, allowing forged delivery webhooks.
-        $token_recibido  = sanitize_text_field( (string) ( $body['token'] ?? '' ) );
-        $token_esperado  = trim( (string) get_option( 'ltms_aveonline_webhook_token', '' ) );
-
-        if ( $token_esperado === '' ) {
-            self::log_warning( 'TOKEN_NOT_CONFIGURED', 'ltms_aveonline_webhook_token vacío — fail-closed.' );
-            return new WP_REST_Response(
-                [ 'success' => false, 'messages' => 'Webhook no configurado.' ],
-                403
-            );
-        }
-
-        if ( ! hash_equals( $token_esperado, $token_recibido ) ) {
-            self::log_warning( 'TOKEN_MISMATCH', "recibido={$token_recibido}" );
-            return new WP_REST_Response(
-                [ 'success' => false, 'messages' => 'Token inválido.' ],
-                401
-            );
-        }
-
-        // ── 2. Extraer campos del payload ─────────────────────────────────────
+        // ── 3. Extraer campos del payload ─────────────────────────────────────
         $guia                   = sanitize_text_field( (string) ( $body['guia']                ?? '' ) );
         $pedido_id_raw          = sanitize_text_field( (string) ( $body['pedido_id']           ?? '' ) );
         $numero_pedido_externo  = sanitize_text_field( (string) ( $body['numeropedidoExterno'] ?? '' ) );
@@ -227,10 +240,10 @@ class LTMS_Aveonline_Webhook_Handler {
             );
         }
 
-        // ── 3. Resolver order_id de WooCommerce ───────────────────────────────
+        // ── 4. Resolver order_id de WooCommerce ───────────────────────────────
         $order_id = self::resolve_order_id( $pedido_id_raw, $numero_pedido_externo, $guia );
 
-        // ── 4. Tomar el estado más reciente (último elemento del array) ────────
+        // ── 5. Tomar el estado más reciente (último elemento del array) ────────
         $last = end( $estados );
         $estado_id     = sanitize_text_field( (string) ( $last['estado_id']              ?? '' ) );
         $nombre_estado = sanitize_text_field( (string) ( $last['nombre_estado']          ?? '' ) );
@@ -242,7 +255,7 @@ class LTMS_Aveonline_Webhook_Handler {
 
         $accion = self::resolve_accion( $estado_id, $nombre_estado );
 
-        // ── 5. Persistir eventos (todos los estados del array) ────────────────
+        // ── 6. Persistir eventos (todos los estados del array) ────────────────
         global $wpdb;
         $table_events = $wpdb->prefix . self::TABLE_EVENTS;
 
@@ -269,14 +282,14 @@ class LTMS_Aveonline_Webhook_Handler {
             ], [ '%s','%s','%s','%d','%s','%s','%s','%s','%s','%s','%s','%s','%s','%s','%s' ] );
         }
 
-        // ── 6. Actualizar pedido WooCommerce ──────────────────────────────────
+        // ── 7. Actualizar pedido WooCommerce ──────────────────────────────────
         if ( $order_id ) {
             self::update_order( $order_id, $guia, $estado_id, $nombre_estado,
                 $fecha_creacion, $fecha_novedad, $comentario, $tipo_novedad,
                 $guia_digitalizada, $fecha_entrega, $accion );
         }
 
-        // ── 7. Log ────────────────────────────────────────────────────────────
+        // ── 8. Log ────────────────────────────────────────────────────────────
         self::log_info(
             "guia={$guia} estado_id={$estado_id} nombre={$nombre_estado} accion={$accion} order_id={$order_id}"
         );

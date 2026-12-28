@@ -184,13 +184,3 @@ class LTMS_Addi_Webhook_Handler {
         return sanitize_text_field( $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0' );
     }
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// OPENPAY
-// ─────────────────────────────────────────────────────────────────────────────
-
-/**
- * Class LTMS_Openpay_Webhook_Handler
- *
- * Procesa notificaciones de Openpay (charge.succeeded, charge.failed, refund.*).
- */

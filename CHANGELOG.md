@@ -4,6 +4,31 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-28 (AUDIT-WEBHOOKS-PAGOS)
+
+### Fixed — AUDIT-WEBHOOKS-PAGOS-2026-12-28 (`WH-AUDIT-001..006`): módulo de webhooks (router + 9 handlers)
+
+> Auditoría E2E de `includes/api/webhooks/` (router + Openpay, Stripe, Addi, Aveonline, Uber Direct, Alegra, Siigo, ZapSign) con verificación de routing en producción.
+
+- **WH-AUDIT-001 (P1, routing):** el regex genérico del router (`/webhooks/{provider}`) se registra ANTES que las rutas dedicadas de cada handler (orden en `LTMS_Kernel::boot_api_integrations()`) y WP REST despacha al primer patrón que matchea (`WP_REST_Server::find_handler_for_request` itera endpoints en orden de registro, sin sort por especificidad) → `POST /webhooks/stripe` y `/webhooks/uber-direct` respondían **404 "Unknown provider" sin log** (verificado en producción: HTTP 404 y cero filas en `lt_webhook_logs` para ambos). Stripe es gateway de pago (`payment_intent.succeeded`) y Uber Direct dispara `ltms_shipping_delivered` (liberación de holds). Fix: `'stripe'` y `'uber-direct'` agregados al mapa del router (fuente canónica de despacho; sus rutas dedicadas quedan como alias que despachan al mismo `handle()`) + warning `WEBHOOK_UNKNOWN_PROVIDER` con dedup por IP/minuto para providers desconocidos (antes el fallo de routing era 100% silencioso). Tests runtime del `dispatch()`: stripe/uber-direct devuelven el 401 fail-closed del handler, no el 404 del router.
+- **WH-AUDIT-002 (P2, regresión CICLO25):** `client_ip()` de Alegra (v2.1.0, posterior al ciclo C25) reintrodujo la resolución manual del X-Forwarded-For (último elemento del chain sin validar `ltms_trusted_proxies`) — IP spoofing para bypassear el rate limit. El test transversal de C25 no lo detectó porque su lista no incluía a Alegra. Fix: delegar a `get_client_ip_safe()` (patrón de los otros 5 handlers) + Alegra agregado a la lista transversal de `AuditCiclo25WebhookConsolidationTest`.
+- **WH-AUDIT-003 (P2):** en Aveonline la clave de dedup de eventos (`ltms_ave_wh_seen_*`) se escribía ANTES de validar el token — un atacante sin token podía pre-quemar la clave de un evento futuro legítimo (el `event_id` deriva de guia/estado/fecha predecibles) y hacer que el evento real se descartara como "ya procesado". Fix: token check primero, dedup después (mismo orden que Addi/Siigo/Openpay/Alegra/Stripe). Duplicados con token inválido ahora responden 401 (antes 200).
+- **WH-AUDIT-004 (P2, higiene):** docblocks huérfanos en `class-ltms-addi-webhook-handler.php` (`// OPENPAY`), `class-ltms-siigo-webhook-handler.php` (`// AVEONLINE`) y `class-ltms-openpay-webhook-handler.php` (`// SIIGO`) — restos de un refactor de split que documentaban clases que viven en otros archivos. Eliminados.
+- **WH-AUDIT-005 (P3):** el log `TOKEN_MISMATCH` de Aveonline escribía el token recibido completo (material sensible). Fix: solo prefijo de 4 caracteres.
+- **WH-AUDIT-006 (P3):** `transfer.created` de Stripe descartaba en silencio el evento sin orden vinculada (`source_transaction` es un charge id `ch_...` mientras el lookup busca meta de PaymentIntent) — feature de nota muerta. Fix: log `STRIPE_TRANSFER_NO_ORDER` para visibilidad (sin tocar el gateway).
+- **Verificado OK sin cambios:** Openpay (AUTH-HARDEN, IDEMPOTENCY-RELEASE, AD-GAP-001, POST-03), Stripe (SDK signature, dedup post-proceso, retry 500), Addi (`verify_application` con monto/moneda, reconcile de efectos pagados), ZapSign (ZS-E1 del ciclo 2026-12-19), Alegra (AC-002), Aveonline (AO-BUG-1/2/12/13).
+- Tests: `WebhookRoutingAuditTest` nuevo (12 tests / 44 assertions — runtime del router + source-based por hallazgo; `@group webhooks`). Stub `WP_REST_Request` extendido con `set_url_params`/`get_param`/`get_params`. Suite completa local: **6,188 tests / 15,354 assertions / 3 skipped — OK** (delta +12 tests / +46 assertions sobre baseline 6,176 / 15,308).
+
+## [Unreleased] — 2026-12-24 (UIQA-FIX-001/002)
+
+### Fixed — accesibilidad y SEO público (backfill documental; el código viajó en commit `57a0f4a9`)
+
+> Ciclo UI/UX público ejecutado el 2026-12-24 sin registro en CHANGELOG/QA_REPORT — backfill para restaurar la trazabilidad.
+
+- **UIQA-FIX-001 (accesibilidad/SEO):** H1 accesible en home y en la vista de invitado de `/mi-cuenta/`; input de newsletter con nombre accesible; reglas de sitemap persistidas en el primer request tras desplegar; vitrina pública en `/vendedor/{slug}/`; feeds públicos con URLs amigables y query vars registradas; sub-sitemaps anunciados solo si existen; `/seguimiento` sin `order_id` muestra estado inicial de consulta (no error); estrellas "(0)" no inyectadas en tarjetas sin reseñas.
+- **UIQA-FIX-002 (jerarquía semántica):** ficha de producto (Dropi/KACHÉ) usa H3 bajo el H2 de descripción (sin H4); drawer del carrito como región de nivel superior con H2/H3 correctos; storefront como landmark principal; banner de cookies compacto en móvil; CTA de salida en estado vacío de Plaza Viva; target táctil 40×40 del botón cerrar del drawer; `.min.css` regenerados.
+- Tests: `UiQaAccessibilityFixTest`, `SeoEndpointRoutesTest`, ampliaciones en `DropiBrandTest`/`KacheAiEnrichmentTest`/`PublicUxPolishTest`/`ProductVendorCardNameTest`/`OrderTrackingAuditTest`/`SitemapTest`. `LTMS_VERSION` 2.9.454 → 2.9.455.
+
 ## [Unreleased] — 2026-12-22 (BACKLOG-SIIGO-MX / BACKLOG-ALEGRA-MX)
 
 ### Fixed — BACKLOG-SIIGO-MX (P2) y BACKLOG-ALEGRA-MX (P3): facturación de vendedores en México

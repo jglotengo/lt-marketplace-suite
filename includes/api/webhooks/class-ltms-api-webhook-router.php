@@ -6,13 +6,16 @@
  * peticiones entrantes al handler específico según el proveedor.
  *
  * Endpoint: POST /wp-json/ltms/v1/webhooks/{provider}
- * Providers soportados: addi, openpay, siigo, aveonline, zapsign
+ * Providers soportados: addi, openpay, siigo, aveonline, zapsign, alegra,
+ * stripe, uber-direct
  *
- * Los handlers de Stripe y Uber Direct registran sus propias rutas.
+ * Stripe y Uber Direct además registran rutas dedicadas propias (alias): el
+ * mapa de este router es la fuente de despacho canónica porque su regex
+ * genérico matchea ANTES (ver WH-AUDIT-001 FIX en $handlers).
  *
  * @package    LTMS
  * @subpackage LTMS/includes/api/webhooks
- * @version    1.7.1
+ * @version    1.7.2
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -30,12 +33,28 @@ final class LTMS_Api_Webhook_Router {
      * @var array<string,string>
      */
     private static array $handlers = [
-        'addi'      => 'LTMS_Addi_Webhook_Handler',
-        'openpay'   => 'LTMS_Openpay_Webhook_Handler',
-        'siigo'     => 'LTMS_Siigo_Webhook_Handler',
-        'aveonline' => 'LTMS_Aveonline_Webhook_Handler',
-        'zapsign'   => 'LTMS_Zapsign_Webhook_Handler',
-        'alegra'    => 'LTMS_Alegra_Webhook_Handler',
+        'addi'        => 'LTMS_Addi_Webhook_Handler',
+        'openpay'     => 'LTMS_Openpay_Webhook_Handler',
+        'siigo'       => 'LTMS_Siigo_Webhook_Handler',
+        'aveonline'   => 'LTMS_Aveonline_Webhook_Handler',
+        'zapsign'     => 'LTMS_Zapsign_Webhook_Handler',
+        'alegra'      => 'LTMS_Alegra_Webhook_Handler',
+        // WH-AUDIT-001 FIX (AUDIT-WEBHOOKS-PAGOS-2026-12-28, P1): el regex
+        // genérico de este router se registra ANTES que las rutas dedicadas de
+        // cada handler (orden en LTMS_Kernel::boot_api_integrations()) y WP
+        // REST despacha al PRIMER patrón que matchea (WP_REST_Server
+        // ::find_handler_for_request itera los endpoints en orden de registro,
+        // sin sort por especificidad). Sin estas entradas, POST /webhooks/stripe
+        // y /webhooks/uber-direct matcheaban ESTA ruta, caían en "Unknown
+        // provider" y respondían 404 SIN log — verificado en producción
+        // (2026-12-28: HTTP 404 y cero filas en lt_webhook_logs para ambos).
+        // Stripe es gateway de pago (payment_intent.succeeded) y Uber Direct
+        // dispara ltms_shipping_delivered (liberación de holds): un 404
+        // silencioso perdía confirmaciones de pago y retenciones de fondos.
+        // Las rutas dedicadas de ambos handlers siguen registradas como alias;
+        // ambas vías despachan al mismo handle().
+        'stripe'      => 'LTMS_Stripe_Webhook_Handler',
+        'uber-direct' => 'LTMS_Uber_Direct_Webhook_Handler',
     ];
 
     /**
@@ -77,6 +96,25 @@ final class LTMS_Api_Webhook_Router {
         $provider = sanitize_key( $request->get_param( 'provider' ) );
 
         if ( ! isset( self::$handlers[ $provider ] ) ) {
+            // WH-AUDIT-001 FIX: los providers desconocidos no dejaban rastro
+            // (ni log ni lt_webhook_logs) — un gap de routing era invisible
+            // hasta que un proveedor real reportaba eventos perdidos. Se
+            // registra warning con dedup por IP/minuto para no inundar el
+            // error_log ante floods al endpoint (el rate limit per-IP vive en
+            // cada handler, no a nivel de router).
+            $dedup_key = 'ltms_wh_unknown_' . md5( self::client_ip() );
+            if ( ! get_transient( $dedup_key ) ) {
+                set_transient( $dedup_key, 1, MINUTE_IN_SECONDS );
+                if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                    LTMS_Core_Logger::warning(
+                        'WEBHOOK_UNKNOWN_PROVIDER',
+                        sprintf(
+                            'Webhook para provider desconocido "%s" rechazado con 404 (posible recon o gap de routing).',
+                            $provider
+                        )
+                    );
+                }
+            }
             return new WP_REST_Response( [ 'error' => 'Unknown provider' ], 404 );
         }
 
@@ -134,6 +172,20 @@ final class LTMS_Api_Webhook_Router {
             'status'     => 'received',
             'created_at' => gmdate( 'Y-m-d H:i:s' ),
         ], [ '%s', '%s', '%s', '%s', '%s', '%s' ] );
+    }
+
+    /**
+     * Resuelve la IP del cliente (patrón transversal C25: delegar a
+     * Core_Security para respetar ltms_trusted_proxies). Usada por el dedup
+     * del log de providers desconocidos.
+     *
+     * @return string
+     */
+    private static function client_ip(): string {
+        if ( class_exists( 'LTMS_Core_Security' ) ) {
+            return LTMS_Core_Security::get_client_ip_safe();
+        }
+        return sanitize_text_field( $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0' );
     }
 
     /** Prevenir instanciación */

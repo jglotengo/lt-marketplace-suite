@@ -40,6 +40,7 @@ if ( ! class_exists( 'WP_REST_Request' ) ) {
         private string $route;
         private string $body    = '';
         private array  $headers = [];
+        private array  $url_params = [];
 
         public function __construct( string $method = '', string $route = '', array $attributes = [] ) {
             $this->method = $method;
@@ -73,6 +74,30 @@ if ( ! class_exists( 'WP_REST_Request' ) ) {
         public function get_json_params(): ?array {
             $decoded = json_decode( $this->body, true );
             return is_array( $decoded ) ? $decoded : null;
+        }
+
+        /**
+         * WH-AUDIT-001 (2026-12-28): params de URL (route args) para testear
+         * el dispatch del router de webhooks. Semántica espejo de WP real:
+         * url_params > body/JSON.
+         */
+        public function set_url_params( array $params ): void {
+            $this->url_params = $params;
+        }
+
+        public function get_param( string $key ): mixed {
+            if ( array_key_exists( $key, $this->url_params ) ) {
+                return $this->url_params[ $key ];
+            }
+            $json = $this->get_json_params();
+            if ( is_array( $json ) && array_key_exists( $key, $json ) ) {
+                return $json[ $key ];
+            }
+            return null;
+        }
+
+        public function get_params(): array {
+            return array_merge( $this->get_json_params() ?? [], $this->url_params );
         }
     }
 }

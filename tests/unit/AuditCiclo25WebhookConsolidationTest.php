@@ -49,6 +49,11 @@ class AuditCiclo25WebhookConsolidationTest extends LTMS_Unit_Test_Case {
 	private const UBER_HANDLER_PATH     = __DIR__ . '/../../includes/api/webhooks/class-ltms-uber-direct-webhook-handler.php';
 	private const ADDI_HANDLER_PATH     = __DIR__ . '/../../includes/api/webhooks/class-ltms-addi-webhook-handler.php';
 	private const ZAPSIGN_HANDLER_PATH  = __DIR__ . '/../../includes/api/webhooks/class-ltms-zapsign-webhook-handler.php';
+	// WH-AUDIT-002 (AUDIT-WEBHOOKS-PAGOS-2026-12-28): el handler de Alegra
+	// (v2.1.0, posterior a C25) reintrodujo el patrón manual X-Forwarded-For
+	// que este ciclo eliminó — nadie lo detectó porque la lista transversal
+	// no lo incluía. Todo handler NUEVO con client_ip() debe añadirse aquí.
+	private const ALEGRA_HANDLER_PATH   = __DIR__ . '/../../includes/api/webhooks/class-ltms-alegra-webhook-handler.php';
 
 	protected function setUp(): void {
 		parent::setUp();
@@ -198,6 +203,7 @@ class AuditCiclo25WebhookConsolidationTest extends LTMS_Unit_Test_Case {
 			self::ADDI_HANDLER_PATH,
 			self::ZAPSIGN_HANDLER_PATH,
 			self::SIIGO_HANDLER_PATH,
+			self::ALEGRA_HANDLER_PATH, // WH-AUDIT-002: incluido tras la regresión de 2026-12-28.
 		];
 
 		foreach ( $handlers_with_client_ip as $path ) {
