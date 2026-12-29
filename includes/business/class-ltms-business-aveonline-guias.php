@@ -175,6 +175,27 @@ class LTMS_Business_Aveonline_Guias {
     }
 
     /**
+     * Notifica al Shipping Cost Ledger la creación de una guía.
+     *
+     * AVE-LEDGER-001 FIX (AUDIT-SHIPPING-AVE-2026-12-28): dispara
+     * `ltms_shipment_created` con el carrier 'aveonline' para que el entry
+     * del ledger pase de 'quoted' a 'shipped' con el tracking number — el
+     * eslabón que faltaba para la conciliación 1:1 contra la factura de
+     * Aveonline (match por número de guía). Mismo contrato que el split
+     * Deprisa. Silencioso si faltan datos (no debe romper la generación
+     * de la guía por un fallo de notificación).
+     *
+     * @param int    $order_id       ID del pedido (0 = guía sin pedido).
+     * @param string $tracking_number Número de guía Aveonline.
+     */
+    public static function notify_shipment_created( int $order_id, string $tracking_number ): void {
+        if ( $order_id <= 0 || '' === $tracking_number ) {
+            return;
+        }
+        do_action( 'ltms_shipment_created', $order_id, $tracking_number, 'aveonline' );
+    }
+
+    /**
      * Persiste una guía generada en la tabla local.
      */
     private static function db_insert( array $data ): void {
@@ -511,7 +532,7 @@ class LTMS_Business_Aveonline_Guias {
             // guía generada desde el dashboard solo se guardaba en
             // lt_aveonline_guias; sin el meta `_ltms_aveonline_tracking` el
             // cron de tracking y el reconciliador de holds no podían localizar
-            // la guía del pedido → si el webhook no resolvía el order_id, el
+            // la guía del pedido — si el webhook no resolvía el order_id, el
             // hold quedaba congelado indefinidamente.
             if ( $order_id ) {
                 $order = wc_get_order( $order_id );
@@ -519,6 +540,15 @@ class LTMS_Business_Aveonline_Guias {
                     $order->update_meta_data( '_ltms_aveonline_tracking', (string) $result['tracking_number'] );
                     $order->save();
                 }
+
+                // AVE-LEDGER-001 FIX (AUDIT-SHIPPING-AVE-2026-12-28): notificar
+                // al Shipping Cost Ledger que la guía fue creada — marca el
+                // entry 'quoted' como 'shipped' con el tracking number. Sin
+                // esto el ledger quedaba en 'quoted' sin tracking y la
+                // conciliación 1:1 contra la factura de Aveonline (match por
+                // número de guía) se degradaba. Mismo contrato que el split
+                // Deprisa (do_action con carrier 'aveonline').
+                self::notify_shipment_created( (int) $order_id, (string) $result['tracking_number'] );
             }
 
             wp_send_json_success( [
