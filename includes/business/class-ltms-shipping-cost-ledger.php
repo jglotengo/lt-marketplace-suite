@@ -96,6 +96,24 @@ class LTMS_Shipping_Cost_Ledger {
     // =====================================================================
 
     /**
+     * AUDIT-SHIPPING-ABS-001 FIX (2026-12-28): quién absorbe el costo del
+     * envío con tarifa $0 para el comprador.
+     *
+     *   - 'vendor'   (default, comportamiento histórico): el costo real se
+     *     debita de la wallet del VENDEDOR al completarse el pago.
+     *   - 'platform': Lo Tengo absorbe el costo — el entry del ledger queda
+     *     con vendor_charged=0 (sin débito al vendor) y el quote_cost se
+     *     conserva para la conciliación 1:1 contra la factura del carrier
+     *     (Aveonline). La plataforma paga la factura mensual y concilia.
+     *
+     * @return string 'vendor'|'platform'
+     */
+    public static function absorbed_payer(): string {
+        $payer = (string) LTMS_Core_Config::get( 'ltms_shipping_absorbed_payer', 'vendor' );
+        return $payer === 'platform' ? 'platform' : 'vendor';
+    }
+
+    /**
      * Registra (o actualiza) un entry del ledger cuando se paga un pedido.
      *
      * Reemplaza a LTMS_Order_Paid_Listener::record_carrier_shipping_cost().
@@ -145,6 +163,11 @@ class LTMS_Shipping_Cost_Ledger {
             // Resolver el vendor_id principal del pedido (single-vendor fallback).
             $primary_vendor_id = (int) $order->get_meta( '_ltms_vendor_id' );
 
+            // AUDIT-SHIPPING-ABS-001: en modo 'platform' el vendor NO se debita
+            // (vendor_charged=0) — el costo queda solo en el ledger de la
+            // plataforma para conciliar contra la factura del carrier.
+            $is_platform_payer = self::absorbed_payer() === 'platform';
+
             $shipping_methods = $order->get_shipping_methods();
 
             // CASO A: Sin shipping methods explícitos (algunos gateways no los crean).
@@ -159,7 +182,7 @@ class LTMS_Shipping_Cost_Ledger {
                     'tracking_number' => null,
                     'quote_cost'      => $absorbed_cost > 0 ? $absorbed_cost : $buyer_paid,
                     'buyer_paid'      => $buyer_paid,
-                    'vendor_charged'  => $absorbed_cost,
+                    'vendor_charged'  => $is_platform_payer ? 0.0 : $absorbed_cost,
                     'currency'        => $currency,
                     'country_code'    => $country,
                     'status'          => self::STATUS_QUOTED,
@@ -213,6 +236,14 @@ class LTMS_Shipping_Cost_Ledger {
                 }
 
                 $quote_cost = $line_absorbed > 0 ? $line_absorbed : $line_buyer_paid;
+                // AUDIT-SHIPPING-ABS-001: en modo platform el quote_cost del
+                // entry conserva el costo REAL absorbido (para la varianza de
+                // conciliación) aunque vendor_charged sea 0.
+                if ( $is_platform_payer && $absorbed_cost > 0 ) {
+                    $quote_cost = count( $shipping_methods ) === 1
+                        ? $absorbed_cost
+                        : round( $absorbed_cost / count( $shipping_methods ), 2 );
+                }
 
                 // v2.8.4: En modo SHARED, el quote_cost es el costo TOTAL cotizado
                 // (no solo lo que absorbe el vendor), para conciliación correcta.
@@ -238,7 +269,7 @@ class LTMS_Shipping_Cost_Ledger {
                     'tracking_number' => null,
                     'quote_cost'      => $quote_cost,
                     'buyer_paid'      => $line_buyer_paid,
-                    'vendor_charged'  => $line_absorbed,
+                    'vendor_charged'  => $is_platform_payer ? 0.0 : $line_absorbed,
                     'currency'        => $currency,
                     'country_code'    => $country,
                     'status'          => self::STATUS_QUOTED,
@@ -249,7 +280,9 @@ class LTMS_Shipping_Cost_Ledger {
                     $entries[] = $entry_id;
 
                     // Debitar al vendor (si aplica modo absorbed o shared).
-                    if ( $line_absorbed > 0 && $line_vendor_id > 0 ) {
+                    // AUDIT-SHIPPING-ABS-001: en modo 'platform' NO hay débito —
+                    // la plataforma absorbe y concilia contra la factura.
+                    if ( ! $is_platform_payer && $line_absorbed > 0 && $line_vendor_id > 0 ) {
                         self::debit_vendor_for_shipping( $entry_id, $line_vendor_id, $line_absorbed, $order_id, $currency );
                     }
                 }
