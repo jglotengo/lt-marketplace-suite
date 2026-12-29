@@ -62,7 +62,12 @@ class AuditCiclo33SSLVerifyTransversalTest extends LTMS_Unit_Test_Case {
 	private const PUBLIC_AUTH_HANDLER_PATH         = __DIR__ . '/../../includes/frontend/class-ltms-public-auth-handler.php';
 	private const VENDOR_INVOICING_GENERATOR_PATH  = __DIR__ . '/../../includes/frontend/class-ltms-vendor-invoicing-generator.php';
 	private const VENDOR_INVOICING_SETTINGS_PATH   = __DIR__ . '/../../includes/frontend/class-ltms-vendor-invoicing-settings.php';
-	private const DEPRISA_API_PATH                 = __DIR__ . '/../../includes/deprisa/class-ltms-api-deprisa.php';
+	// AUDIT-DEPRISA-2026-12-28: el cliente canónico de Deprisa es
+	// includes/api/class-ltms-api-deprisa.php (LTMS_Api_Deprisa — la usan el
+	// order split, el tracking cron y devoluciones). La clase duplicada
+	// includes/deprisa/class-ltms-api-deprisa.php (LTMS_Deprisa_API, 947
+	// líneas sin consumers) fue eliminada y sus tags C33 migraron aquí.
+	private const DEPRISA_API_PATH                 = __DIR__ . '/../../includes/api/class-ltms-api-deprisa.php';
 	private const API_GATEWAYS_PATH                = __DIR__ . '/../../includes/api/gateways/class-ltms-api-gateways.php';
 
 	// Paths para cross-checks invariantes previos.

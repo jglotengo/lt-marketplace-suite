@@ -651,9 +651,7 @@ function ltms_load_autoloader(): void {
                 'ltms-alegra-sync'              => 'business/class-ltms-alegra-sync.php',
                 'ltms-alegra-webhook-handler'   => 'api/webhooks/class-ltms-alegra-webhook-handler.php',
                 'ltms-api-deprisa'              => 'api/class-ltms-api-deprisa.php',
-                'ltms-deprisa-shipping'         => 'business/class-ltms-deprisa-shipping.php',
                 'ltms-settings-deprisa'            => 'settings/class-ltms-settings-deprisa.php',
-                'ltms-deprisa-order-metabox'       => 'admin/class-ltms-deprisa-order-metabox.php',
                 'ltms-deprisa-shipping-method'     => 'shipping/class-ltms-deprisa-shipping-method.php',
                 // v2.9.2 — Ave-Hub: listener genérico de reporte de estados (envíos propios)
                 'ltms-aveonline-hub-listener'      => 'business/listeners/class-ltms-aveonline-hub-listener.php',

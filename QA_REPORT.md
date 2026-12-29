@@ -9,6 +9,26 @@
 
 ---
 
+## 0.66. AUDIT-DEPRISA-2026-12-28 — Módulo Deprisa (loader dual, API clients, split, tracking, devoluciones)
+
+**Scope:** auditoría E2E de `includes/deprisa/` (loader procedural activo + drop-in inactivo, API clients, order split multi-origen, tracking cron, devoluciones, metabox, vendor settings) + consumidores (plugin main lazy map, kernel shipping, cron manager) con verificación de estado en producción (`ltms_deprisa_enabled="no"`, credenciales configuradas, sandbox=1, 0 pedidos con guías).
+
+**Hallazgos corregidos:**
+- **DP-E2E-001 (P1, verificado en producción):** el gate `(bool) get_option( 'ltms_deprisa_enabled' )` trataba el valor legacy **"no"** como HABILITADO (string truthy en PHP) — módulo activo pese a estar deshabilitado: cron de tracking hourly contra la API, metabox registrado, split disparándose en processing. Fix: helper estricto `ltms_deprisa_is_enabled()` (acepta `true/1/'1'/'yes'`) en el loader, usado por los 5 gates.
+- **DP-E2E-002 (P1):** `Devoluciones::cancelar()` instanciaba la API con variables INDEFINIDAS → TypeError atrapado → la cancelación en Deprisa fallaba SIEMPRE y la guía de devolución quedaba activa (cobro continuo). Fix: línea rota eliminada.
+- **DP-E2E-003 (P2):** `on_order_processing` generaba guías Deprisa para pedidos de Heka/Aveonline/Uber/99Envios (contradice el intent declarado de AUDIT-SHIPPING-ENGINE #3; Deprisa no está en checkout → `has_deprisa` siempre false). Fix: split automático solo con método Deprisa; botón manual del metabox para casos edge.
+- **DP-E2E-004 (P2, ~1,700 líneas muertas):** eliminados `deprisa/class-ltms-api-deprisa.php` (LTMS_Deprisa_API, 947 líneas, cero consumers — el canónico es `LTMS_Api_Deprisa` en `api/`), `admin/class-ltms-deprisa-order-metabox.php` (legacy v1.8.0), `business/class-ltms-deprisa-shipping.php` y `deprisa/class-ltms-settings-deprisa.php` (copia íntegra de settings, jamás cargada — el shim delega a `settings/`). Require del loader + entradas del autoloader lazy limpiadas; classmap regenerado. Tags C33 migrados al cliente canónico con test transversal actualizado (cardinalidad 32 intacta).
+- **DP-E2E-005 (P3):** metabox leía `fechaEvento` (inexistente) en vez de `fecha_evento`.
+- **DP-E2E-006 (P3):** capability check `manage_options` en `save()` de settings.
+
+**Verificado OK sin cambios:** cliente canónico `LTMS_Api_Deprisa` (Basic Auth, esc_xml, LIBXML_NONET, C33, idempotency-key), split multi-origen (bodega por vendedor, contraentrega 3027, idempotencia, SHIPPING-LEDGER), tracking cron (lock atómico, paginación, atascos >30 días, hold con idempotencia), devoluciones (idempotencia, inversión remitente/destinatario), metabox (nonce por pedido + capability en PDF), vendor settings (nonce por usuario + allowlist), bootstrap DP-BUG-8.
+
+**Notas de producción:** (1) con el gate estricto, Deprisa queda correctamente deshabilitado; (2) `LTMS_Deprisa_Shipping_Method` no está registrado como método de checkout (solo en el drop-in inactivo) — Deprisa opera como generador de guías en `processing`, documentado; (3) classmap de vendor/ regenerado localmente y commiteado.
+
+**Tests:** `DeprisaAuditTest` nuevo (11 tests, `@group deprisa`); C33 (66 OK), EXCMSG (EscMsgAdmin/EscMsgBookingOthers) y EncryptionV2 re-anclados a archivos vivos. Batch: **229 tests / 755 assertions — OK**. `php -l` en 9 archivos: OK. Suite completa local: **6,209 tests / 15,441 assertions / 3 skipped — OK** (baseline 6,198 / 15,403; delta +11 / +38).
+
+---
+
 ## 0.65. AUDIT-BOOKING-E2E-2026-12-28 — Vertical de reservas (calendario, slots, temporadas, políticas, cron)
 
 **Scope:** auditoría E2E de `includes/booking/` (5 clases: Manager 1.020 líneas, Calendar, Season Manager, Policy Handler, Notifications) + sus consumidores (kernel product type `ltms_bookable`, carrito BC-C1/C2/C3, AJAX del panel vendor en `class-ltms-frontend-booking-handler.php`, cron `ltms_cron_cleanup_pending_bookings`). Complementa el fix puntual BC-C1/C2/C3 (2026-12-20) con el resto del viaje de la reserva.

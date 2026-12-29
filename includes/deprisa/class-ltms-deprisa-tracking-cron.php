@@ -56,7 +56,10 @@ class LTMS_Deprisa_Tracking_Cron {
     /* ------------------------------------------------------------------ */
 
     public static function run(): void {
-        if ( ! get_option( 'ltms_deprisa_enabled' ) ) return;
+        // AUDIT-DEPRISA-2026-12-28 FIX (DP-E2E-001): gate estricto — con el
+        // valor legacy "no" el `(bool)` implícito dejaba pasar y el cron
+        // corría cada hora pese a estar deshabilitado en producción.
+        if ( ! function_exists( 'ltms_deprisa_is_enabled' ) || ! ltms_deprisa_is_enabled() ) return;
 
         // DP-BUG-9 + CRON-AUDIT-P2: lock atómico en wp_options.
         if ( ! \LTMS_Core_Cron_Manager::atomic_lock_acquire( self::LOCK_KEY, 30 * MINUTE_IN_SECONDS ) ) {

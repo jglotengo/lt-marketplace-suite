@@ -51,7 +51,10 @@ class EscMsgBookingOthersTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
 			'business/class-ltms-donation-manager.php'            => 2,
 			'booking/class-ltms-booking-manager.php'              => 2,
 			'settings/class-ltms-settings-deprisa.php'             => 1,
-			'deprisa/class-ltms-settings-deprisa.php'              => 1,
+			// AUDIT-DEPRISA-2026-12-28: deprisa/class-ltms-settings-deprisa.php
+			// (copia duplicada de settings/, 449 líneas) fue ELIMINADA — el shim
+			// class-ltms-deprisa-settings.php delega a settings/ y la copia
+			// jamás se cargaba (código muerto).
 		];
 	}
 

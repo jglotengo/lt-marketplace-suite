@@ -105,7 +105,8 @@ class LTMS_Deprisa_Vendor_Settings {
             return;
         }
 
-        if ( ! get_option( 'ltms_deprisa_enabled' ) ) {
+        // AUDIT-DEPRISA-2026-12-28 FIX (DP-E2E-001): gate estricto (legacy "no" era truthy).
+        if ( ! function_exists( 'ltms_deprisa_is_enabled' ) || ! ltms_deprisa_is_enabled() ) {
             return;
         }
 

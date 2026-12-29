@@ -273,8 +273,14 @@ class LTMS_Deprisa_Devoluciones {
         // DP-BUG-5: Llamar a Deprisa para cancelar la guía de devolución real.
         if ( $num_dev ) {
             try {
-                $api        = new LTMS_Api_Deprisa( $username, $password, $sandbox );
-                // Re-use credentials from the create path above.
+                // AUDIT-DEPRISA-2026-12-28 FIX (DP-E2E-002, P1): aquí había una
+                // instanciación de LTMS_Api_Deprisa con las variables INDEFINIDAS
+                // $username/$password/$sandbox en este scope (las reales se leían
+                // más abajo como $username_d/$password_d/$sandbox_d) → TypeError
+                // capturado por el catch → la cancelación en Deprisa FALLABA
+                // SIEMPRE (log "Cancelación Deprisa falló") y la guía de
+                // devolución real quedaba activa (cobro continuo). Línea rota
+                // eliminada; la instanciación correcta es la de abajo.
                 $username_d = get_option( 'ltms_deprisa_username', '' );
                 $password_raw_d = get_option( 'ltms_deprisa_password', '' );
                 $password_d = class_exists( 'LTMS_Core_Security' )

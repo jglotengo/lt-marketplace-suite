@@ -65,7 +65,9 @@ class LTMS_Settings_Deprisa {
 		$contacto_remitente  = get_option( 'ltms_deprisa_contacto_remitente',  '' );
 		$telefono_remitente  = get_option( 'ltms_deprisa_telefono_remitente',  '' );
 		$servicio_default    = get_option( 'ltms_deprisa_servicio_default',    '3005' );
-		$enabled             = (bool) get_option( 'ltms_deprisa_enabled',      false );
+		// AUDIT-DEPRISA-2026-12-28 FIX (DP-E2E-001): gate estricto — el legacy
+		// `(bool)` trataba el valor "no" (guardado en producción) como habilitado.
+		$enabled             = function_exists( 'ltms_deprisa_is_enabled' ) && ltms_deprisa_is_enabled();
 
 		// Verificar si las credenciales están activas
 		$credenciales_ok = ! empty( $username ) && $password_configured;
@@ -346,6 +348,14 @@ class LTMS_Settings_Deprisa {
 			|| ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['ltms_deprisa_nonce'] ) ), 'ltms_save_deprisa_settings' )
 		) {
 			add_settings_error( 'ltms_deprisa', 'nonce_fail', 'Error de seguridad. Intenta de nuevo.', 'error' );
+			return;
+		}
+
+		// AUDIT-DEPRISA-2026-12-28 FIX (DP-E2E-006, P3): capability check
+		// (defense in depth — el nonce solo lo obtiene quien renderiza la
+		// página, pero el handler no debe confiar en eso).
+		if ( ! current_user_can( 'manage_options' ) ) {
+			add_settings_error( 'ltms_deprisa', 'cap_fail', 'Permisos insuficientes.', 'error' );
 			return;
 		}
 

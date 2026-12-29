@@ -108,10 +108,13 @@ final class EncryptionV2Test extends LTMS_Unit_Test_Case {
         $stripe = file_get_contents( $root . 'includes/api/webhooks/class-ltms-stripe-webhook-handler.php' );
         $this->assertSame( 3, substr_count( $stripe, 'LTMS_Core_Security::maybe_decrypt' ) );
 
+        // AUDIT-DEPRISA-2026-12-28: los archivos muertos (admin/ metabox legacy,
+        // deprisa/ LTMS_Deprisa_API y la copia duplicada de settings en deprisa/)
+        // fueron ELIMINADOS; los consumidores VIVOS que descifran la contrasena
+        // son settings/ (string canonico) y split/cron/devoluciones (variante
+        // con $password_raw).
         foreach ( [
-            'includes/admin/class-ltms-deprisa-order-metabox.php',
             'includes/settings/class-ltms-settings-deprisa.php',
-            'includes/deprisa/class-ltms-settings-deprisa.php',
         ] as $path ) {
             $source = file_get_contents( $root . $path );
             $this->assertStringContainsString(
@@ -121,12 +124,10 @@ final class EncryptionV2Test extends LTMS_Unit_Test_Case {
             );
         }
 
-        foreach ( [ 'includes/settings/class-ltms-settings-deprisa.php', 'includes/deprisa/class-ltms-settings-deprisa.php' ] as $path ) {
+        foreach ( [ 'includes/settings/class-ltms-settings-deprisa.php' ] as $path ) {
             $source = file_get_contents( $root . $path );
             $this->assertStringContainsString( '$credenciales_ok = ! empty( $username ) && $password_configured;', $source );
         }
-        $legacy = file_get_contents( $root . 'includes/deprisa/class-ltms-api-deprisa.php' );
-        $this->assertStringContainsString( "LTMS_Core_Security::maybe_decrypt( (string) get_option( 'ltms_deprisa_password', '' ) )", $legacy );
     }
 
     public function test_admin_payment_save_syncs_real_gateway_option_keys(): void {
@@ -150,3 +151,4 @@ final class EncryptionV2Test extends LTMS_Unit_Test_Case {
         $this->assertStringContainsString( "require_once dirname( __DIR__ ) . '/includes/api/class-ltms-abstract-api-client.php'", $bootstrap );
     }
 }
+

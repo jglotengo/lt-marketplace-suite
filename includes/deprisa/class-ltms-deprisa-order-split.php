@@ -67,11 +67,20 @@ class LTMS_Deprisa_Order_Split {
         // own delivery (logística propia del vendedor) → se generaban
         // guías Deprisa y se cobraba al merchant por pedidos que no
         // necesitaban envío nacional.
+        //
+        // AUDIT-DEPRISA-2026-12-28 FIX (DP-E2E-003, P2): la implementación
+        // original solo excluía pickup/own_delivery/free_absorbed — los
+        // pedidos con Heka/Aveonline/Uber/99Envios TAMBIÉN generaban guías
+        // Deprisa (etiquetas facturadas en doble) y, como el método Deprisa
+        // no está registrado en checkout, has_deprisa era SIEMPRE false. Se
+        // completa el intent declarado: solo pedidos con método Deprisa se
+        // procesan automáticamente. Casos edge: el botón manual
+        // "Generar guías" del metabox (ajax_manual_split → process_order)
+        // sigue disponible para el admin.
         $shipping_methods = $order->get_shipping_methods();
         $has_deprisa = false;
         foreach ( $shipping_methods as $method ) {
             $method_id = $method->get_method_id();
-            $instance_id = $method->get_instance_id();
             // Deprisa method ID is 'ltms_deprisa'.
             if ( strpos( $method_id, 'deprisa' ) !== false || strpos( $method_id, 'ltms_deprisa' ) !== false ) {
                 $has_deprisa = true;
@@ -79,27 +88,9 @@ class LTMS_Deprisa_Order_Split {
             }
         }
 
-        // Also check if the order has any shipping method that's NOT Deprisa.
-        // If it's pickup or own delivery, skip.
         if ( ! $has_deprisa ) {
-            // Check if ANY shipping method is pickup or own_delivery.
-            foreach ( $shipping_methods as $method ) {
-                $method_id = $method->get_method_id();
-                if ( strpos( $method_id, 'pickup' ) !== false
-                     || strpos( $method_id, 'own_delivery' ) !== false
-                     || strpos( $method_id, 'own-delivery' ) !== false
-                     || strpos( $method_id, 'free_absorbed' ) !== false ) {
-                    // This order uses pickup/own-delivery — skip Deprisa processing.
-                    self::log( $order_id, "Skipping Deprisa split: order uses {$method_id} (not Deprisa)." );
-                    return;
-                }
-            }
-
-            // If no shipping methods at all (virtual products), skip.
-            if ( empty( $shipping_methods ) ) {
-                self::log( $order_id, "Skipping Deprisa split: no shipping methods (virtual order)." );
-                return;
-            }
+            self::log( $order_id, 'Skipping Deprisa split: order does not use the Deprisa shipping method.' );
+            return;
         }
 
         self::process_order( $order );
@@ -530,7 +521,10 @@ class LTMS_Deprisa_Order_Split {
 
     /** ¿Está Deprisa activo? */
     private static function is_enabled(): bool {
-        return (bool) get_option( 'ltms_deprisa_enabled', false );
+        // AUDIT-DEPRISA-2026-12-28 FIX (DP-E2E-001): gate estricto — el legacy
+        // `(bool) get_option()` trataba el valor "no" (guardado en producción)
+        // como habilitado. Ver ltms_deprisa_is_enabled() en el loader.
+        return function_exists( 'ltms_deprisa_is_enabled' ) && ltms_deprisa_is_enabled();
     }
 
     /** Código de servicio: 3027 si el método de pago es contraentrega, si no 3005 (o el configurado). */

@@ -11,7 +11,8 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 class LTMS_Deprisa_Order_Metabox {
 
     public static function register(): void {
-        if ( ! get_option( 'ltms_deprisa_enabled' ) ) return;
+        // AUDIT-DEPRISA-2026-12-28 FIX (DP-E2E-001): gate estricto (legacy "no" era truthy).
+        if ( ! function_exists( 'ltms_deprisa_is_enabled' ) || ! ltms_deprisa_is_enabled() ) return;
         foreach ( [ 'shop_order', 'woocommerce_page_wc-orders' ] as $screen ) {
             add_meta_box( 'ltms_deprisa_guias', '🚚 Guías Deprisa', [ self::class, 'render' ], $screen, 'normal', 'high' );
         }
@@ -155,7 +156,11 @@ class LTMS_Deprisa_Order_Metabox {
                         if ( $estados ) {
                             $last = end( $estados );
                             $tracking_html .= '<br><small style="color:#666;">' . esc_html( $last['descripcion'] ?? '' ) . '</small>';
-                            if ( ! empty( $last['fechaEvento'] ) ) $tracking_html .= '<br><small style="color:#999;">' . esc_html( $last['fechaEvento'] ) . '</small>';
+                            // AUDIT-DEPRISA-2026-12-28 FIX (DP-E2E-005): el cron
+                            // persiste 'fecha_evento' (snake_case) — la clave
+                            // 'fechaEvento' nunca existía y la fecha del último
+                            // evento jamás se mostraba.
+                            if ( ! empty( $last['fecha_evento'] ) ) $tracking_html .= '<br><small style="color:#999;">' . esc_html( $last['fecha_evento'] ) . '</small>';
                         }
                     }
                 } else {

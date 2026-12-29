@@ -20,6 +20,24 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
+/**
+ * AUDIT-DEPRISA-2026-12-28 FIX (DP-E2E-001, P1): gate estricto de habilitación.
+ *
+ * Los gates previos usaban `(bool) get_option( 'ltms_deprisa_enabled' )` — en
+ * PHP CUALQUIER string no vacío es truthy, incluido el valor legacy "no" que
+ * estaba guardado en producción (verificado 2026-12-28): el módulo estaba
+ * ACTIVO pese a estar deshabilitado en el admin (cron de tracking corriendo
+ * cada hora, metabox registrado y split disparándose en processing). El save
+ * actual escribe 1/0, pero este helper tolera también 'yes'/1 legacy y
+ * rechaza explícitamente 'no'/'0'/''/false.
+ */
+if ( ! function_exists( 'ltms_deprisa_is_enabled' ) ) {
+    function ltms_deprisa_is_enabled(): bool {
+        $v = get_option( 'ltms_deprisa_enabled', false );
+        return $v === true || $v === 1 || $v === '1' || $v === 'yes';
+    }
+}
+
 /* ===================================================================== */
 /* §1. Includes                                                            */
 /* ===================================================================== */
@@ -27,7 +45,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 // Clases anteriores (integración estándar) — ajusta la ruta si difiere
 $ltms_deprisa_base = __DIR__;
 
-require_once $ltms_deprisa_base . '/class-ltms-api-deprisa.php';          // Cliente REST Alertran
+// AUDIT-DEPRISA-2026-12-28 FIX (DP-E2E-004): el require de
+// class-ltms-api-deprisa.php (LTMS_Deprisa_API, 947 líneas) fue eliminado —
+// esa clase NO tiene ningún consumer runtime (split, tracking-cron,
+// devoluciones y metabox usan LTMS_Api_Deprisa de includes/api/, cargada vía
+// autoloader lazy 'ltms-api-deprisa'); los comentarios de esa clase confirman
+// que la duplicada era el origen de un Fatal Error histórico. Los tags
+// CICLO33-P1-SSL-DEPRISA-* migraron al cliente vivo (ver C33 test).
 require_once $ltms_deprisa_base . '/class-ltms-deprisa-settings.php';     // Settings globales (página de opciones)
 
 // Nuevas clases del módulo multi-origen (v1.9.0)

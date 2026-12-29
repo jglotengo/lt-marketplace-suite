@@ -45,7 +45,11 @@ class EscMsgAdminTest extends \LTMS\Tests\Unit\LTMS_Unit_Test_Case {
 			'class-ltms-admin-marketing-manager.php' => 1,
 			'class-ltms-admin-payouts.php'          => 1,
 			'class-ltms-admin-settings.php'         => 2,
-			'class-ltms-deprisa-order-metabox.php'  => 2,
+			// AUDIT-DEPRISA-2026-12-28: class-ltms-deprisa-order-metabox.php
+			// (legacy v1.8.0, 2 instancias EXCMSG) fue ELIMINADO — era código
+			// muerto (la clase viva se define desde includes/deprisa/, que no
+			// usa getMessage()). La invariante para los archivos vivos de
+			// Deprisa vive en DeprisaAuditTest.
 		];
 	}
 

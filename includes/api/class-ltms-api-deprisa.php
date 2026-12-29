@@ -733,8 +733,15 @@ class LTMS_Api_Deprisa {
                                 'body'       => $xml_body,
                                 // API-BUG-5 FIX: SSL verification must ALWAYS be true. The
                                 // previous `! $this->sandbox` was inverted-by-default (sandbox
-                                // = true in constructor) → SSL was disabled for the QA endpoint
+                                // = true in constructor) — SSL was disabled for the QA endpoint
                                 // which has a valid public cert. No MITM risk mitigation reason.
+                                //
+                                // CICLO33-P1-SSL-DEPRISA-POST FIX: patrón canónico con override
+                                // por LTMS_DISABLE_SSL_VERIFY (invariante INTEGRATIONS-AUDIT P1,
+                                // C18/C32). Tags migrados desde includes/deprisa/class-ltms-api-deprisa.php
+                                // (LTMS_Deprisa_API, eliminada en AUDIT-DEPRISA-2026-12-28 por
+                                // código muerto — el cliente canónico para split/tracking/
+                                // devoluciones es ESTA clase).
                                 'sslverify'  => ! ( defined( 'LTMS_DISABLE_SSL_VERIFY' ) && LTMS_DISABLE_SSL_VERIFY ),
                         ] );
                 } catch ( \Throwable $e ) {
@@ -767,6 +774,10 @@ class LTMS_Api_Deprisa {
                                         'Accept'        => 'application/xml',
                                 ],
                                 // API-BUG-5 FIX: SSL verification must ALWAYS be true (see post()).
+                                //
+                                // CICLO33-P1-SSL-DEPRISA-GET FIX: patrón canónico con override
+                                // por LTMS_DISABLE_SSL_VERIFY (tags migrados desde la clase
+                                // duplicada eliminada — ver el tag equivalente del POST).
                                 'sslverify' => ! ( defined( 'LTMS_DISABLE_SSL_VERIFY' ) && LTMS_DISABLE_SSL_VERIFY ),
                         ] );
                 } catch ( \Throwable $e ) {
