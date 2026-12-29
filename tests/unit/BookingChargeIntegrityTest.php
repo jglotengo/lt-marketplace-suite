@@ -145,12 +145,25 @@ class BookingChargeIntegrityTest extends TestCase {
 		$this->assertStringContainsString(
 			'LTMS_Booking_Season_Manager::calculate_total(',
 			$block,
-			'BC-C3: create_booking_from_order debe recalcular el total autoritativo (no confiar en el item total del carrito).'
+			'BC-C3/BE2E-004: create_booking_from_order conserva el recálculo como fallback (items legacy sin meta de dinero).'
 		);
 		$this->assertStringContainsString(
 			'$authoritative_total',
 			$block,
-			'El total recalculado debe usarse en create_booking.'
+			'El total autoritativo debe usarse en create_booking.'
+		);
+		// BE2E-004 (AUDIT-BOOKING-E2E-2026-12-28): el total que el comprador VIO
+		// Y PAGÓ (persistido del carrito en el order item) tiene prioridad sobre
+		// el recálculo — si el vendor cambia el precio entre add-to-cart y
+		// checkout, el booking debe reflejar lo cobrado, no el precio nuevo.
+		$meta_pos = strpos( $block, "_ltms_total_price" );
+		$recalc_pos = strpos( $block, 'LTMS_Booking_Season_Manager::calculate_total(' );
+		$this->assertNotFalse( $meta_pos );
+		$this->assertNotFalse( $recalc_pos );
+		$this->assertLessThan(
+			$recalc_pos,
+			$meta_pos,
+			'BE2E-004: el meta del order item (_ltms_total_price) debe evaluarse ANTES que el recálculo con el precio actual del producto.'
 		);
 	}
 

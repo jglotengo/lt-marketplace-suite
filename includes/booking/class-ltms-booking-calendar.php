@@ -322,6 +322,25 @@ class LTMS_Booking_Calendar {
         $checkout = sanitize_text_field( $_POST['ltms_checkout_date'] ?? '' );
         $guests   = max( 1, (int) ( $_POST['ltms_guests'] ?? 1 ) );
 
+        // AUDIT-BOOKING-E2E-2026-12-28 FIX (BE2E-006, P3): el widget limita
+        // huéspedes a la capacidad SOLO client-side (input max) — un POST
+        // forjado persistía guests arbitrarios en la reserva. Cap server-side.
+        $capacity = (int) get_post_meta( $product_id, '_ltms_capacity', true );
+        if ( $capacity > 0 ) {
+            $guests = min( $guests, $capacity );
+        }
+
+        // AUDIT-BOOKING-E2E-2026-12-28 FIX (BE2E-003, P2): el widget hourly
+        // (experience/rental/professional_service/restaurant) envía
+        // ltms_booking_time con el slot elegido, pero nunca se leía — la
+        // reserva guardaba el checkin_time DEFAULT del producto y la hora
+        // elegida por el comprador se perdía. Validar formato H:i(:s) y
+        // persistir para create_booking_from_order.
+        $booking_time = sanitize_text_field( $_POST['ltms_booking_time'] ?? '' );
+        if ( $booking_time !== '' && ! preg_match( '/^\d{2}:\d{2}(:\d{2})?$/', $booking_time ) ) {
+            $booking_time = '';
+        }
+
         if ( ! $checkin || ! $checkout ) {
             wc_add_notice( __( 'Por favor selecciona las fechas de check-in y check-out.', 'ltms' ), 'error' );
             return $cart_item_data;
@@ -385,6 +404,7 @@ class LTMS_Booking_Calendar {
         $cart_item_data['_ltms_guests']        = $guests;
         $cart_item_data['_ltms_nights']        = $nights;
         $cart_item_data['_ltms_total_price']   = $total_price;
+        $cart_item_data['_ltms_booking_time']  = $booking_time;
 
         // AUDIT-BOOKING-ENGINE #8 FIX: ajustar el precio del carrito según
         // payment_mode. Antes el cliente siempre pagaba el total completo
@@ -469,8 +489,16 @@ class LTMS_Booking_Calendar {
     }
 
     public static function save_order_item_meta( \WC_Order_Item_Product $item, string $cart_item_key, array $values, \WC_Order $order ): void {
-        foreach ( [ '_ltms_checkin_date', '_ltms_checkout_date', '_ltms_guests' ] as $key ) {
-            if ( isset( $values[ $key ] ) ) {
+        // AUDIT-BOOKING-E2E-2026-12-28 FIX (BE2E-004, P2): persistir también
+        // los datos de DINERO del carrito (total calculado server-side en
+        // capture_booking_data, modo de pago y % de depósito) y la hora
+        // elegida (BE2E-003). Antes solo viajaban checkin/checkout/guests —
+        // si el vendor cambiaba el precio del producto o el % de depósito
+        // entre add-to-cart y checkout, create_booking_from_order
+        // recalculaba con los valores NUEVOS y el booking registraba un
+        // total/deposit distinto de lo que el comprador fue cobrado.
+        foreach ( [ '_ltms_checkin_date', '_ltms_checkout_date', '_ltms_guests', '_ltms_total_price', '_ltms_payment_mode', '_ltms_deposit_pct', '_ltms_booking_time' ] as $key ) {
+            if ( isset( $values[ $key ] ) && $values[ $key ] !== '' ) {
                 $item->add_meta_data( $key, $values[ $key ], true );
             }
         }

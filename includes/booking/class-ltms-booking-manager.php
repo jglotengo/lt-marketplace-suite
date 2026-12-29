@@ -210,8 +210,11 @@ class LTMS_Booking_Manager {
                 );
             }
 
-            // Auto-generate missing slots for the date range.
-            self::ensure_slots( $product_id, $checkin_date, $checkout_date );
+            // AUDIT-BOOKING-E2E-2026-12-28 FIX (BE2E-007, P3): el ensure_slots()
+            // previo a la verificación (junto con el guard BK-3 de count >=
+            // expected_nights) garantiza que TODOS los slots del rango existen
+            // al llegar aquí — esta segunda llamada era un INSERT IGNORE no-op
+            // inalcanzable de forma útil. Eliminada.
 
             $wpdb->query( 'COMMIT' );
 
@@ -588,6 +591,8 @@ class LTMS_Booking_Manager {
             ARRAY_A
         ) ?: [];
 
+        $table = $wpdb->prefix . 'lt_bookings';
+
         foreach ( $expired as $b ) {
             $order = (int) $b['wc_order_id'] > 0 ? wc_get_order( (int) $b['wc_order_id'] ) : null;
             $order_status = $order ? (string) $order->get_status() : '';
@@ -596,32 +601,86 @@ class LTMS_Booking_Manager {
                 continue; // Pago asíncrono aún vigente, incluidos estados wc-*.
             }
 
-            // Release slots.
+            // AUDIT-BOOKING-E2E-2026-12-28 FIX (BE2E-001, P1): cancelación
+            // transaccional con re-check de pago BAJO LOCK. La versión anterior
+            // hacía UPDATE/liberación sin transacción y sin guard de status —
+            // la carrera real: el cron leía la reserva como 'pending' (>30 min
+            // sin pagar), el pago completaba y confirm_booking_on_payment() la
+            // confirmaba, y el UPDATE del cron (WHERE solo por id) pisaba
+            // 'confirmed' → 'cancelled', liberaba slots y disparaba el refund
+            // de un pedido PAGADO. No se usa cancel_booking() porque este puede
+            // cancelar reservas 'confirmed' (contrato legítimo para
+            // on_order_cancelled); aquí la expiración exige pending SIN pago,
+            // verificado dentro de la transacción.
+            $wpdb->query( 'START TRANSACTION' );
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+            $locked = $wpdb->get_row(
+                $wpdb->prepare(
+                    "SELECT * FROM `{$table}` WHERE id = %d AND status = 'pending' FOR UPDATE",
+                    (int) $b['id']
+                ),
+                ARRAY_A
+            );
+            if ( ! $locked ) {
+                // Otro proceso la confirmó/canceló entre el SELECT inicial y aquí.
+                $wpdb->query( 'ROLLBACK' );
+                continue;
+            }
+
+            // Re-check de pago bajo lock: si el pedido se pagó entre el SELECT
+            // inicial y la obtención del lock, la reserva NO expira.
+            $paid_order = (int) $locked['wc_order_id'] > 0 ? wc_get_order( (int) $locked['wc_order_id'] ) : null;
+            if ( $paid_order && $paid_order->is_paid() ) {
+                $wpdb->query( 'ROLLBACK' );
+                if ( class_exists( 'LTMS_Core_Logger' ) ) {
+                    LTMS_Core_Logger::info( 'BOOKING_AUTO_EXPIRED_SKIPPED',
+                        sprintf( 'Booking #%d no se auto-expiró: el pedido #%d se pagó durante el barrido.', $b['id'], (int) $locked['wc_order_id'] ),
+                        [ 'booking_id' => $b['id'], 'wc_order_id' => (int) $locked['wc_order_id'] ]
+                    );
+                }
+                continue;
+            }
+
+            $updated = $wpdb->update(
+                $table,
+                [
+                    'status'              => 'cancelled',
+                    'cancelled_by'        => 'system',
+                    'cancel_notes'        => 'auto-expired (no payment)',
+                    'cancellation_reason' => 'auto-expired (no payment)',
+                    'updated_at'          => current_time( 'mysql' ),
+                ],
+                [ 'id' => (int) $b['id'], 'status' => 'pending' ],
+                [ '%s', '%s', '%s', '%s', '%s' ],
+                [ '%d', '%s' ]
+            );
+            if ( $updated !== 1 ) {
+                // 0 filas → carrera (defense in depth); false → error DB.
+                $wpdb->query( 'ROLLBACK' );
+                continue;
+            }
+
+            // Release slots (dentro de la transacción, simétrico al incremento
+            // de create_booking).
             $wpdb->query(
                 $wpdb->prepare(
                     "UPDATE {$wpdb->prefix}lt_booking_slots
                      SET booked = GREATEST(0, booked - 1)
                      WHERE product_id = %d AND slot_date >= %s AND slot_date < %s",
-                    (int) $b['product_id'],
-                    $b['checkin_date'],
-                    $b['checkout_date']
+                    (int) $locked['product_id'],
+                    $locked['checkin_date'],
+                    $locked['checkout_date']
                 )
             );
-            $wpdb->update(
-                $wpdb->prefix . 'lt_bookings',
-                [ 'status' => 'cancelled', 'cancel_notes' => 'auto-expired (no payment)', 'updated_at' => current_time( 'mysql' ) ],
-                [ 'id' => (int) $b['id'] ],
-                [ '%s', '%s', '%s' ],
-                [ '%d' ]
-            );
 
-            // v2.9.117 BOOKING-AUDIT P1-1 FIX: fire ltms_booking_cancelled action.
-            // Before, auto-expired bookings did NOT fire the action → listeners
-            // (notifications, refund processing, commission reversal) never ran
-            // for auto-expired bookings. Also process refund if applicable.
-            do_action( 'ltms_booking_cancelled', (int) $b['id'], $b, 'system' );
+            $wpdb->query( 'COMMIT' );
+
+            // v2.9.117 BOOKING-AUDIT P1-1 FIX (se conserva): el action y el
+            // refund SÍ se disparan para auto-expiradas — ahora solo si la
+            // cancelación transaccional ganó la carrera.
+            do_action( 'ltms_booking_cancelled', (int) $b['id'], $locked, 'system' );
             if ( class_exists( 'LTMS_Booking_Policy_Handler' ) ) {
-                LTMS_Booking_Policy_Handler::process_cancellation_refund( (int) $b['id'], $b, 'system' );
+                LTMS_Booking_Policy_Handler::process_cancellation_refund( (int) $b['id'], $locked, 'system' );
             }
 
             if ( class_exists( 'LTMS_Core_Logger' ) ) {
@@ -660,20 +719,49 @@ class LTMS_Booking_Manager {
 
             $vendor_id = (int) get_post_meta( $product->get_id(), '_ltms_vendor_id', true );
 
-            // BC-C3 (AUDIT-COMPRADOR-E2E-2026-12-19) P0: TOTAL autoritativo
-            // recalculado server-side (noches × precio con temporadas) — el
-            // item total del carrito podía ser 1 noche (bug BC-C2) o el
-            // depósito. Fallback: item total si Season_Manager no existe.
-            $authoritative_total = class_exists( 'LTMS_Booking_Season_Manager' )
-                ? LTMS_Booking_Season_Manager::calculate_total(
+            // AUDIT-BOOKING-E2E-2026-12-28 FIX (BE2E-004, P2): el total y los
+            // parámetros de pago que el comprador VIO Y PAGÓ viven en el meta
+            // del order item (persistidos por save_order_item_meta desde el
+            // carrito, calculados server-side en capture_booking_data).
+            // Prioridad: meta del item → recálculo con el precio actual →
+            // item total. Antes el recálculo con el precio ACTUAL del producto
+            // podía divergir de lo cobrado si el vendor cambió el precio o el
+            // % de depósito entre add-to-cart y checkout.
+            $authoritative_total = 0.0;
+            if ( isset( $meta_map['_ltms_total_price'] ) && (float) $meta_map['_ltms_total_price'] > 0 ) {
+                $authoritative_total = (float) $meta_map['_ltms_total_price'];
+            }
+            if ( $authoritative_total <= 0 && class_exists( 'LTMS_Booking_Season_Manager' ) ) {
+                // BC-C3 (AUDIT-COMPRADOR-E2E-2026-12-19) P0: recalcular
+                // server-side para items legacy sin el meta (noches × precio
+                // con temporadas). Fallback: item total.
+                $authoritative_total = LTMS_Booking_Season_Manager::calculate_total(
                     (float) $product->get_price(),
                     $product->get_id(),
                     $checkin_date,
                     $checkout_date
-                )
-                : (float) $item->get_total();
+                );
+            }
             if ( $authoritative_total <= 0 ) {
                 $authoritative_total = (float) $item->get_total();
+            }
+
+            // BE2E-004: modo/porcentaje de pago del carrito (lo que se cobró),
+            // con fallback a la configuración actual del producto.
+            $payment_mode = sanitize_key( (string) ( $meta_map['_ltms_payment_mode'] ?? '' ) );
+            if ( ! in_array( $payment_mode, [ 'full', 'deposit', 'reserve_only' ], true ) ) {
+                $payment_mode = $product->get_payment_mode();
+            }
+            $deposit_pct = isset( $meta_map['_ltms_deposit_pct'] ) && (float) $meta_map['_ltms_deposit_pct'] > 0
+                ? (float) $meta_map['_ltms_deposit_pct']
+                : (float) $product->get_deposit_pct();
+
+            // AUDIT-BOOKING-E2E-2026-12-28 FIX (BE2E-003, P2): la hora elegida
+            // por el comprador (reservas hourly) tiene prioridad sobre el
+            // default del producto.
+            $checkin_time = sanitize_text_field( (string) ( $meta_map['_ltms_booking_time'] ?? '' ) );
+            if ( $checkin_time === '' ) {
+                $checkin_time = method_exists( $product, 'get_checkin_time' ) ? $product->get_checkin_time() : '';
             }
 
             $result = self::create_booking(
@@ -686,11 +774,11 @@ class LTMS_Booking_Manager {
                 $authoritative_total,
                 [
                     'wc_order_id'     => $order->get_id(),
-                    'payment_mode'    => $product->get_payment_mode(),
-                    'deposit_pct'     => $product->get_deposit_pct(),
+                    'payment_mode'    => $payment_mode,
+                    'deposit_pct'     => $deposit_pct,
                     'instant_booking' => (int) $product->is_instant_booking(),
                     'booking_type'    => method_exists( $product, 'get_booking_type' )  ? $product->get_booking_type()  : 'accommodation',
-                    'checkin_time'    => method_exists( $product, 'get_checkin_time' )  ? $product->get_checkin_time()  : '',
+                    'checkin_time'    => $checkin_time,
                     'checkout_time'   => method_exists( $product, 'get_checkout_time' ) ? $product->get_checkout_time() : '',
                 ]
             );

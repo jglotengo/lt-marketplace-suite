@@ -9,6 +9,27 @@
 
 ---
 
+## 0.65. AUDIT-BOOKING-E2E-2026-12-28 — Vertical de reservas (calendario, slots, temporadas, políticas, cron)
+
+**Scope:** auditoría E2E de `includes/booking/` (5 clases: Manager 1.020 líneas, Calendar, Season Manager, Policy Handler, Notifications) + sus consumidores (kernel product type `ltms_bookable`, carrito BC-C1/C2/C3, AJAX del panel vendor en `class-ltms-frontend-booking-handler.php`, cron `ltms_cron_cleanup_pending_bookings`). Complementa el fix puntual BC-C1/C2/C3 (2026-12-20) con el resto del viaje de la reserva.
+
+**Hallazgos corregidos:**
+- **BE2E-001 (P1, carrera dinero):** `cleanup_pending_bookings()` cancelaba con UPDATE sin guard de status y sin transacción. Carrera real: cron lee `pending` (>30 min) → pago completa y confirma la reserva → UPDATE del cron pisa `confirmed` → `cancelled`, libera slots y REEMBOLSA un pedido pagado. Fix: cancelación transaccional (START TRANSACTION + SELECT FOR UPDATE con `AND status='pending'` + re-check `is_paid()` bajo lock + UPDATE con status guard + liberación dentro de la tx). `ltms_booking_cancelled` y refund solo si la cancelación ganó la carrera. No se reutiliza `cancel_booking()` porque este puede cancelar `confirmed` (contrato de `on_order_cancelled`).
+- **BE2E-002 (P1, dinero):** las reglas de temporada GLOBALES del vendor (`product_id=0`) nunca se aplicaban al precio del comprador — `calculate_total()` sin `vendor_id`; `apply_season_modifier_for_vendor()` y el filtro `ltms_booking_price_for_dates` eran código muerto (sin callers / sin `apply_filters`). **Cambio de comportamiento:** temporadas globales configuradas mientras estaban muertas ahora SÍ afectan el precio de nuevas reservas. Fix: resolver vendor UNA vez (meta `_ltms_vendor_id`, fallback `post_author`), pasar a `get_modifier_for_date()` por noche; código muerto eliminado.
+- **BE2E-003 (P2):** la hora elegida en reservas hourly (`ltms_booking_time`) se descartaba server-side — la reserva guardaba el default del producto. Fix: validación `H:i(:s)` + persistencia cart → order item → booking, prioridad sobre el default.
+- **BE2E-004 (P2, dinero):** el order item no persistía `_ltms_total_price`/`_ltms_payment_mode`/`_ltms_deposit_pct` — cambio de precio/pct del vendor entre add-to-cart y checkout hacía que el booking registrara total/deposit distintos de lo cobrado. Fix: persistir los metas y priorizarlos (meta → recálculo legacy → item total; whitelist `full|deposit|reserve_only`).
+- **BE2E-005 (P2):** `save_policy()` permitía ventanas parciales invertidas (partial ≥ free con pct > 0) → tramo 50% inalcanzable, comprador siempre 100% ≥ free window. Fix: validación en el save path.
+- **BE2E-006 (P3):** `ltms_guests` sin cap server-side → `min($guests, $capacity)`.
+- **BE2E-007 (P3):** `ensure_slots()` redundante dentro de `create_booking()` (inalcanzable tras el guard BK-3) → eliminada.
+
+**Verificado OK sin cambios:** motor ACID `create_booking()` (FOR UPDATE + guard BK-3 + capacidad), `cancel_booking()` (BK-BUG-A), políticas (v2.9.117 + FASE1-REAUDIT: IDOR, double-refund, timezone), AJAX del panel de reservas del vendor (nonce + rol + `owns_booking` + scoping), block/unblock de fechas (ownership), `confirm_booking_on_payment` (gate DR2-P1-03), cleanup pre-check de estados de pago asíncrono.
+
+**Limitaciones / notas:** (1) el modelo hourly cobra por noches (día × precio) — el pricing por horas es una decisión de producto NO implementada (lección #196: no inventar contratos); la hora elegida ahora se persiste para cuando se decida; (2) la semántica de `capacity` confluye "máx huéspedes por reserva" (widget) y "máx reservas por día" (slots) — diseño preexistente, requiere decisión de negocio, documentada como P3 abierta; (3) el cambio BE2E-002 altera precios en producción si existen temporadas globales configuradas — comunicar al owner.
+
+**Tests:** `BookingE2EAuditTest` nuevo (11 tests, `@group booking`); `BookingManagerTest` +2 (carreras BE2E-001); `BookingSeasonManagerTest` +3 (reglas globales BE2E-002) y limpieza de tests del método muerto; `SeasonManagerTest` migrado a `calculate_total`/`get_modifier_for_date` con stubs de vendor; `BookingChargeIntegrityTest` ampliado (prioridad meta-first BE2E-004). Batch Booking: **307 tests / 538 assertions — OK**. `php -l` en 4 clases + 5 tests: OK. Suite completa local: **6,198 tests / 15,403 assertions / 3 skipped — OK** (baseline 6,188 / 15,354; delta +10 / +49).
+
+---
+
 ## 0.64. AUDIT-WEBHOOKS-PAGOS-2026-12-28 — Módulo de webhooks (router + 9 handlers)
 
 **Scope:** auditoría E2E de `includes/api/webhooks/` — router genérico y handlers Openpay, Stripe, Addi, Aveonline, Uber Direct, Alegra, Siigo y ZapSign — con verificación de routing contra producción (probes HTTP + histograma de `bkr_lt_webhook_logs`).

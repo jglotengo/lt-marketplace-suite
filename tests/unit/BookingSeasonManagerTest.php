@@ -17,7 +17,15 @@ class BookingSeasonManagerTest extends TestCase {
     protected function setUp(): void {
         parent::setUp();
         Monkey\setUp();
-        Monkey\Functions\stubs( [ 'error_log' => null, 'current_time' => static fn( $t ) => gmdate( 'Y-m-d H:i:s' ) ] );
+        // BE2E-002: calculate_total() ahora resuelve el vendor (meta + fallback
+        // post_author) — stubs por defecto sin vendor para no alterar las
+        // expectativas previas de los tests.
+        Monkey\Functions\stubs( [
+            'error_log'      => null,
+            'current_time'   => static fn( $t ) => gmdate( 'Y-m-d H:i:s' ),
+            'get_post_meta'  => static fn( $id, $key = '', $single = false ) => 0,
+            'get_post_field' => static fn( $field, $id = 0 ) => 0,
+        ] );
         $this->original_wpdb = $GLOBALS['wpdb'] ?? new \stdClass();
 
         $ref = new \ReflectionProperty( 'LTMS_Booking_Season_Manager', 'initialized' );
@@ -57,6 +65,31 @@ class BookingSeasonManagerTest extends TestCase {
         };
     }
 
+    /**
+     * Mock con cola de get_row: cada llamada consume la siguiente fila.
+     * BE2E-002: permite diferenciar la query de regla de producto (1ª) de la
+     * query de regla global del vendor (2ª) en calculate_total().
+     */
+    private function make_wpdb_queue( array $rows ): object {
+        return new class( $rows ) {
+            public string $prefix = 'wp_';
+            public array  $queue;
+            public int    $insert_id = 0;
+
+            public function __construct( array $rows ) {
+                $this->queue = $rows;
+            }
+            public function get_row( mixed $q = null, string $out = 'OBJECT', int $y = 0 ): mixed {
+                return array_shift( $this->queue );
+            }
+            public function get_results( mixed $q = null, string $out = 'OBJECT' ): array { return []; }
+            public function insert( string $t, array $d, mixed $f = null ): int|bool { return $this->insert_id > 0; }
+            public function update( string $t, array $d, array $w, mixed $df = null, mixed $wf = null ): int|false { return 1; }
+            public function prepare( string $q, mixed ...$args ): string { return $q; }
+            public function query( string $q ): int|bool { return true; }
+        };
+    }
+
     // ── Estructura ────────────────────────────────────────────────────────
 
     public function test_class_exists(): void {
@@ -65,10 +98,6 @@ class BookingSeasonManagerTest extends TestCase {
 
     public function test_has_init(): void {
         $this->assertTrue( method_exists( 'LTMS_Booking_Season_Manager', 'init' ) );
-    }
-
-    public function test_has_apply_season_modifier(): void {
-        $this->assertTrue( method_exists( 'LTMS_Booking_Season_Manager', 'apply_season_modifier' ) );
     }
 
     public function test_has_get_modifier_for_date(): void {
@@ -118,25 +147,6 @@ class BookingSeasonManagerTest extends TestCase {
         $this->assertSame( 2.0, $result );
     }
 
-    // ── apply_season_modifier ─────────────────────────────────────────────
-
-    public function test_apply_modifier_1x_returns_same_price(): void {
-        $GLOBALS['wpdb'] = $this->make_wpdb( null ); // modifier = 1.0
-        $result = \LTMS_Booking_Season_Manager::apply_season_modifier( 100.0, 1, '2025-06-01' );
-        $this->assertEqualsWithDelta( 100.0, $result, 0.01 );
-    }
-
-    public function test_apply_modifier_2x_doubles_price(): void {
-        $GLOBALS['wpdb'] = $this->make_wpdb( [ 'price_modifier' => '2.0' ] );
-        $result = \LTMS_Booking_Season_Manager::apply_season_modifier( 100.0, 1, '2025-12-25' );
-        $this->assertEqualsWithDelta( 200.0, $result, 0.01 );
-    }
-
-    public function test_apply_modifier_returns_float(): void {
-        $GLOBALS['wpdb'] = $this->make_wpdb( null );
-        $this->assertIsFloat( \LTMS_Booking_Season_Manager::apply_season_modifier( 50.0, 1, '2025-01-01' ) );
-    }
-
     // ── calculate_total ───────────────────────────────────────────────────
 
     public function test_calculate_total_one_night_no_modifier(): void {
@@ -172,6 +182,58 @@ class BookingSeasonManagerTest extends TestCase {
         $GLOBALS['wpdb'] = $this->make_wpdb( [ 'price_modifier' => '2.0' ] );
         $result = \LTMS_Booking_Season_Manager::calculate_total( 100.0, 1, '2025-12-24', '2025-12-26' );
         $this->assertEqualsWithDelta( 400.0, $result, 0.01 );
+    }
+
+    // ── BE2E-002: reglas globales del vendor (product_id = 0) ─────────────
+
+    public function test_calculate_total_applies_vendor_global_rule(): void {
+        // Query 1 (regla de producto) → null; query 2 (regla global del
+        // vendor) → 1.5. Dos noches a 100 con modificador 1.5 = 300.
+        $GLOBALS['wpdb'] = $this->make_wpdb_queue( [
+            null,
+            [ 'price_modifier' => '1.5' ],
+            null,
+            [ 'price_modifier' => '1.5' ],
+        ] );
+        Monkey\Functions\stubs( [
+            'get_post_meta'  => static fn( $id, $key = '', $single = false ) => 7,
+            'get_post_field' => static fn( $field, $id = 0 ) => 7,
+        ] );
+        $result = \LTMS_Booking_Season_Manager::calculate_total( 100.0, 1, '2025-12-24', '2025-12-26' );
+        $this->assertEqualsWithDelta( 300.0, $result, 0.01, 'BE2E-002: la regla global del vendor (product_id=0) debe aplicarse al precio del comprador.' );
+    }
+
+    public function test_calculate_total_without_vendor_never_consults_global_rules(): void {
+        // Sin vendor resuelto (meta 0, author 0) el comportamiento previo se
+        // conserva: solo se consulta la regla de producto, la global no.
+        $mock = $this->make_wpdb_queue( [
+            null,
+            [ 'price_modifier' => '3.0' ], // fila global que NO debe consumirse
+        ] );
+        $GLOBALS['wpdb'] = $mock;
+        Monkey\Functions\stubs( [
+            'get_post_meta'  => static fn( $id, $key = '', $single = false ) => 0,
+            'get_post_field' => static fn( $field, $id = 0 ) => 0,
+        ] );
+        $result = \LTMS_Booking_Season_Manager::calculate_total( 100.0, 1, '2025-06-01', '2025-06-02' );
+        $this->assertEqualsWithDelta( 100.0, $result, 0.01 );
+        $this->assertCount( 1, $mock->queue, 'BE2E-002: sin vendor_id, la query de reglas globales no debe ejecutarse.' );
+    }
+
+    public function test_calculate_total_falls_back_to_post_author_for_vendor(): void {
+        // Meta _ltms_vendor_id vacía → fallback a post_author.
+        $GLOBALS['wpdb'] = $this->make_wpdb_queue( [
+            null,
+            [ 'price_modifier' => '2.0' ],
+            null,
+            [ 'price_modifier' => '2.0' ],
+        ] );
+        Monkey\Functions\stubs( [
+            'get_post_meta'  => static fn( $id, $key = '', $single = false ) => '',
+            'get_post_field' => static fn( $field, $id = 0 ) => 42,
+        ] );
+        $result = \LTMS_Booking_Season_Manager::calculate_total( 100.0, 1, '2025-12-24', '2025-12-25' );
+        $this->assertEqualsWithDelta( 200.0, $result, 0.01, 'BE2E-002: post_author es fallback válido del vendor_id.' );
     }
 
     // ── get_rules ─────────────────────────────────────────────────────────

@@ -15,53 +15,46 @@ class SeasonManagerTest extends LTMS_Unit_Test_Case
     protected function setUp(): void
     {
         parent::setUp();
+        // BE2E-002 (AUDIT-BOOKING-E2E-2026-12-28): calculate_total() resuelve el
+        // vendor (meta _ltms_vendor_id, fallback post_author) — stubs por
+        // defecto sin vendor para conservar las expectativas previas.
+        Monkey\Functions\stubs([
+            'get_post_meta'  => static fn( $id, $key = '', $single = false ) => 0,
+            'get_post_field' => static fn( $field, $id = 0 ) => 0,
+        ]);
     }
 
     // ════════════════════════════════════════════════════════════════════
-    // apply_season_modifier() — precio × modifier, redondeado a 2 decimales
+    // calculate_total() - precio x modifier, redondeado a 2 decimales
     // ════════════════════════════════════════════════════════════════════
 
-    public function test_apply_season_modifier_with_default_modifier_returns_price(): void
+    public function test_calculate_total_with_default_modifier_returns_price(): void
     {
         $this->require_class('LTMS_Booking_Season_Manager');
-        $result = \LTMS_Booking_Season_Manager::apply_season_modifier(100.0, 1, '2025-07-15');
+        $result = \LTMS_Booking_Season_Manager::calculate_total(100.0, 1, '2025-07-15', '2025-07-16');
         $this->assertEqualsWithDelta(100.0, $result, 0.01);
     }
 
-    public function test_apply_season_modifier_returns_float(): void
+    public function test_calculate_total_product_id_zero_same_as_positive(): void
     {
         $this->require_class('LTMS_Booking_Season_Manager');
-        $result = \LTMS_Booking_Season_Manager::apply_season_modifier(250.0, 0, '2025-12-24');
-        $this->assertIsFloat($result);
-    }
-
-    public function test_apply_season_modifier_rounds_to_two_decimals(): void
-    {
-        $this->require_class('LTMS_Booking_Season_Manager');
-        $result = \LTMS_Booking_Season_Manager::apply_season_modifier(100.999, 0, '2025-07-01');
-        $this->assertSame(round($result, 2), $result);
-    }
-
-    public function test_apply_season_modifier_product_id_zero_same_as_positive(): void
-    {
-        $this->require_class('LTMS_Booking_Season_Manager');
-        // Con $wpdb null ambos retornan modifier=1.0 → precio×1.0
-        $r0 = \LTMS_Booking_Season_Manager::apply_season_modifier(150.0, 0, '2025-08-01');
-        $rP = \LTMS_Booking_Season_Manager::apply_season_modifier(150.0, 99, '2025-08-01');
+        // Con $wpdb null ambos retornan modifier=1.0 -> precio x 1.0
+        $r0 = \LTMS_Booking_Season_Manager::calculate_total(150.0, 0, '2025-08-01', '2025-08-02');
+        $rP = \LTMS_Booking_Season_Manager::calculate_total(150.0, 99, '2025-08-01', '2025-08-02');
         $this->assertEqualsWithDelta($r0, $rP, 0.001);
     }
 
-    public function test_apply_season_modifier_zero_price_returns_zero(): void
+    public function test_calculate_total_zero_price_returns_zero(): void
     {
         $this->require_class('LTMS_Booking_Season_Manager');
-        $result = \LTMS_Booking_Season_Manager::apply_season_modifier(0.0, 1, '2025-07-15');
+        $result = \LTMS_Booking_Season_Manager::calculate_total(0.0, 1, '2025-07-15', '2025-07-16');
         $this->assertEqualsWithDelta(0.0, $result, 0.001);
     }
 
-    public function test_apply_season_modifier_large_price_returns_float(): void
+    public function test_calculate_total_large_price_returns_float(): void
     {
         $this->require_class('LTMS_Booking_Season_Manager');
-        $result = \LTMS_Booking_Season_Manager::apply_season_modifier(999999.99, 1, '2025-07-15');
+        $result = \LTMS_Booking_Season_Manager::calculate_total(999999.99, 1, '2025-07-15', '2025-07-16');
         $this->assertIsFloat($result);
         $this->assertGreaterThan(0, $result);
     }
@@ -200,12 +193,6 @@ class SeasonManagerTest extends LTMS_Unit_Test_Case
         $this->assertTrue(class_exists('LTMS_Booking_Season_Manager'));
     }
 
-    public function test_apply_season_modifier_method_exists(): void
-    {
-        $this->require_class('LTMS_Booking_Season_Manager');
-        $this->assertTrue(method_exists('LTMS_Booking_Season_Manager', 'apply_season_modifier'));
-    }
-
     public function test_get_modifier_for_date_method_exists(): void
     {
         $this->require_class('LTMS_Booking_Season_Manager');
@@ -230,10 +217,10 @@ class SeasonManagerTest extends LTMS_Unit_Test_Case
         $this->assertTrue(method_exists('LTMS_Booking_Season_Manager', 'save_rule'));
     }
 
-    public function test_apply_season_modifier_is_public_static(): void
+    public function test_get_modifier_for_date_is_public_static(): void
     {
         $this->require_class('LTMS_Booking_Season_Manager');
-        $ref = new \ReflectionMethod('LTMS_Booking_Season_Manager', 'apply_season_modifier');
+        $ref = new \ReflectionMethod('LTMS_Booking_Season_Manager', 'get_modifier_for_date');
         $this->assertTrue($ref->isPublic());
         $this->assertTrue($ref->isStatic());
     }
@@ -247,15 +234,15 @@ class SeasonManagerTest extends LTMS_Unit_Test_Case
         $this->assertSame('float', $rt->getName());
     }
 
-    public function test_apply_season_modifier_accepts_correct_params(): void
+    public function test_get_modifier_for_date_accepts_correct_params(): void
     {
         $this->require_class('LTMS_Booking_Season_Manager');
-        $ref    = new \ReflectionMethod('LTMS_Booking_Season_Manager', 'apply_season_modifier');
+        $ref    = new \ReflectionMethod('LTMS_Booking_Season_Manager', 'get_modifier_for_date');
         $params = $ref->getParameters();
         $this->assertCount(3, $params);
-        $this->assertSame('price',        $params[0]->getName());
-        $this->assertSame('product_id',   $params[1]->getName());
-        $this->assertSame('checkin_date', $params[2]->getName());
+        $this->assertSame('product_id',   $params[0]->getName());
+        $this->assertSame('date',         $params[1]->getName());
+        $this->assertSame('vendor_id',    $params[2]->getName());
     }
 
     public function test_save_rule_signature_accepts_array(): void

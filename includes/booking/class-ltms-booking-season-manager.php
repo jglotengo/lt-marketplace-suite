@@ -29,48 +29,10 @@ class LTMS_Booking_Season_Manager {
                 }
                 self::$initialized = true;
 
-                add_filter( 'ltms_booking_price_for_dates', [ self::class, 'apply_season_modifier' ], 10, 3 );
-
                 // M-BOOKING-PLAN-02: AJAX del panel de vendedor (tab Temporadas).
                 add_action( 'wp_ajax_ltms_get_vendor_seasons', [ self::class, 'ajax_get_vendor_seasons' ] );
                 add_action( 'wp_ajax_ltms_save_vendor_season', [ self::class, 'ajax_save_vendor_season' ] );
                 add_action( 'wp_ajax_ltms_delete_vendor_season', [ self::class, 'ajax_delete_vendor_season' ] );
-        }
-
-        /**
-         * Filtra el precio de una reserva aplicando el modificador de temporada.
-         *
-         * No resuelve vendor_id aquí: get_modifier_for_date() primero intenta la
-         * regla específica del producto, y solo recurre a una regla global de
-         * vendedor cuando se le pasa $vendor_id explícitamente (ver
-         * apply_season_modifier_for_vendor()), evitando una llamada a
-         * get_post_field() en la ruta de precio "caliente".
-         *
-         * @param float  $price         Precio base.
-         * @param int    $product_id
-         * @param string $checkin_date  Y-m-d
-         * @return float  Precio modificado.
-         */
-        public static function apply_season_modifier( float $price, int $product_id, string $checkin_date ): float {
-                $modifier = self::get_modifier_for_date( $product_id, $checkin_date );
-                return round( $price * $modifier, 2 );
-        }
-
-        /**
-         * Variante consciente de vendedor: además de la regla de producto,
-         * resuelve reglas globales (product_id = 0) del vendedor dueño.
-         * Úsese cuando ya se conoce el vendor_id (p. ej. dentro del flujo de
-         * checkout, donde el vendor_id del producto ya fue resuelto antes).
-         *
-         * @param float  $price
-         * @param int    $product_id
-         * @param string $checkin_date
-         * @param int    $vendor_id
-         * @return float
-         */
-        public static function apply_season_modifier_for_vendor( float $price, int $product_id, string $checkin_date, int $vendor_id ): float {
-                $modifier = self::get_modifier_for_date( $product_id, $checkin_date, $vendor_id );
-                return round( $price * $modifier, 2 );
         }
 
         /**
@@ -128,6 +90,16 @@ class LTMS_Booking_Season_Manager {
         /**
          * Calcula el precio total para un rango de noches aplicando temporadas.
          *
+         * AUDIT-BOOKING-E2E-2026-12-28 FIX (BE2E-002, P1): además de las reglas
+         * por producto, ahora SÍ se aplican las reglas GLOBALES del vendedor
+         * (product_id = 0, configurables en el tab Temporadas del panel). Antes
+         * get_modifier_for_date() se llamaba sin vendor_id → esas reglas jamás
+         * afectaban el precio que paga el comprador (cart BC-C2, endpoint REST
+         * de precio y recálculo BC-C3 usan todos este método) aunque el vendor
+         * las viera en su panel. El vendor_id se resuelve UNA vez por llamada
+         * (meta _ltms_vendor_id, fallback post_author) — el costo se paga una
+         * vez, no por noche.
+         *
          * @param float  $base_price_per_night
          * @param int    $product_id
          * @param string $checkin_date  Y-m-d
@@ -148,9 +120,14 @@ class LTMS_Booking_Season_Manager {
                         return 0.0;
                 }
 
+                $vendor_id = (int) get_post_meta( $product_id, '_ltms_vendor_id', true );
+                if ( ! $vendor_id ) {
+                        $vendor_id = (int) get_post_field( 'post_author', $product_id );
+                }
+
                 while ( $current < $end ) {
                         $date     = gmdate( 'Y-m-d', $current );
-                        $modifier = self::get_modifier_for_date( $product_id, $date );
+                        $modifier = self::get_modifier_for_date( $product_id, $date, $vendor_id );
                         $total   += $base_price_per_night * $modifier;
                         $current += DAY_IN_SECONDS;
                 }

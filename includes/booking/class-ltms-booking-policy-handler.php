@@ -349,6 +349,22 @@ class LTMS_Booking_Policy_Handler {
             return new \WP_Error( 'missing_name', __( 'El nombre es obligatorio.', 'ltms' ) );
         }
 
+        // AUDIT-BOOKING-E2E-2026-12-28 FIX (BE2E-005, P2): validar el orden de
+        // las ventanas. El tramo parcial solo aplica entre partial_refund_hours
+        // y free_cancel_hours — si el vendor guarda free <= partial con pct > 0,
+        // la rama parcial de calculate_refund_amount() es inalcanzable (toda
+        // cancelación >= partial ya cayó en >= free → 100%) y el comprador
+        // recibe SIEMPRE reembolso completo a partir de free_cancel_hours.
+        // Los defaults del seed ya documentan este orden (ver setup_default_policies);
+        // el save path permitía recrear la configuración invertida.
+        if ( (int) $fields['partial_refund_pct'] > 0
+            && (int) $fields['partial_refund_hours'] >= (int) $fields['free_cancel_hours'] ) {
+            return new \WP_Error(
+                'invalid_refund_window',
+                __( 'Las horas del reembolso parcial deben ser menores que las horas de cancelación gratuita (o el porcentaje parcial debe ser 0).', 'ltms' )
+            );
+        }
+
         $id = (int) ( $data['id'] ?? 0 );
 
         // Si se marca como predeterminada, desmarcar las demás del vendedor.

@@ -463,23 +463,72 @@ class BookingManagerTest extends LTMS_Unit_Test_Case {
     public function test_cleanup_pending_bookings_hpos_cancelled_prefix_is_cancelled(): void {
         Functions\when( 'wc_get_order' )->justReturn( new class {
             public function get_status(): string { return 'wc-cancelled'; }
+            public function is_paid(): bool { return false; }
         } );
         $GLOBALS['wpdb'] = $this->make_cleanup_wpdb( 'wc-cancelled' );
         \LTMS_Booking_Manager::cleanup_pending_bookings();
 
         $this->assertNotEmpty( $GLOBALS['wpdb']->updates, 'wc-cancelled sí libera la reserva.' );
         $this->assertSame( 'cancelled', $GLOBALS['wpdb']->updates[0]['data']['status'] );
+        // BE2E-001: el UPDATE debe llevar guard de status (WHERE status='pending').
+        $this->assertSame( 'pending', $GLOBALS['wpdb']->updates[0]['where']['status'] ?? '', 'BE2E-001: la cancelación del cron debe llevar guard de status.' );
         $this->assertStringNotContainsString( 'wc_orders', $GLOBALS['wpdb']->queries[0] );
     }
 
-    private function make_cleanup_wpdb( string $order_status ): object {
-        return new class( $order_status ) {
+    /** BE2E-001: si otro proceso confirmó la reserva durante el barrido (la fila
+     *  con FOR UPDATE ya no matchea status='pending'), el cron NO debe pisarla. */
+    public function test_cleanup_pending_bookings_race_confirmed_booking_not_cancelled(): void {
+        Functions\when( 'wc_get_order' )->justReturn( new class {
+            public function get_status(): string { return 'wc-cancelled'; }
+            public function is_paid(): bool { return false; }
+        } );
+        // La fila quedó en 'confirmed' (el pago completó durante el barrido):
+        // el SELECT FOR UPDATE con guard status='pending' no la retorna.
+        $GLOBALS['wpdb'] = $this->make_cleanup_wpdb( 'wc-cancelled', [
+            'id' => 1, 'product_id' => 10, 'checkin_date' => '2026-01-01',
+            'checkout_date' => '2026-01-03', 'wc_order_id' => 55, 'status' => 'confirmed',
+        ] );
+        \LTMS_Booking_Manager::cleanup_pending_bookings();
+
+        $this->assertSame( [], $GLOBALS['wpdb']->updates, 'BE2E-001: una reserva confirmada durante el barrido no debe cancelarse por el cron.' );
+    }
+
+    /** BE2E-001: si el pedido se pagó entre el SELECT inicial y el lock, la
+     *  reserva NO debe expirar (ni liberar slots ni reembolsar). */
+    public function test_cleanup_pending_bookings_order_paid_under_lock_skips(): void {
+        Functions\when( 'wc_get_order' )->justReturn( new class {
+            public function get_status(): string { return 'wc-completed'; }
+            public function is_paid(): bool { return true; }
+        } );
+        $GLOBALS['wpdb'] = $this->make_cleanup_wpdb( 'wc-completed' );
+        \LTMS_Booking_Manager::cleanup_pending_bookings();
+
+        $this->assertSame( [], $GLOBALS['wpdb']->updates, 'BE2E-001: un pedido pagado bajo lock no debe cancelar la reserva.' );
+    }
+
+    private function make_cleanup_wpdb( string $order_status, ?array $locked_row = null ): object {
+        return new class( $order_status, $locked_row ) {
             public string $prefix = 'wp_';
             public array $updates = [];
             public array $queries = [];
             private string $order_status;
-            public function __construct( string $status ) { $this->order_status = $status; }
+            private ?array $locked_row;
+            public function __construct( string $status, ?array $row ) {
+                $this->order_status = $status;
+                $this->locked_row   = $row ?? [
+                    'id' => 1, 'product_id' => 10, 'checkin_date' => '2026-01-01',
+                    'checkout_date' => '2026-01-03', 'wc_order_id' => 55, 'status' => 'pending',
+                ];
+            }
             public function prepare( string $q, mixed ...$args ): string { return $q; }
+            public function get_row( mixed $q = null, string $out = 'OBJECT', int $y = 0 ): ?array {
+                // Espejo del SELECT FOR UPDATE con guard: solo retorna la fila
+                // si sigue en 'pending' (BE2E-001).
+                if ( $this->locked_row !== null && ( $this->locked_row['status'] ?? '' ) === 'pending' ) {
+                    return $this->locked_row;
+                }
+                return null;
+            }
             public function get_results( mixed $q = null, string $out = 'OBJECT' ): array {
                 $this->queries[] = (string) $q;
                 return [[
