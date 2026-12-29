@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-28 (AVE-LEDGER-001)
+
+### Fixed — la creación de guías Aveonline ahora notifica al Shipping Cost Ledger
+
+> Hallazgo al verificar la conciliación con la transportadora por defecto: el hook `ltms_shipment_created` solo lo disparaba el split Deprisa.
+
+- **AVE-LEDGER-001 (P2, eslabón de conciliación):** las guías Aveonline generadas desde el dashboard (`ajax_generar_guia`) dejaban el entry del `Shipping_Cost_Ledger` en `'quoted'` **sin tracking number** — el match por número de guía de `match_invoice_line_to_ledger()` se degradaba y la conciliación 1:1 contra la factura de Aveonline no cerraba. Fix: nuevo método `LTMS_Business_Aveonline_Guias::notify_shipment_created(order_id, tracking)` que dispara el hook con carrier `'aveonline'` (mismo contrato que Deprisa), invocado tras persistir la guía y el meta del pedido; silencioso si faltan datos (no rompe la generación de la guía).
+- Tests: `AveonlineLedgerLinkTest` nuevo (4 tests — contrato del hook, skip sin order/tracking, llamada desde `ajax_generar_guia`, `@group aveonline`). Suite completa local: **6,213 tests / 15,450 assertions / 3 skipped — OK** (delta +4 / +9 sobre baseline 6,209 / 15,441). Deploy SG `c9a393e4` verificado.
+
 ## [Unreleased] — 2026-12-28 (AUDIT-DEPRISA)
 
 ### Fixed — AUDIT-DEPRISA-2026-12-28 (`DP-E2E-001..006`): módulo Deprisa + limpieza de código muerto (~1,700 líneas)
