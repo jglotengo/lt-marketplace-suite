@@ -621,6 +621,7 @@ return array(
     'LTMS_Booking_Season_Manager' => $baseDir . '/includes/booking/class-ltms-booking-season-manager.php',
     'LTMS_Branding_Engine' => $baseDir . '/includes/frontend/class-ltms-branding-engine.php',
     'LTMS_Business_99Envios_Connections' => $baseDir . '/includes/business/class-ltms-business-99envios-connections.php',
+    'LTMS_Business_99Envios_Devoluciones' => $baseDir . '/includes/business/class-ltms-99envios-devoluciones.php',
     'LTMS_Business_99Envios_Onboarding' => $baseDir . '/includes/business/class-ltms-business-99envios-onboarding.php',
     'LTMS_Business_Aveonline_Agents' => $baseDir . '/includes/business/class-ltms-business-aveonline-agents.php',
     'LTMS_Business_Aveonline_Carriers' => $baseDir . '/includes/business/class-ltms-business-aveonline-carriers.php',

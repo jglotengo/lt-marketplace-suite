@@ -777,6 +777,7 @@ class ComposerStaticInit4bd2471b99294afae6a0bc10e11f7afc
         'LTMS_Booking_Season_Manager' => __DIR__ . '/../..' . '/includes/booking/class-ltms-booking-season-manager.php',
         'LTMS_Branding_Engine' => __DIR__ . '/../..' . '/includes/frontend/class-ltms-branding-engine.php',
         'LTMS_Business_99Envios_Connections' => __DIR__ . '/../..' . '/includes/business/class-ltms-business-99envios-connections.php',
+        'LTMS_Business_99Envios_Devoluciones' => __DIR__ . '/../..' . '/includes/business/class-ltms-99envios-devoluciones.php',
         'LTMS_Business_99Envios_Onboarding' => __DIR__ . '/../..' . '/includes/business/class-ltms-business-99envios-onboarding.php',
         'LTMS_Business_Aveonline_Agents' => __DIR__ . '/../..' . '/includes/business/class-ltms-business-aveonline-agents.php',
         'LTMS_Business_Aveonline_Carriers' => __DIR__ . '/../..' . '/includes/business/class-ltms-business-aveonline-carriers.php',
