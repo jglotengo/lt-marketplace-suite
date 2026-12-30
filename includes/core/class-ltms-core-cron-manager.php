@@ -961,6 +961,21 @@ class LTMS_Core_Cron_Manager {
                 $tracking_n = (string) $delivery_id;
                 $raw_result = $result;
             }
+        } elseif ( '99envios' === $provider && class_exists( 'LTMS_Api_99Envios_Integration' ) ) {
+            // 99EN-CRON FIX (AUDIT-SHIPPING-AVE-2026-12-30): la rama 99Envios NO
+            // existía — el webhook no existe para 99Envios y el cron no lo
+            // consultaba. Sin esto, los pedidos 99Envios nunca detectaban
+            // entrega ni auto-sanación.
+            $tracking_number = $order->get_meta( '_ltms_99envios_tracking' );
+            if ( $tracking_number ) {
+                /** @var \LTMS_Api_99Envios_Integration $api */
+                $api        = LTMS_Api_Factory::get( '99envios_integration' );
+                $result     = $api->track_shipment( $tracking_number );
+                $new_status = (string) ( $result['status'] ?? '' );
+                $carrier    = '99envios';
+                $tracking_n = $tracking_number;
+                $raw_result = $result;
+            }
         }
 
         if ( '' === $new_status ) {

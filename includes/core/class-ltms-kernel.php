@@ -894,6 +894,12 @@ final class LTMS_Core_Kernel {
             LTMS_Aveonline_Tracking_Cron::register();
         }
 
+        // RETURN-POLICY-001 (AUDIT-SHIPPING-AVE-2026-12-30) — SLA de devoluciones:
+        // alerta diaria cuando hay devoluciones sin resolver > X días.
+        if ( class_exists( 'LTMS_Business_Return_Policy' ) ) {
+            LTMS_Business_Return_Policy::init();
+        }
+
         // v2.8.0 — Órdenes de Compra Aveonline
         if ( class_exists( 'LTMS_Business_Aveonline_OrdenCompra' ) ) {
             LTMS_Business_Aveonline_OrdenCompra::init();

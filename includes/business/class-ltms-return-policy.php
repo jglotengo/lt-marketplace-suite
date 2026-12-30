@@ -64,6 +64,93 @@ class LTMS_Business_Return_Policy {
         self::REASON_OTHER          => 0,
     ];
 
+    /* ── SLA de devoluciones ────────────────────────────────────────────── */
+
+    const CRON_HOOK = 'ltms_return_policy_sla_alert';
+    const SLA_DAYS_DEFAULT = 7;
+
+    /**
+     * Registra el cron diario de SLA de devoluciones.
+     */
+    public static function init(): void {
+        add_action( self::CRON_HOOK, [ __CLASS__, 'run_sla_check' ] );
+        if ( ! wp_next_scheduled( self::CRON_HOOK ) ) {
+            wp_schedule_event( time() + 600, 'daily', self::CRON_HOOK );
+        }
+    }
+
+    /**
+     * AVE-NOV-002: revisa pedidos con devolución solicitada que llevan más de
+     * X días sin resolver (sin confirmación de recepción del producto) y
+     * alerta al admin. Previene que las devoluciones queden abandonadas.
+     *
+     * Criterios: la orden tiene meta `_ltms_return_payer` (devolución
+     * clasificada) PERO no tiene meta `_ltms_return_received` (el producto
+     * no ha llegado). Si han pasado más de SLA_DAYS desde la clasificación,
+     * envía un email al admin con el listado.
+     */
+    public static function run_sla_check(): void {
+        global $wpdb;
+
+        $sla_days = (int) LTMS_Core_Config::get( 'ltms_return_sla_days', self::SLA_DAYS_DEFAULT );
+        $cutoff = gmdate( 'Y-m-d H:i:s', time() - ( $sla_days * DAY_IN_SECONDS ) );
+
+        // Buscar pedidos con devolución clasificada pero sin recibir.
+        // HPOS off: los pedidos viven en wp_posts + wp_postmeta.
+        $overdue = $wpdb->get_results( $wpdb->prepare(
+            "SELECT p.ID AS order_id,
+                    pm1.meta_value AS return_reason,
+                    pm2.meta_value AS return_payer,
+                    MAX(CAST(pm3.meta_value AS DATETIME)) AS classified_at
+               FROM {$wpdb->prefix}posts p
+               JOIN {$wpdb->prefix}postmeta pm1 ON pm1.post_id = p.ID AND pm1.meta_key = '_ltms_return_payer'
+               JOIN {$wpdb->prefix}postmeta pm2 ON pm2.post_id = p.ID AND pm2.meta_key = '_ltms_return_reason'
+               JOIN {$wpdb->prefix}postmeta pm3 ON pm3.post_id = p.ID AND pm3.meta_key = '_ltms_return_classified_at'
+               LEFT JOIN {$wpdb->prefix}postmeta pm4 ON pm4.post_id = p.ID AND pm4.meta_key = '_ltms_return_received'
+              WHERE p.post_type = 'shop_order'
+                AND p.post_status IN ('wc-processing','wc-on-hold')
+                AND pm4.post_id IS NULL
+                AND pm3.meta_value < %s
+              GROUP BY p.ID
+              ORDER BY pm3.meta_value ASC
+              LIMIT 50",
+            $cutoff
+        ), ARRAY_A );
+
+        if ( empty( $overdue ) ) {
+            return;
+        }
+
+        $count = count( $overdue );
+        $lines = [];
+        foreach ( $overdue as $o ) {
+            $lines[] = sprintf(
+                '  Pedido #%d — motivo: %s, pagador: %s, clasificada: %s',
+                $o['order_id'],
+                $o['return_reason'],
+                $o['return_payer'],
+                $o['classified_at']
+            );
+        }
+
+        $msg = sprintf(
+            "%d devolución(es) sin resolver por más de %d días:\n\n%s",
+            $count,
+            $sla_days,
+            implode( "\n", $lines )
+        );
+
+        if ( class_exists( 'LTMS_Core_Logger' ) ) {
+            LTMS_Core_Logger::warning( 'RETURN_POLICY_SLA_ALERT', $msg, [ 'count' => $count ] );
+        }
+
+        wp_mail(
+            get_option( 'admin_email' ),
+            sprintf( '[%s] ⏰ %d devoluciones sin resolver (SLA %d días)', get_bloginfo( 'name' ), $count, $sla_days ),
+            $msg . "\n\nRevisa estos pedidos en el panel de administración para procesar el reembolso o la guía de retorno."
+        );
+    }
+
     /* ── API pública ────────────────────────────────────────────────────── */
 
     /**
@@ -184,6 +271,7 @@ class LTMS_Business_Return_Policy {
         $order->update_meta_data( '_ltms_return_payer', $payer );
         $order->update_meta_data( '_ltms_return_commission_refund', $commission_refund );
         $order->update_meta_data( '_ltms_return_vendor_debit', $vendor_debit );
+        $order->update_meta_data( '_ltms_return_classified_at', current_time( 'mysql' ) );
         $order->add_order_note( sprintf(
             __( 'Devolución clasificada: motivo=%1$s, pagador=%2$s, comisión a devolver=$%3$.s, débito al vendor=$%4$.s. Motivo detallado: %5$s', 'ltms' ),
             $reason,

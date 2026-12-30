@@ -6,6 +6,121 @@ class LTMS_Uber_Direct_Webhook_Handler {
 
     public static function init(): void {
         add_action( 'rest_api_init', [ __CLASS__, 'register_route' ] );
+        // UBR-003: endpoint para refund_request (el carrier ofrece reembolsar).
+        add_action( 'rest_api_init', [ __CLASS__, 'register_refund_route' ] );
+    }
+
+    /**
+     * UBR-003 FIX (AUDIT-SHIPPING-AVE-2026-12-30): ruta para el webhook
+     * `event.refund_request` de Uber Direct — el carrier notifica que ofrece
+     * un reembolso por el envío (por pérdida, daño o cancelación). Se registra
+     * en el ledger como nota crédito a favor del vendor.
+     */
+    public static function register_refund_route(): void {
+        register_rest_route( 'ltms/v1', '/webhooks/uber-refund', [
+            'methods'             => 'POST',
+            'callback'            => [ __CLASS__, 'handle_refund_request' ],
+            'permission_callback' => '__return_true',
+        ] );
+    }
+
+    /**
+     * UBR-003: procesa `event.refund_request` de Uber Direct.
+     *
+     * El payload tiene: { event: "event.refund_request", data: { delivery_id,
+     * refund_amount, currency_code, reason } }. Se registra en el pedido como
+     * nota crédito y se notifica al admin.
+     */
+    public static function handle_refund_request( \WP_REST_Request $request ): \WP_REST_Response {
+        // Rate limit (mismo patrón que el handler principal).
+        $rate_key = 'ltms_wh_rate_' . md5( self::client_ip() );
+        $count    = (int) get_transient( $rate_key );
+        if ( $count > 100 ) {
+            return new \WP_REST_Response( [ 'error' => 'Too many requests' ], 429 );
+        }
+        set_transient( $rate_key, $count + 1, MINUTE_IN_SECONDS );
+
+        $payload   = $request->get_body();
+        $signature = $request->get_header( 'x-postmates-signature' ) ?: $request->get_header( 'x-uber-signature' ) ?: '';
+        $secret    = LTMS_Core_Config::get( 'ltms_uber_direct_webhook_secret', '' );
+
+        if ( empty( $secret ) ) {
+            return new \WP_REST_Response( [ 'error' => 'Webhook endpoint not configured' ], 401 );
+        }
+
+        if ( ! self::validate_signature( $payload, $signature, $secret ) ) {
+            return new \WP_REST_Response( [ 'error' => 'Invalid signature' ], 401 );
+        }
+
+        $data = json_decode( $payload, true );
+        $delivery_id = $data['data']['delivery_id'] ?? '';
+        $refund_amount = (float) ( $data['data']['refund_amount'] ?? 0 );
+        $reason = sanitize_text_field( $data['data']['reason'] ?? '' );
+
+        if ( empty( $delivery_id ) || $refund_amount <= 0 ) {
+            return new \WP_REST_Response( [ 'error' => 'Invalid payload' ], 400 );
+        }
+
+        // Buscar el pedido por delivery_id.
+        global $wpdb;
+        $order_id = (int) $wpdb->get_var( $wpdb->prepare(
+            "SELECT post_id FROM {$wpdb->prefix}postmeta
+              WHERE meta_key = '_ltms_uber_delivery_id' AND meta_value = %s LIMIT 1",
+            $delivery_id
+        ) );
+
+        if ( ! $order_id ) {
+            LTMS_Core_Logger::warning( 'UBER_REFUND_ORPHAN',
+                sprintf( 'Refund request para delivery %s sin pedido vinculado. Monto: %.2f. Razón: %s', $delivery_id, $refund_amount, $reason ) );
+            return new \WP_REST_Response( [ 'received' => true ], 200 );
+        }
+
+        $order = wc_get_order( $order_id );
+        if ( ! $order ) {
+            return new \WP_REST_Response( [ 'received' => true ], 200 );
+        }
+
+        // Registrar la nota crédito en el pedido.
+        $order->add_order_note( sprintf(
+            __( '💰 Uber Direct ofrece reembolso: $%1$s (delivery %2$s). Razón: %3$s. Verificar en el dashboard de Uber.', 'ltms' ),
+            number_format( $refund_amount, 2 ),
+            $delivery_id,
+            $reason ?: 'N/A'
+        ) );
+
+        // Registrar en el ledger como nota crédito.
+        if ( class_exists( 'LTMS_Shipping_Cost_Ledger' ) && method_exists( 'LTMS_Shipping_Cost_Ledger', 'get_entry' ) ) {
+            $entry_raw = $wpdb->get_row( $wpdb->prepare(
+                "SELECT id, carrier_refund FROM {$wpdb->prefix}lt_shipping_cost_ledger
+                  WHERE order_id = %d AND real_cost > 0 ORDER BY id DESC LIMIT 1",
+                $order_id
+            ), ARRAY_A );
+            if ( $entry_raw ) {
+                $new_refund = (float) ( $entry_raw['carrier_refund'] ?? 0 ) + $refund_amount;
+                $wpdb->update(
+                    $wpdb->prefix . 'lt_shipping_cost_ledger',
+                    [ 'carrier_refund' => $new_refund, 'updated_at' => current_time( 'mysql', true ) ],
+                    [ 'id' => (int) $entry_raw['id'] ],
+                    [ '%f' ], [ '%d' ]
+                );
+            }
+        }
+
+        LTMS_Core_Logger::info( 'UBER_REFUND_REQUEST',
+            sprintf( 'Order #%d: Uber refund request — $%.2f (delivery %s). Razón: %s', $order_id, $refund_amount, $delivery_id, $reason ),
+            [ 'order_id' => $order_id, 'delivery_id' => $delivery_id, 'amount' => $refund_amount, 'reason' => $reason ]
+        );
+
+        // Notificar al admin.
+        $admin_email = get_option( 'admin_email' );
+        if ( $admin_email ) {
+            wp_mail( $admin_email,
+                sprintf( '[%s] 💰 Uber refund: $%.2f — pedido #%d', get_bloginfo( 'name' ), $refund_amount, $order_id ),
+                sprintf( "Uber Direct ofrece un reembolso de $%.2f para el pedido #%d.\n\nDelivery: %s\nRazón: %s\n\nVerificar y aceptar en el dashboard de Uber Direct.", $refund_amount, $order_id, $delivery_id, $reason )
+            );
+        }
+
+        return new \WP_REST_Response( [ 'received' => true ], 200 );
     }
 
     public static function register_route(): void {
