@@ -284,7 +284,7 @@
                 else if (s.order_status === 'processing') statusColor = '#2563eb';
 
                 var novedadHtml = s.novedad ? '<br><small style="color:#dc2626;">⚠ ' + escVship(s.novedad) + '</small>' : '';
-                var carrierBadge = '<span style="background:#e8f4fd;color:#1a5276;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;">' + escVship(s.carrier) + '</span>';
+                var carrierBadge = '<span style="background:#e8f4fd;color:#1a5276;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;">' + escVship(s.carrier) + '</span>' + (s.transportadora && s.transportadora.toLowerCase() !== s.carrier.toLowerCase() ? '<br><small style="color:#6b7280;font-size:10px;">' + escVship(s.transportadora) + '</small>' : '');
                 var trackHtml = '<code style="font-size:12px;">' + escVship(s.tracking) + '</code>';
                 var costHtml = s.shipping_cost > 0 ? '$' + Number(s.shipping_cost).toLocaleString('es-CO') : '—';
                 var returnHtml = '';

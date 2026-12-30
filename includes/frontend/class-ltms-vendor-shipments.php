@@ -45,6 +45,7 @@ class LTMS_Vendor_Shipments {
      * @return array{carrier:string,tracking:string,status:string,novedad:string}
      */
     private static function detect_shipping( $order ): array {
+        global $wpdb;
         $meta_checks = [
             // [meta_key, carrier]
             [ '_ltms_aveonline_tracking',  'aveonline' ],
@@ -59,23 +60,40 @@ class LTMS_Vendor_Shipments {
                 // Estado: buscar en los metas que los crons actualizan.
                 $status = '';
                 $novedad = '';
+                $transportadora = $carrier; // Default: el carrier ES la transportadora.
 
                 if ( 'aveonline' === $carrier ) {
                     $status = (string) $order->get_meta( '_ltms_aveonline_status' );
                     $novedad = (string) $order->get_meta( '_ltms_aveonline_novedad' );
+                    // Aveonline es un AGREGADOR: la transportadora real (Servientrega,
+                    // Inter Rapidísimo, etc.) está en la tabla lt_aveonline_guias.
+                    // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                    $transportadora = (string) $wpdb->get_var( $wpdb->prepare(
+                        "SELECT transportadora FROM {$wpdb->prefix}lt_aveonline_guias
+                          WHERE order_id = %d AND numguia = %s LIMIT 1",
+                        $order->get_id(), $tracking
+                    ) ) ?: $transportadora;
                 } elseif ( '99envios' === $carrier ) {
                     $status = (string) $order->get_meta( '_ltms_99envios_status' );
+                    // 99Envios es multi-transportadora (TCC, Coordinadora, Inter
+                    // Rapidísimo, Servientrega, Envía). La transportadora se
+                    // selecciona en el preenvio y se almacena en la guía.
+                    $transportadora = (string) $order->get_meta( '_ltms_99envios_transportadora' ) ?: '99envios';
                 } elseif ( 'heka' === $carrier ) {
                     $status = (string) $order->get_meta( '_ltms_heka_status' );
+                    // Heka también es agregador — el transportador se asigna en la guía.
+                    $transportadora = (string) $order->get_meta( '_ltms_heka_transportadora' ) ?: 'heka';
                 } elseif ( 'uber_direct' === $carrier ) {
                     $status = (string) $order->get_meta( '_ltms_uber_delivery_status' );
+                    $transportadora = 'uber_direct';
                 }
 
                 return [
-                    'carrier'  => $carrier,
-                    'tracking' => $tracking,
-                    'status'   => $status ?: 'Generada',
-                    'novedad'  => $novedad,
+                    'carrier'        => $carrier,
+                    'transportadora' => strtoupper( $transportadora ),
+                    'tracking'       => $tracking,
+                    'status'         => $status ?: 'Generada',
+                    'novedad'        => $novedad,
                 ];
             }
         }
@@ -88,10 +106,11 @@ class LTMS_Vendor_Shipments {
                     $track = (string) $g['numero_envio'];
                     $status = (string) $order->get_meta( '_ltms_deprisa_tracking_' . $track );
                     return [
-                        'carrier'  => 'deprisa',
-                        'tracking' => $track,
-                        'status'   => $status ?: 'Generada',
-                        'novedad'  => '',
+                        'carrier'        => 'deprisa',
+                        'transportadora' => 'DEPRISA',
+                        'tracking'       => $track,
+                        'status'         => $status ?: 'Generada',
+                        'novedad'        => '',
                     ];
                 }
             }
@@ -147,6 +166,7 @@ class LTMS_Vendor_Shipments {
                 'customer_name'  => trim( $order->get_shipping_first_name() . ' ' . $order->get_shipping_last_name() ),
                 'dest_city'      => $order->get_shipping_city() ?: '',
                 'carrier'        => $shipping['carrier'],
+                'transportadora' => $shipping['transportadora'],
                 'tracking'       => $shipping['tracking'],
                 'shipping_status' => $shipping['status'],
                 'novedad'        => $shipping['novedad'],
