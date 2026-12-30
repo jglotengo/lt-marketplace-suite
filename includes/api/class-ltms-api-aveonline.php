@@ -244,17 +244,31 @@ class LTMS_Api_Aveonline extends LTMS_Abstract_API_Client {
      * @param string $tracking_number Número de guía.
      * @return array{status: string, events: array, estimated_delivery: string, current_location: string}
      */
-    public function track_shipment( string $tracking_number ): array {
+    public function track_shipment( string $tracking_number, array $extra_criteria = [] ): array {
         $token = $this->get_token();
 
+        // AVW-002 (AUDIT-SHIPPING-AVE-2026-12-28): la API permite consultar la
+        // guía por `guia`, `dsnumfactura`, `ordencompra` o `referencia` — se
+        // debe enviar al menos uno (doc oficial /docs/nacional/estadoGuia).
+        // Esto habilita recuperar guías cuya respuesta de creación se perdió
+        // (búsqueda por orden de compra = ID del pedido LTMS).
         $payload = [
-            'tipo'       => 'obtenerEstadoAuth',
-            'token'      => $token,
-            'id'         => $this->idempresa,
-            'guia'       => $tracking_number,
-            'ordencompra'=> '',
-            'referencia' => '',
+            'tipo'         => 'obtenerEstadoAuth',
+            'token'        => $token,
+            'id'           => $this->idempresa,
+            'guia'         => $tracking_number,
+            'ordencompra'  => (string) ( $extra_criteria['ordencompra'] ?? '' ),
+            'referencia'   => (string) ( $extra_criteria['referencia'] ?? '' ),
+            'dsnumfactura' => (string) ( $extra_criteria['dsnumfactura'] ?? '' ),
         ];
+
+        if ( $tracking_number === '' && $payload['ordencompra'] === '' && $payload['referencia'] === '' && $payload['dsnumfactura'] === '' ) {
+            return [
+                'status' => 'error',
+                'events' => [],
+                'billing' => [],
+            ];
+        }
 
         $response = $this->aveonline_request( self::ENDPOINT_ESTADO, $payload );
 
@@ -272,6 +286,25 @@ class LTMS_Api_Aveonline extends LTMS_Abstract_API_Client {
             ];
         }
 
+        // AVW-002: campos financieros de la guía — el costo REAL facturado por
+        // el carrier (totalflete) y sus referencias de facturación viven en la
+        // respuesta de estado. Alimenta la conciliación del Shipping Cost
+        // Ledger sin contrato financiero (factura_ave_tn presente = carrier
+        // ya facturó esa guía).
+        $billing = [
+            'totalflete'      => (float) ( $guia['totalflete'] ?? 0 ),
+            'dsflete'         => (float) ( $guia['dsflete'] ?? 0 ),
+            'manejo'          => (float) ( $guia['manejo'] ?? 0 ),
+            'dscostorecaudo'  => (float) ( $guia['dscostorecaudo'] ?? 0 ),
+            'factura_tn'      => (string) ( $guia['factura_ave_tn'] ?? '' ),
+            'factura_tn_fecha' => (string) ( $guia['factura_ave_tn_fecha'] ?? '' ),
+            'factura_rec'     => (string) ( $guia['factura_ave_rec'] ?? '' ),
+            'recibo_caja'     => (string) ( $guia['recibo_caja'] ?? '' ),
+            'reembolso'       => (string) ( $guia['numero_reembolso'] ?? '' ),
+            'reembolso_obs'   => (string) ( $guia['numero_reembolso_obs'] ?? '' ),
+            'numfacturacliente' => (string) ( $guia['numfacturacliente'] ?? '' ),
+        ];
+
         return [
             'status'             => $guia['estado'] ?? 'unknown',
             'events'             => $events,
@@ -281,6 +314,9 @@ class LTMS_Api_Aveonline extends LTMS_Abstract_API_Client {
             'transportadora'     => $guia['transportadora'] ?? '',
             'label_url'          => $guia['ruta_rotulo'] ?? $guia['rotulo'] ?? '',
             'sticker_url'        => $guia['ruta_sticker'] ?? '',
+            'dsconsec'           => (string) ( $guia['dsconsec'] ?? '' ),
+            'ordencompra'        => (string) ( $guia['dsordencompra'] ?? '' ),
+            'billing'            => $billing,
         ];
     }
 

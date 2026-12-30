@@ -887,6 +887,13 @@ final class LTMS_Core_Kernel {
             LTMS_Business_Aveonline_Guias::init();
         }
 
+        // AUDIT-SHIPPING-AVE-2026-12-28 (AVW-002) — Cron de tracking + facturación
+        // Aveonline: red de seguridad del webhook (entregas perdidas) y captura
+        // del costo real facturado (totalflete + factura_ave_tn) para el ledger.
+        if ( class_exists( 'LTMS_Aveonline_Tracking_Cron' ) ) {
+            LTMS_Aveonline_Tracking_Cron::register();
+        }
+
         // v2.8.0 — Órdenes de Compra Aveonline
         if ( class_exists( 'LTMS_Business_Aveonline_OrdenCompra' ) ) {
             LTMS_Business_Aveonline_OrdenCompra::init();

@@ -62,7 +62,7 @@ class FakeReconcilerAveonlineApi extends \LTMS_Api_Aveonline {
 
     public function __construct() {}
 
-    public function track_shipment( string $tracking_number ): array {
+    public function track_shipment( string $tracking_number, array $extra_criteria = [] ): array {
         self::$shared_calls[] = $tracking_number;
         return self::$shared_results[ $tracking_number ] ?? [ 'status' => 'unknown', 'events' => [] ];
     }

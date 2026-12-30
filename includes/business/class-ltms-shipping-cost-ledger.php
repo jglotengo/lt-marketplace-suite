@@ -443,6 +443,101 @@ class LTMS_Shipping_Cost_Ledger {
     }
 
     /**
+     * AUDIT-SHIPPING-AVE-2026-12-28 FIX (AVL-003, P1): marca el entry del
+     * pedido como 'invoiced' con el costo REAL reportado por el carrier vía
+     * API (consulta de estado de guía Aveonline: `totalflete` + presencia de
+     * `factura_ave_tn` = carrier ya facturó). Automatiza la conciliación sin
+     * requerir la importación del CSV de factura.
+     *
+     * Difiere de set_real_cost_from_invoice_line() en que NO exige invoice_id/
+     * invoice_line_id (la fuente es la API del carrier, no el importador CSV).
+     * Conserva el mismo patrón de transacción, varianza, tolerancia de disputa
+     * y reconciliación del débito del vendor.
+     *
+     * @param int    $order_id    ID del pedido.
+     * @param float  $real_cost   Costo total facturado por el carrier (totalflete).
+     * @param string $billing_ref Referencia de factura del carrier (factura_ave_tn), opcional.
+     * @return bool True si el entry se actualizó; false si no hay entry elegible.
+     */
+    public static function mark_invoiced_from_carrier( int $order_id, float $real_cost, string $billing_ref = '' ): bool {
+        global $wpdb;
+        $table = $wpdb->prefix . 'lt_shipping_cost_ledger';
+
+        if ( $real_cost <= 0 || ! is_finite( $real_cost ) ) {
+            return false;
+        }
+
+        // Elegible: entry aún sin costo real (quoted/shipped/delivered).
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        $entry = $wpdb->get_row( $wpdb->prepare(
+            "SELECT id, quote_cost, vendor_charged FROM `{$table}`
+              WHERE order_id = %d AND real_cost = 0 AND status IN (%s, %s, %s)
+              ORDER BY id DESC LIMIT 1",
+            $order_id,
+            self::STATUS_QUOTED,
+            self::STATUS_SHIPPED,
+            self::STATUS_DELIVERED
+        ), ARRAY_A );
+
+        if ( ! $entry ) {
+            return false;
+        }
+
+        $ledger_id   = (int) $entry['id'];
+        $quote_cost  = (float) $entry['quote_cost'];
+        $variance    = round( $real_cost - $quote_cost, 2 );
+        $variance_pct = $quote_cost > 0 ? round( ( $variance / $quote_cost ) * 100, 2 ) : 0.0;
+
+        $wpdb->query( 'START TRANSACTION' );
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        $ok = $wpdb->update( $table, [
+            'real_cost'       => $real_cost,
+            'variance'        => $variance,
+            'variance_pct'    => $variance_pct,
+            'status'          => self::STATUS_INVOICED,
+            'invoiced_at'     => current_time( 'mysql', true ),
+            'updated_at'      => current_time( 'mysql', true ),
+        ], [ 'id' => $ledger_id ] );
+
+        if ( false === $ok ) {
+            $wpdb->query( 'ROLLBACK' );
+            return false;
+        }
+
+        try {
+            // Varianza > tolerancia → disputa automática (patrón CSV).
+            $tolerance_pct = (float) LTMS_Core_Config::get( 'ltms_shipping_variance_tolerance_pct', 5.0 );
+            if ( $variance_pct > $tolerance_pct && $variance > 0 ) {
+                self::auto_open_dispute( $ledger_id, 0, 0, $variance, $variance_pct );
+            }
+
+            // Modo vendor: conciliar diferencia entre lo debitado y el real.
+            $vendor_charged = (float) $entry['vendor_charged'];
+            if ( $vendor_charged > 0 && abs( $real_cost - $vendor_charged ) > 0.01 ) {
+                self::reconcile_vendor_charge( $ledger_id, $vendor_charged, $real_cost );
+            }
+
+            $wpdb->query( 'COMMIT' );
+        } catch ( \Throwable $e ) {
+            $wpdb->query( 'ROLLBACK' );
+            LTMS_Core_Logger::critical(
+                'SHIPPING_LEDGER_CARRIER_INVOICE_FAILED',
+                sprintf( 'Ledger #%d (order #%d): mark_invoiced_from_carrier failed, rolled back: %s', $ledger_id, $order_id, $e->getMessage() ),
+                [ 'ledger_id' => $ledger_id, 'order_id' => $order_id, 'error' => $e->getMessage() ]
+            );
+            return false;
+        }
+
+        LTMS_Core_Logger::info(
+            'SHIPPING_LEDGER_INVOICED_FROM_CARRIER',
+            sprintf( 'Order #%d: ledger #%d invoiced desde API del carrier (real=%.2f, quote=%.2f, varianza=%.2f, ref=%s).', $order_id, $ledger_id, $real_cost, $quote_cost, $variance, $billing_ref ),
+            [ 'ledger_id' => $ledger_id, 'order_id' => $order_id, 'real_cost' => $real_cost, 'quote_cost' => $quote_cost, 'billing_ref' => $billing_ref ]
+        );
+
+        return true;
+    }
+
+    /**
      * Marca un entry como 'delivered' (cuando el carrier entrega).
      * Disparado por el hook `ltms_shipping_delivered`.
      *

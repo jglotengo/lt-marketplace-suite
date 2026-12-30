@@ -37,6 +37,11 @@ class LTMS_Business_Aveonline_Guias {
         add_action( 'wp_ajax_ltms_aveonline_estado_guia',         [ __CLASS__, 'ajax_estado_guia'        ] );
         add_action( 'wp_ajax_ltms_aveonline_reimprimir_guia',     [ __CLASS__, 'ajax_reimprimir_guia'    ] );
         add_action( 'wp_ajax_ltms_aveonline_solicitar_recogida',  [ __CLASS__, 'ajax_solicitar_recogida' ] );
+
+        // AVW-003 (AUDIT-SHIPPING-AVE-2026-12-28): recuperación de guía por
+        // orden de compra — la API permite consultar estado por `ordencompra`
+        // sin conocer el número de guía (doc oficial estadoGuia).
+        add_action( 'wp_ajax_ltms_aveonline_recover_guide',       [ __CLASS__, 'ajax_recover_guide'      ] );
     }
 
     // ── Tabla DB ──────────────────────────────────────────────────────────────
@@ -172,6 +177,118 @@ class LTMS_Business_Aveonline_Guias {
         );
 
         return false !== $updated && (int) $updated > 0;
+    }
+
+    /**
+     * AVW-003 FIX (AUDIT-SHIPPING-AVE-2026-12-28): recupera una guía cuya
+     * respuesta de creación se perdió, consultando el estado por `ordencompra`
+     * (= ID del pedido LTMS que se envió al generar). La API permite consultar
+     * por orden de compra sin conocer el número de guía (doc oficial
+     * /docs/nacional/estadoGuia). Si la guía existe y no está en la tabla
+     * local, la persiste, la enlaza al pedido y notifica al ledger.
+     *
+     * @param int $order_id ID del pedido.
+     * @return array{found:bool,numguia:string,estado:string,recovered:bool,message:string}
+     */
+    public static function find_guide_by_order( int $order_id ): array {
+        $result = [
+            'found'    => false,
+            'numguia'  => '',
+            'estado'   => '',
+            'recovered' => false,
+            'message'  => '',
+        ];
+
+        if ( $order_id <= 0 ) {
+            $result['message'] = 'ID de pedido inválido.';
+            return $result;
+        }
+
+        // Ya la tenemos localmente → nada que recuperar.
+        global $wpdb;
+        $table = $wpdb->prefix . self::TABLE;
+        $existing = $wpdb->get_var( $wpdb->prepare(
+            "SELECT numguia FROM {$table} WHERE order_id = %d ORDER BY id DESC LIMIT 1",
+            $order_id
+        ) );
+        if ( $existing ) {
+            $result['found']   = true;
+            $result['numguia'] = (string) $existing;
+            $result['message'] = 'La guía ya está registrada localmente.';
+            return $result;
+        }
+
+        $api = self::get_api();
+        $response = $api->track_shipment( '', [ 'ordencompra' => (string) $order_id ] );
+
+        if ( empty( $response['status'] ) || $response['status'] === 'error' ) {
+            $result['message'] = 'Aveonline no encontró guías para la orden de compra #' . $order_id . '.';
+            return $result;
+        }
+
+        // El número de guía real viene en dsconsec (respuesta de estado).
+        $numguia = (string) ( $response['dsconsec'] ?? '' );
+        if ( $numguia === '' ) {
+            $result['message'] = 'La consulta no devolvió número de guía.';
+            return $result;
+        }
+
+        $result['found']   = true;
+        $result['numguia'] = $numguia;
+        $result['estado']  = (string) $response['status'];
+
+        // Persistir localmente + enlazar al pedido + notificar al ledger.
+        $wpdb->insert( $table, [
+            'vendor_id'       => (int) get_post_meta( $order_id, '_ltms_vendor_id', true ),
+            'order_id'        => $order_id,
+            'numguia'         => $numguia,
+            'transportadora'  => (string) ( $response['transportadora'] ?? 'AVEONLINE' ),
+            'estado'          => strtoupper( (string) $response['status'] ),
+            'rutaguia'        => (string) ( $response['label_url'] ?? '' ),
+            'sticker'         => (string) ( $response['sticker_url'] ?? '' ),
+            'rotulo'          => (string) ( $response['label_url'] ?? '' ),
+        ], [ '%d','%d','%s','%s','%s','%s','%s','%s' ] );
+
+        $order = wc_get_order( $order_id );
+        if ( $order ) {
+            $order->update_meta_data( '_ltms_aveonline_tracking', $numguia );
+            $order->add_order_note( sprintf(
+                __( 'Guía Aveonline recuperada vía orden de compra: #%1$s (estado: %2$s).', 'ltms' ),
+                $numguia,
+                $result['estado']
+            ) );
+            $order->save();
+
+            self::notify_shipment_created( $order_id, $numguia );
+            $result['recovered'] = true;
+            $result['message']   = 'Guía recuperada y registrada: #' . $numguia;
+        }
+
+        return $result;
+    }
+
+    /**
+     * AJAX admin: recuperación de guía por orden de compra (AVW-003).
+     */
+    public static function ajax_recover_guide(): void {
+        check_ajax_referer( 'ltms_aveonline_recover', 'nonce' );
+
+        if ( ! current_user_can( 'manage_woocommerce' ) ) {
+            wp_send_json_error( [ 'message' => 'Sin permisos.' ], 403 );
+        }
+
+        $order_id = absint( $_POST['order_id'] ?? 0 );
+        if ( ! $order_id ) {
+            wp_send_json_error( [ 'message' => 'order_id requerido.' ] );
+        }
+
+        $result = self::find_guide_by_order( $order_id );
+
+        if ( ! $result['found'] ) {
+            wp_send_json_error( [ 'message' => $result['message'] ] );
+        }
+
+        wp_send_json_success( $result );
     }
 
     /**
