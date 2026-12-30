@@ -791,6 +791,7 @@ return array(
     'LTMS_Vendor_Invoicing_Generator' => $baseDir . '/includes/frontend/class-ltms-vendor-invoicing-generator.php',
     'LTMS_Vendor_Invoicing_Settings' => $baseDir . '/includes/frontend/class-ltms-vendor-invoicing-settings.php',
     'LTMS_Vendor_Settings_Saver' => $baseDir . '/includes/frontend/class-ltms-vendor-settings-saver.php',
+    'LTMS_Vendor_Shipments' => $baseDir . '/includes/frontend/class-ltms-vendor-shipments.php',
     'LTMS_Vendor_Storefront' => $baseDir . '/includes/frontend/class-ltms-vendor-storefront.php',
     'LTMS_Vtex_Price_Calculator' => $baseDir . '/includes/business/class-ltms-vtex-price-calculator.php',
     'LTMS_Vtex_Sync' => $baseDir . '/includes/business/class-ltms-vtex-sync.php',

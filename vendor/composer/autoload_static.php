@@ -947,6 +947,7 @@ class ComposerStaticInit4bd2471b99294afae6a0bc10e11f7afc
         'LTMS_Vendor_Invoicing_Generator' => __DIR__ . '/../..' . '/includes/frontend/class-ltms-vendor-invoicing-generator.php',
         'LTMS_Vendor_Invoicing_Settings' => __DIR__ . '/../..' . '/includes/frontend/class-ltms-vendor-invoicing-settings.php',
         'LTMS_Vendor_Settings_Saver' => __DIR__ . '/../..' . '/includes/frontend/class-ltms-vendor-settings-saver.php',
+        'LTMS_Vendor_Shipments' => __DIR__ . '/../..' . '/includes/frontend/class-ltms-vendor-shipments.php',
         'LTMS_Vendor_Storefront' => __DIR__ . '/../..' . '/includes/frontend/class-ltms-vendor-storefront.php',
         'LTMS_Vtex_Price_Calculator' => __DIR__ . '/../..' . '/includes/business/class-ltms-vtex-price-calculator.php',
         'LTMS_Vtex_Sync' => __DIR__ . '/../..' . '/includes/business/class-ltms-vtex-sync.php',
