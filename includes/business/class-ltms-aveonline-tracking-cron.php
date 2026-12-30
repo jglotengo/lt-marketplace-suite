@@ -195,6 +195,11 @@ class LTMS_Aveonline_Tracking_Cron {
         $order->update_meta_data( self::META_LAST, $now );
         $order->save();
 
+        // TRACKING-SYNC: actualizar metas genéricas para el buyer tracking.
+        if ( class_exists( 'LTMS_Vendor_Shipments' ) ) {
+            LTMS_Vendor_Shipments::sync_generic_tracking_metas( $order );
+        }
+
         $updated[] = [
             'numero_envio' => $numguia,
             'estado'       => $estado,

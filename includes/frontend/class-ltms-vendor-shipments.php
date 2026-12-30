@@ -28,6 +28,90 @@ class LTMS_Vendor_Shipments {
 
     /* ── Helpers ─────────────────────────────────────────────────────────── */
 
+    /**
+     * TRACKING-SYNC FIX (AUDIT-SHIPPING-AVE-2026-12-30, CRÍTICO): sincroniza
+     * las metas GENÉRICAS que la página `/seguimiento/` del comprador lee.
+     *
+     * VERIFICADO: NADIE escribía `_ltms_tracking_number`, `_ltms_carrier`,
+     * `_ltms_shipped_at` ni ninguna de las metas que el template
+     * `order-tracking.php` lee. Las integraciones de carriers escriben
+     * metas carrier-específicas (`_ltms_aveonline_tracking`, etc.) que el
+     * buyer tracking NO lee → el comprador veía "sin información" para
+     * TODOS los carriers. Este método es el adaptador: traduce los datos
+     * carrier-específicos al formato genérico que el comprador necesita.
+     *
+     * Llamar DESPUÉS de cada actualización de tracking (crons, webhooks,
+     * creación de envío).
+     *
+     * @param \WC_Order $order Pedido a sincronizar.
+     */
+    public static function sync_generic_tracking_metas( $order ): void {
+        if ( ! $order instanceof \WC_Order ) {
+            return;
+        }
+
+        $shipping = self::detect_shipping( $order );
+        if ( empty( $shipping['tracking'] ) ) {
+            return; // Sin guía — no escribir metas vacías.
+        }
+
+        $order_id = $order->get_id();
+        $needs_save = false;
+
+        // `_ltms_tracking_number`: el número de guía del carrier.
+        $current_track = (string) $order->get_meta( '_ltms_tracking_number' );
+        if ( $current_track !== $shipping['tracking'] ) {
+            $order->update_meta_data( '_ltms_tracking_number', $shipping['tracking'] );
+            $needs_save = true;
+        }
+
+        // `_ltms_carrier`: el nombre del carrier/plataforma.
+        $current_carrier = (string) $order->get_meta( '_ltms_carrier' );
+        if ( $current_carrier !== $shipping['carrier'] ) {
+            $order->update_meta_data( '_ltms_carrier', $shipping['carrier'] );
+            $needs_save = true;
+        }
+
+        // `_ltms_shipped_at`: timestamp cuando se generó la guía.
+        $shipped_at = (int) $order->get_meta( '_ltms_shipped_at' );
+        if ( ! $shipped_at ) {
+            $order->update_meta_data( '_ltms_shipped_at', time() );
+            $needs_save = true;
+        }
+
+        // `_ltms_in_transit_at`: cuando el carrier reporta tránsito.
+        $status_lower = strtolower( $shipping['status'] );
+        $in_transit = (int) $order->get_meta( '_ltms_in_transit_at' );
+        if ( ! $in_transit && ( strpos( $status_lower, 'transit' ) !== false || strpos( $status_lower, 'reparto' ) !== false || strpos( $status_lower, 'camino' ) !== false ) ) {
+            $order->update_meta_data( '_ltms_in_transit_at', time() );
+            $needs_save = true;
+        }
+
+        // `_ltms_estimated_delivery`: del tracking del carrier (si disponible).
+        $eta = '';
+        if ( $shipping['carrier'] === 'aveonline' ) {
+            // Aveonline: track_shipment retorna estimated_delivery.
+            $eta = (string) $order->get_meta( '_ltms_aveonline_eta' );
+        } elseif ( $shipping['carrier'] === '99envios' ) {
+            $eta = (string) $order->get_meta( '_ltms_99envios_eta' );
+        }
+        if ( $eta ) {
+            $current_eta = (string) $order->get_meta( '_ltms_estimated_delivery' );
+            if ( $current_eta !== $eta ) {
+                $order->update_meta_data( '_ltms_estimated_delivery', $eta );
+                $needs_save = true;
+            }
+        }
+
+        if ( $needs_save ) {
+            $order->save();
+            LTMS_Core_Logger::info( 'TRACKING_GENERIC_SYNC',
+                sprintf( 'Order #%d: metas genéricas sincronizadas (carrier=%s, tracking=%s).',
+                    $order_id, $shipping['carrier'], $shipping['tracking'] ),
+                [ 'order_id' => $order_id, 'carrier' => $shipping['carrier'], 'tracking' => $shipping['tracking'] ]
+            );
+        }
+    }
     private static function check_vendor(): int {
         check_ajax_referer( 'ltms_dashboard_nonce', 'nonce' );
         $vendor_id = get_current_user_id();

@@ -1107,6 +1107,13 @@ class LTMS_Core_Cron_Manager {
         }
 
         $order->save();
+
+        // TRACKING-SYNC FIX (AUDIT-SHIPPING-AVE-2026-12-30): actualizar metas
+        // genéricas para el buyer tracking (/seguimiento/) — NADIE las escribía
+        // para Heka/Uber/99Envios, el comprador veía "sin información".
+        if ( class_exists( 'LTMS_Vendor_Shipments' ) ) {
+            LTMS_Vendor_Shipments::sync_generic_tracking_metas( $order );
+        }
     }
 
     /**

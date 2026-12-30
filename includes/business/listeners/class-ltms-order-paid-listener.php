@@ -770,6 +770,11 @@ final class LTMS_Order_Paid_Listener {
                         // quedaba en quoted y la conciliación no avanzaba.
                         do_action( 'ltms_shipment_created', $order->get_id(), $tracking, 'heka' );
 
+                        // TRACKING-SYNC: actualizar metas genéricas para buyer tracking.
+                        if ( class_exists( 'LTMS_Vendor_Shipments' ) ) {
+                            LTMS_Vendor_Shipments::sync_generic_tracking_metas( $order );
+                        }
+
                         LTMS_Core_Logger::info( 'HEKA_SHIPMENT_CREATED',
                             sprintf( 'Order #%d: Heka shipment created (tracking: %s)', $order->get_id(), $tracking ) );
                     }
