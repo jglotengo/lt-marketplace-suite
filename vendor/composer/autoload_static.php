@@ -734,6 +734,7 @@ class ComposerStaticInit4bd2471b99294afae6a0bc10e11f7afc
         'LTMS_Amazon_Enhancements' => __DIR__ . '/../..' . '/includes/frontend/class-ltms-amazon-enhancements.php',
         'LTMS_Analytics_Manager' => __DIR__ . '/../..' . '/includes/frontend/class-ltms-analytics-manager.php',
         'LTMS_Api_99Envios' => __DIR__ . '/../..' . '/includes/api/class-ltms-api-99envios.php',
+        'LTMS_Api_99Envios_Integration' => __DIR__ . '/../..' . '/includes/api/class-ltms-api-99envios-integration.php',
         'LTMS_Api_Addi' => __DIR__ . '/../..' . '/includes/api/class-ltms-api-addi.php',
         'LTMS_Api_Alegra' => __DIR__ . '/../..' . '/includes/api/class-ltms-api-alegra.php',
         'LTMS_Api_Aveonline' => __DIR__ . '/../..' . '/includes/api/class-ltms-api-aveonline.php',

@@ -578,6 +578,7 @@ return array(
     'LTMS_Amazon_Enhancements' => $baseDir . '/includes/frontend/class-ltms-amazon-enhancements.php',
     'LTMS_Analytics_Manager' => $baseDir . '/includes/frontend/class-ltms-analytics-manager.php',
     'LTMS_Api_99Envios' => $baseDir . '/includes/api/class-ltms-api-99envios.php',
+    'LTMS_Api_99Envios_Integration' => $baseDir . '/includes/api/class-ltms-api-99envios-integration.php',
     'LTMS_Api_Addi' => $baseDir . '/includes/api/class-ltms-api-addi.php',
     'LTMS_Api_Alegra' => $baseDir . '/includes/api/class-ltms-api-alegra.php',
     'LTMS_Api_Aveonline' => $baseDir . '/includes/api/class-ltms-api-aveonline.php',
