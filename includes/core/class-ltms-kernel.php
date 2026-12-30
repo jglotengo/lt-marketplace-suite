@@ -984,6 +984,11 @@ final class LTMS_Core_Kernel {
         if ( class_exists( 'LTMS_Api_99Envios' ) ) {
             LTMS_Api_Factory::register( '99envios', 'LTMS_Api_99Envios' );
         }
+        // AVW-004 (AUDIT-SHIPPING-AVE-2026-12-28/30): API de integración 99Envios
+        // (generation de guías + tracking + PDF — integration.99envios.app).
+        if ( class_exists( 'LTMS_Api_99Envios_Integration' ) ) {
+            LTMS_Api_Factory::register( '99envios_integration', 'LTMS_Api_99Envios_Integration' );
+        }
 
         // Webhook router
         if ( class_exists( 'LTMS_Api_Webhook_Router' ) ) {

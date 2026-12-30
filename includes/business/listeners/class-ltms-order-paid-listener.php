@@ -817,6 +817,56 @@ final class LTMS_Order_Paid_Listener {
                 }
                 continue;
             }
+
+            // ── 99Envios Integration ─────────────────────────────────────────
+            // AVW-004 (AUDIT-SHIPPING-AVE-2026-12-28/30): generación de guía
+            // 99Envios vía la API de integración (preenvio) — requiere que
+            // `ltms_99envios_integration_enabled` sea 'yes' y que las
+            // credenciales JWT (email + password) estén configuradas.
+            if ( strpos( $method_id, '99envios' ) !== false
+                && 'yes' === (string) LTMS_Core_Config::get( 'ltms_99envios_integration_enabled', 'no' )
+                && class_exists( 'LTMS_Api_99Envios_Integration' ) ) {
+                try {
+                    /** @var \LTMS_Api_99Envios_Integration $api */
+                    $api = LTMS_Api_Factory::get( '99envios_integration' );
+                    $result = $api->create_guide( [
+                        'order_id'        => $order->get_id(),
+                        'carrier'         => 'interrapidisimo',
+                        'weight_kg'       => array_sum( array_map( fn( $i ) => ( $i['data'] ? (float) $i['data']->get_weight() : 0.5 ) * $i['quantity'], $order->get_items() ) ) ?: 1,
+                        'declared_value'  => (float) $order->get_total(),
+                        'contents'        => 'Productos LTMS order #' . $order->get_id(),
+                        'contraentrega'   => false,
+                        'dest_name'       => $order->get_shipping_first_name(),
+                        'dest_last_name'  => $order->get_shipping_last_name(),
+                        'dest_doc_type'   => 'CC',
+                        'dest_doc_number' => preg_replace( '/\D/', '', $order->get_billing_phone() ?: '0' ),
+                        'dest_phone'      => $order->get_billing_phone(),
+                        'dest_address'    => $order->get_shipping_address_1() . ( $order->get_shipping_address_2() ? ' ' . $order->get_shipping_address_2() : '' ),
+                        'dest_city'       => $order->get_shipping_city() ?: 'Bogotá',
+                        'dest_email'      => $order->get_billing_email(),
+                    ] );
+
+                    $numguia = (string) ( $result['guia'] ?? $result['numeroGuia'] ?? $result['tracking_number'] ?? '' );
+                    if ( $numguia !== '' ) {
+                        $order->update_meta_data( '_ltms_99envios_tracking', $numguia );
+                        $order->update_meta_data( '_ltms_99envios_status', 'created' );
+                        $order->save();
+
+                        // SHP-LEDGER-99V-001: notificar al ledger.
+                        do_action( 'ltms_shipment_created', $order->get_id(), $numguia, '99envios' );
+
+                        LTMS_Core_Logger::info( '99ENVIOS_GUIDE_CREATED',
+                            sprintf( 'Order #%d: 99Envios guide created (numguia: %s)', $order->get_id(), $numguia ) );
+                    } else {
+                        LTMS_Core_Logger::warning( '99ENVIOS_GUIDE_EMPTY',
+                            sprintf( 'Order #%d: preenvio succeeded but no guide number in response: %s', $order->get_id(), wp_json_encode( array_keys( $result ) ) ) );
+                    }
+                } catch ( \Throwable $e ) {
+                    LTMS_Core_Logger::error( '99ENVIOS_AUTO_CREATE_FAILED',
+                        sprintf( 'Order #%d: %s', $order->get_id(), $e->getMessage() ) );
+                }
+                continue;
+            }
         }
     }
 
