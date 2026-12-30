@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-30 (SHP-LEDGER: patrón Aveonline aplicado a Heka y Uber Direct)
+
+### Fixed — Heka y Uber Direct conectados al Shipping Cost Ledger + Uber auto-sanación
+
+> El patrón Aveonline (guía → ledger `shipped` → costo real → `invoiced`) se aplicó a Heka y Uber Direct para que TODOS los carriers concilien contra el mismo ledger.
+
+- **SHP-LEDGER-HEK-001:** `auto_create_shipments()` dispara `ltms_shipment_created` al crear envío Heka — el entry del ledger pasa de `quoted` a `shipped` con tracking (antes quedaba en quoted y no conciliaba).
+- **SHP-LEDGER-UBR-001:** mismo fix para Uber Direct — `ltms_shipment_created` con carrier `'uber_direct'` al crear delivery.
+- **SHP-UBR-002 (P1):** rama Uber agregada al cron 7 de tracking (`process_tracking_for_order`) — antes el webhook de Uber era la única vía de actualización; si se perdía, el pedido quedaba atascado sin auto-sanación. Ahora `get_delivery()` por `_ltms_uber_delivery_id` con el mismo patrón que Aveonline/Heka.
+- **SHP-COST-001 (P1):** captura defensiva del costo real del carrier en cron 7 → `mark_invoiced_from_carrier()`. Uber: campo `fee` (centavos → conversión). Heka: captura defensiva (`cost`/`total_cost`/`shipping_cost`/`total` — campos documentados pendientes de verificación con la API real). Aveonline ya tenía captura en AVW-002.
+
 ## [Unreleased] — 2026-12-28/30 (AUDIT-SHIPPING-AVE — config de envío y pago a Aveonline)
 
 ### Fixed — Ciclo de envío y pago al carrier por defecto (`ABS-001`, `AVE-LEDGER-001`, `AVW-001..003`, `AVL-003`)

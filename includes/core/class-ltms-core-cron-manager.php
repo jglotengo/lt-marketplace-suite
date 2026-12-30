@@ -928,6 +928,7 @@ class LTMS_Core_Cron_Manager {
             $new_status = (string) ( $result['status'] ?? '' );
             $carrier    = 'aveonline';
             $tracking_n = $aveonline_track;
+            $raw_result = $result;
         } elseif ( 'heka' === $provider && class_exists( 'LTMS_Api_Factory' ) ) {
             // LOG-F2 FIX (2026-11-27): la meta key tenía un sufijo "_number" que
             // no coincidía con la que escribe el listener order-paid — la rama
@@ -942,6 +943,23 @@ class LTMS_Core_Cron_Manager {
                 $new_status = (string) ( $result['status'] ?? '' );
                 $carrier    = 'heka';
                 $tracking_n = $tracking_number;
+                $raw_result = $result;
+            }
+        } elseif ( 'uber_direct' === $provider && class_exists( 'LTMS_Api_Factory' ) ) {
+            // SHP-UBR-002 FIX (AUDIT-SHIPPING-AVE-2026-12-28): la rama Uber NO
+            // existía — el webhook de Uber era la única vía de actualización.
+            // Si el webhook se perdía, el pedido quedaba atascado sin
+            // auto-sanación (el cron de tracking no consultaba Uber). Fix:
+            // agregar la rama con `get_delivery()` (misma que Aveonline/Heka).
+            $delivery_id = $order->get_meta( '_ltms_uber_delivery_id' );
+            if ( $delivery_id ) {
+                /** @var \LTMS_Api_Uber $api */
+                $api        = LTMS_Api_Factory::get( 'uber' );
+                $result     = $api->get_delivery( $delivery_id );
+                $new_status = (string) ( $result['status'] ?? '' );
+                $carrier    = 'uber_direct';
+                $tracking_n = (string) $delivery_id;
+                $raw_result = $result;
             }
         }
 
@@ -1040,6 +1058,38 @@ class LTMS_Core_Cron_Manager {
 
         // TS-BUG-4: Notify customer and vendor on status change.
         self::notify_tracking_change( $order, $new_status, $carrier );
+
+        // SHP-COST-001 FIX (AUDIT-SHIPPING-AVE-2026-12-28): capturar el costo
+        // real del carrier desde la respuesta de tracking → marcar el entry
+        // del Shipping Cost Ledger como 'invoiced'. El campo del costo varía
+        // por carrier: Aveonline usa 'billing.totalflete' (ya capturado en
+        // AVW-002), Heka puede usar 'cost'/'total_cost', Uber usa 'fee'
+        // (centavos) + 'currency_code'. Se captura defensivamente.
+        if ( isset( $raw_result ) && is_array( $raw_result ) && class_exists( 'LTMS_Shipping_Cost_Ledger' ) ) {
+            $real_cost = 0.0;
+
+            // Uber Direct: fee en centavos.
+            if ( 'uber_direct' === $carrier && isset( $raw_result['fee'] ) ) {
+                $fee = (float) $raw_result['fee'];
+                // Uber Direct devuelve fee en centavos de la moneda local.
+                $real_cost = $fee > 1000 ? $fee / 100 : $fee;
+            }
+
+            // Heka: capturar defensivamente (campo desconocido hasta verificar API).
+            if ( 'heka' === $carrier ) {
+                foreach ( [ 'cost', 'total_cost', 'shipping_cost', 'total' ] as $field ) {
+                    if ( isset( $raw_result[ $field ] ) && is_numeric( $raw_result[ $field ] ) && (float) $raw_result[ $field ] > 0 ) {
+                        $real_cost = (float) $raw_result[ $field ];
+                        break;
+                    }
+                }
+            }
+
+            if ( $real_cost > 0 ) {
+                $billing_ref = (string) ( $raw_result['factura_ave_tn'] ?? '' );
+                LTMS_Shipping_Cost_Ledger::mark_invoiced_from_carrier( $order_id, $real_cost, $billing_ref );
+            }
+        }
 
         $order->save();
     }

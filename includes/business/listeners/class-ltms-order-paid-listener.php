@@ -764,6 +764,12 @@ final class LTMS_Order_Paid_Listener {
                         $order->update_meta_data( '_ltms_heka_status', 'created' );
                         $order->save();
 
+                        // SHP-LEDGER-HEK-001 FIX: notificar al Shipping Cost
+                        // Ledger que la guía Heka fue creada — el entry pasa de
+                        // 'quoted' a 'shipped' con tracking. Sin esto el ledger
+                        // quedaba en quoted y la conciliación no avanzaba.
+                        do_action( 'ltms_shipment_created', $order->get_id(), $tracking, 'heka' );
+
                         LTMS_Core_Logger::info( 'HEKA_SHIPMENT_CREATED',
                             sprintf( 'Order #%d: Heka shipment created (tracking: %s)', $order->get_id(), $tracking ) );
                     }
@@ -795,6 +801,12 @@ final class LTMS_Order_Paid_Listener {
                         $order->update_meta_data( '_ltms_uber_delivery_id', $result['id'] );
                         $order->update_meta_data( '_ltms_uber_status', 'created' );
                         $order->save();
+
+                        // SHP-LEDGER-UBR-001 FIX: notificar al Shipping Cost
+                        // Ledger que el delivery Uber fue creado — el entry
+                        // pasa de 'quoted' a 'shipped' con tracking. Sin esto
+                        // el ledger quedaba en quoted y no conciliaba.
+                        do_action( 'ltms_shipment_created', $order->get_id(), (string) $result['id'], 'uber_direct' );
 
                         LTMS_Core_Logger::info( 'UBER_DELIVERY_CREATED',
                             sprintf( 'Order #%d: Uber delivery created (id: %s)', $order->get_id(), $result['id'] ) );
