@@ -125,17 +125,33 @@ final class LTMS_Business_Aveonline_Agents {
 	/**
 	 * Retorna el idagente del vendedor, con fallback al global de configuración.
 	 *
+	 * AVW-001 FIX (AUDIT-SHIPPING-AVE-2026-12-28, Opción A — wallet central):
+	 * con la opción `ltms_aveonline_wallet_central = 'yes'`, TODAS las guías
+	 * se cobran a la wallet central de la plataforma (idagente global) — el
+	 * agente por vendedor se ignora aunque exista. Aveonline opera con
+	 * wallet PREPAGA a nivel de empresa (sin endpoint público de saldo: ver
+	 * desarrolladores.aveonline.co/docs/guias/recaudo-y-billetera), así que
+	 * una sola wallet central = una sola recarga, un solo extracto de
+	 * conciliación y sin riesgo de vendedores bloqueados por saldo propio.
+	 *
 	 * @param int|null $vendor_id ID del vendedor WordPress. Null → retorna el global.
 	 * @return string ID del agente.
 	 */
 	public static function get_vendor_idagente( ?int $vendor_id ): string {
+		$global = (string) LTMS_Core_Config::get( 'ltms_aveonline_idagente', '' );
+
+		// Opción A (wallet central): ignorar el agente del vendor.
+		if ( 'yes' === (string) LTMS_Core_Config::get( 'ltms_aveonline_wallet_central', 'no' ) ) {
+			return $global;
+		}
+
 		if ( $vendor_id && $vendor_id > 0 ) {
 			$meta = get_user_meta( $vendor_id, '_ltms_aveonline_idagente', true );
 			if ( $meta ) {
 				return (string) $meta;
 			}
 		}
-		return (string) LTMS_Core_Config::get( 'ltms_aveonline_idagente', '' );
+		return $global;
 	}
 
 	/**
