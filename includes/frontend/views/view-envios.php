@@ -268,6 +268,64 @@ $carriers = class_exists( 'LTMS_Business_Aveonline_Carriers' )
          tabindex="-1" for keyboard focus, and role="document" on the inner
          container. Keyboard handling (Escape to close, focus trap, focus
          restoration) is wired up in the external JS (ltms-envios.js). -->
+    <!-- VSHIP-003: Sección "Mis Envíos" — tracking por pedido + devoluciones -->
+    <div class="ltms-view-header" style="margin:32px 0 16px;">
+        <h3 style="margin:0;font-size:1.1rem;font-weight:700;color:#111827;">
+            📦 <?php esc_html_e( 'Mis Envíos', 'ltms' ); ?>
+        </h3>
+        <p style="margin:4px 0 0;font-size:0.85rem;color:#6b7280;">
+            <?php esc_html_e( 'Tracking de tus pedidos por carrier. Solicita devoluciones con el modelo de Mercado Libre.', 'ltms' ); ?>
+        </p>
+    </div>
+
+    <div id="ltms-vship-container">
+        <div id="ltms-vship-loading" style="text-align:center;padding:20px;color:#6b7280;">
+            Cargando envíos...
+        </div>
+        <table class="wp-list-table widefat fixed striped" id="ltms-vship-table" style="display:none;">
+            <thead>
+                <tr>
+                    <th style="width:60px;">Pedido</th>
+                    <th style="width:80px;">Fecha</th>
+                    <th>Cliente</th>
+                    <th style="width:100px;">Carrier</th>
+                    <th style="width:130px;">Guía</th>
+                    <th style="width:110px;">Estado</th>
+                    <th style="width:100px;">Costo envío</th>
+                    <th style="width:120px;">Devolución</th>
+                </tr>
+            </thead>
+            <tbody id="ltms-vship-tbody"></tbody>
+        </table>
+        <div id="ltms-vship-empty" style="display:none;text-align:center;padding:30px;color:#6b7280;">
+            No tienes envíos generados todavía.
+        </div>
+    </div>
+
+    <!-- Modal de devolución (VSHIP-002) -->
+    <div id="ltms-vship-return-modal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.4);z-index:100000;align-items:center;justify-content:center;">
+        <div style="background:#fff;padding:24px;border-radius:8px;max-width:450px;width:90%;max-height:80vh;overflow-y:auto;">
+            <h4 style="margin:0 0 16px;">↩️ Solicitar devolución</h4>
+            <input type="hidden" id="ltms-vship-return-order-id">
+            <div style="margin-bottom:12px;">
+                <label style="display:block;font-weight:600;margin-bottom:4px;">Motivo:</label>
+                <select id="ltms-vship-return-reason" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:4px;">
+                    <option value="">— Selecciona —</option>
+                </select>
+            </div>
+            <div style="margin-bottom:12px;">
+                <label style="display:block;font-weight:600;margin-bottom:4px;">Detalle (opcional):</label>
+                <input type="text" id="ltms-vship-return-motivo" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:4px;" placeholder="Descripción adicional...">
+            </div>
+            <div id="ltms-vship-return-payer-hint" style="background:#e8f4fd;padding:8px;border-radius:4px;margin-bottom:12px;font-size:13px;color:#1a5276;display:none;"></div>
+            <div style="display:flex;gap:8px;justify-content:flex-end;">
+                <button type="button" id="ltms-vship-return-cancel" style="padding:8px 16px;border:1px solid #ddd;border-radius:4px;background:#f5f5f5;cursor:pointer;">Cancelar</button>
+                <button type="button" id="ltms-vship-return-submit" style="padding:8px 16px;border:none;border-radius:4px;background:#d63638;color:#fff;cursor:pointer;">Procesar devolución</button>
+            </div>
+            <div id="ltms-vship-return-msg" style="margin-top:12px;padding:8px;border-radius:4px;display:none;"></div>
+        </div>
+    </div>
+
     <?php
 // FASE2B P0 FIX (CSP): inline <script> moved to external assets/js/ltms-envios.js
 wp_enqueue_script( 'ltms-envios', ltms_asset_url( 'js/ltms-envios' ), [ 'jquery' ], LTMS_VERSION, true );

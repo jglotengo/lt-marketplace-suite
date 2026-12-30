@@ -906,6 +906,13 @@ final class LTMS_Core_Kernel {
             LTMS_Return_Policy_Metabox::register();
         }
 
+        // VSHIP-001/002 (AUDIT-SHIPPING-AVE-2026-12-30) — Vendor Shipments:
+        // AJAX para que el vendor vea tracking de sus pedidos y solicite
+        // devoluciones desde el dashboard.
+        if ( class_exists( 'LTMS_Vendor_Shipments' ) ) {
+            LTMS_Vendor_Shipments::init();
+        }
+
         // v2.8.0 — Órdenes de Compra Aveonline
         if ( class_exists( 'LTMS_Business_Aveonline_OrdenCompra' ) ) {
             LTMS_Business_Aveonline_OrdenCompra::init();

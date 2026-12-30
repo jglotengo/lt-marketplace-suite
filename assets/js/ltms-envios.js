@@ -250,4 +250,134 @@
     // ── Init ──────────────────────────────────────────────────────────────
     loadRelations();
 
+
+    // ─── VSHIP: Mis Envíos (tracking + devoluciones) ──────────────────────
+
+    function escVship(s) {
+        if (!s) return '';
+        var $d = $('<div/>'); $d.text(String(s)); return $d.html();
+    }
+
+    function loadVendorShipments() {
+        var $tbody = $('#ltms-vship-tbody');
+        var $loading = $('#ltms-vship-loading');
+        var $table = $('#ltms-vship-table');
+        var $empty = $('#ltms-vship-empty');
+        if (!$tbody.length) return;
+
+        $loading.show(); $table.hide(); $empty.hide();
+
+        $.post(ajaxUrl, { action: 'ltms_vendor_shipments', nonce: nonce }, function(res) {
+            $loading.hide();
+            if (!res.success || !res.data.shipments || !res.data.shipments.length) {
+                $empty.show();
+                return;
+            }
+            $table.show();
+            var rows = '';
+            res.data.shipments.forEach(function(s) {
+                var statusColor = '#6b7280';
+                var statusLower = (s.shipping_status || '').toLowerCase();
+                if (statusLower.indexOf('entreg') !== -1 || statusLower === 'delivered') statusColor = '#16a34a';
+                else if (statusLower.indexOf('novedad') !== -1 || statusLower.indexOf('transit') !== -1) statusColor = '#f59e0b';
+                else if (statusLower.indexOf('devuel') !== -1 || statusLower.indexOf('cancel') !== -1) statusColor = '#dc2626';
+                else if (s.order_status === 'processing') statusColor = '#2563eb';
+
+                var novedadHtml = s.novedad ? '<br><small style="color:#dc2626;">⚠ ' + escVship(s.novedad) + '</small>' : '';
+                var carrierBadge = '<span style="background:#e8f4fd;color:#1a5276;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;">' + escVship(s.carrier) + '</span>';
+                var trackHtml = '<code style="font-size:12px;">' + escVship(s.tracking) + '</code>';
+                var costHtml = s.shipping_cost > 0 ? '$' + Number(s.shipping_cost).toLocaleString('es-CO') : '—';
+                var returnHtml = '';
+                if (s.return_reason) {
+                    returnHtml = '<span style="color:#d97706;font-size:12px;">↩ ' + escVship(s.return_reason) + '</span>';
+                } else {
+                    returnHtml = '<button type="button" class="ltms-vship-return-btn" data-order-id="' + s.order_id + '" style="padding:3px 10px;font-size:11px;border:1px solid #ddd;border-radius:4px;background:#fff;cursor:pointer;color:#d63638;">↩ Devolución</button>';
+                }
+
+                rows += '<tr>'
+                    + '<td><a href="post.php?post=' + s.order_id + '&action=edit" style="font-weight:600;color:#1a5276;">#' + s.order_id + '</a></td>'
+                    + '<td>' + escVship(s.date) + '</td>'
+                    + '<td>' + escVship(s.customer_name) + '<br><small style="color:#6b7280;">' + escVship(s.dest_city) + '</small></td>'
+                    + '<td>' + carrierBadge + '</td>'
+                    + '<td>' + trackHtml + '</td>'
+                    + '<td><span style="color:' + statusColor + ';font-weight:600;">' + escVship(s.shipping_status) + '</span>' + novedadHtml + '</td>'
+                    + '<td>' + costHtml + '</td>'
+                    + '<td>' + returnHtml + '</td>'
+                    + '</tr>';
+            });
+            $tbody.html(rows);
+        }).fail(function() {
+            $loading.hide();
+            $empty.text('Error cargando envíos.').show();
+        });
+    }
+
+    var returnReasons = [
+        { value: 'remorse', label: 'Me arrepentí / no lo quiero' },
+        { value: 'wrong_product', label: 'El producto es distinto a lo publicado' },
+        { value: 'defective', label: 'El producto llegó defectuoso o incompleto' },
+        { value: 'carrier_damage', label: 'El producto llegó dañado por el transporte' }
+    ];
+
+    var payerHints = {
+        platform: '🏛️ Plataforma absorbe el costo — no te cuesta nada.',
+        vendor: '👤 Tu wallet asume el costo del retorno.',
+        carrier: '🚚 El carrier asume (se abre disputa).'
+    };
+
+    $(document).on('click', '.ltms-vship-return-btn', function() {
+        var orderId = $(this).data('order-id');
+        $('#ltms-vship-return-order-id').val(orderId);
+        var $sel = $('#ltms-vship-return-reason');
+        $sel.html('<option value="">— Selecciona —</option>');
+        returnReasons.forEach(function(r) { $sel.append('<option value="' + r.value + '">' + r.label + '</option>'); });
+        $('#ltms-vship-return-payer-hint').hide();
+        $('#ltms-vship-return-msg').hide();
+        $('#ltms-vship-return-modal').css('display', 'flex');
+    });
+
+    $('#ltms-vship-return-reason').on('change', function() {
+        var reason = $(this).val();
+        var $hint = $('#ltms-vship-return-payer-hint');
+        if (!reason) { $hint.hide(); return; }
+        var payer = { remorse: 'platform', wrong_product: 'vendor', defective: 'vendor', carrier_damage: 'carrier' }[reason] || 'vendor';
+        $hint.text(payerHints[payer] || '').show();
+    });
+
+    $('#ltms-vship-return-cancel').on('click', function() {
+        $('#ltms-vship-return-modal').hide();
+    });
+
+    $('#ltms-vship-return-submit').on('click', function() {
+        var orderId = $('#ltms-vship-return-order-id').val();
+        var reason = $('#ltms-vship-return-reason').val();
+        var motivo = $('#ltms-vship-return-motivo').val();
+        var $btn = $(this);
+        var $msg = $('#ltms-vship-return-msg');
+
+        if (!reason) { alert('Selecciona el motivo.'); return; }
+
+        $btn.prop('disabled', true).text('Procesando...');
+        $.post(ajaxUrl, {
+            action: 'ltms_vendor_request_return',
+            nonce: nonce,
+            order_id: orderId,
+            reason: reason,
+            motivo: motivo
+        }, function(r) {
+            $btn.prop('disabled', false).text('Procesar devolución');
+            $msg.removeClass().addClass(r.success ? 'ltms-rp-msg-ok' : 'ltms-rp-msg-err')
+                .text(r.data.message || 'Procesado.').show().css({ background: r.success ? '#d4edda' : '#f8d7da', color: r.success ? '#155724' : '#721c24', border: '1px solid ' + (r.success ? '#c3e6cb' : '#f5c6cb') });
+            if (r.success) setTimeout(function() { $('#ltms-vship-return-modal').hide(); loadVendorShipments(); }, 2000);
+        }).fail(function() {
+            $btn.prop('disabled', false);
+            $msg.text('Error de conexión.').show().css({ background: '#f8d7da', color: '#721c24' });
+        });
+    });
+
+    $(document).on('click', '.ltms-nav-item[data-view="envios"], .ltms-bottom-nav-item[data-view="envios"]', function() {
+        setTimeout(loadVendorShipments, 200);
+    });
+    setTimeout(loadVendorShipments, 500);
+
 })(jQuery);
