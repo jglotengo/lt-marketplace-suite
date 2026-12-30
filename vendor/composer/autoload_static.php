@@ -907,6 +907,7 @@ class ComposerStaticInit4bd2471b99294afae6a0bc10e11f7afc
         'LTMS_Referral_Tree' => __DIR__ . '/../..' . '/includes/business/class-ltms-referral-tree.php',
         'LTMS_Restaurant_Compliance' => __DIR__ . '/../..' . '/includes/business/class-ltms-restaurant-compliance.php',
         'LTMS_Retention_Cron' => __DIR__ . '/../..' . '/includes/core/class-ltms-retention-cron.php',
+        'LTMS_Return_Policy_Metabox' => __DIR__ . '/../..' . '/includes/admin/class-ltms-return-policy-metabox.php',
         'LTMS_Roles' => __DIR__ . '/../..' . '/includes/roles/class-ltms-roles.php',
         'LTMS_SEO_Enhanced' => __DIR__ . '/../..' . '/includes/frontend/class-ltms-seo-enhanced.php',
         'LTMS_SEO_Manager' => __DIR__ . '/../..' . '/includes/frontend/class-ltms-seo-manager.php',

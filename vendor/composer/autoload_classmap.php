@@ -751,6 +751,7 @@ return array(
     'LTMS_Referral_Tree' => $baseDir . '/includes/business/class-ltms-referral-tree.php',
     'LTMS_Restaurant_Compliance' => $baseDir . '/includes/business/class-ltms-restaurant-compliance.php',
     'LTMS_Retention_Cron' => $baseDir . '/includes/core/class-ltms-retention-cron.php',
+    'LTMS_Return_Policy_Metabox' => $baseDir . '/includes/admin/class-ltms-return-policy-metabox.php',
     'LTMS_Roles' => $baseDir . '/includes/roles/class-ltms-roles.php',
     'LTMS_SEO_Enhanced' => $baseDir . '/includes/frontend/class-ltms-seo-enhanced.php',
     'LTMS_SEO_Manager' => $baseDir . '/includes/frontend/class-ltms-seo-manager.php',

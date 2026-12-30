@@ -900,6 +900,12 @@ final class LTMS_Core_Kernel {
             LTMS_Business_Return_Policy::init();
         }
 
+        // AVE-UI-001 (AUDIT-SHIPPING-AVE-2026-12-30) — Metabox de devolución
+        // (modelo Mercado Libre): selector de motivo + procesar + recuperar guía.
+        if ( class_exists( 'LTMS_Return_Policy_Metabox' ) ) {
+            LTMS_Return_Policy_Metabox::register();
+        }
+
         // v2.8.0 — Órdenes de Compra Aveonline
         if ( class_exists( 'LTMS_Business_Aveonline_OrdenCompra' ) ) {
             LTMS_Business_Aveonline_OrdenCompra::init();
