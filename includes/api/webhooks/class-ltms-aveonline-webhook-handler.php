@@ -468,7 +468,32 @@ class LTMS_Aveonline_Webhook_Handler {
         }
         $order->add_order_note( $nota );
 
-        // Acciones semánticas y estado WooCommerce
+        // AVE-NOV-001 FIX (AUDIT-SHIPPING-AVE-2026-12-28): notificar al vendor
+        // y al admin cuando el carrier reporta una novedad o un fallo. Antes
+        // solo se agregaba una nota al pedido — el vendedor no se enteraba
+        // hasta que revisaba manualmente. Ahora: email directo con el detalle.
+        if ( 'failed' === $accion || ( $tipo_novedad && 'in_transit' === $accion ) ) {
+            $vendor_id = (int) $order->get_meta( '_ltms_vendor_id' );
+            $vendor_email = $vendor_id ? get_user_meta( $vendor_id, 'billing_email', true ) : '';
+            $admin_email = get_option( 'admin_email' );
+            $subject = sprintf( '[%s] Novedad en pedido #%d — %s', get_bloginfo( 'name' ), $order_id, $nombre_estado );
+            $body = sprintf(
+                "El carrier reportó una novedad en el pedido #%d.\n\nGuía: %s\nEstado: %s\nNovedad: %s\nComentario: %s\n\nEl hold de pago está congelado hasta que se resuelva la novedad.\n",
+                $order_id,
+                $guia,
+                $nombre_estado,
+                $tipo_novedad ?: 'N/A',
+                $comentario ?: 'Sin comentario del carrier.'
+            );
+            if ( $vendor_email ) {
+                wp_mail( $vendor_email, $subject, $body );
+            }
+            if ( $admin_email && $admin_email !== $vendor_email ) {
+                wp_mail( $admin_email, $subject, $body );
+            }
+        }
+
+        // Acciones semǭnticas y estado WooCommerce
         switch ( $accion ) {
             case 'delivered':
                 if ( $guia_digitalizada ) {

@@ -781,6 +781,7 @@ class ComposerStaticInit4bd2471b99294afae6a0bc10e11f7afc
         'LTMS_Business_Aveonline_Agents' => __DIR__ . '/../..' . '/includes/business/class-ltms-business-aveonline-agents.php',
         'LTMS_Business_Aveonline_Carriers' => __DIR__ . '/../..' . '/includes/business/class-ltms-business-aveonline-carriers.php',
         'LTMS_Business_Aveonline_Cities' => __DIR__ . '/../..' . '/includes/business/class-ltms-business-aveonline-cities.php',
+        'LTMS_Business_Aveonline_Devoluciones' => __DIR__ . '/../..' . '/includes/business/class-ltms-aveonline-devoluciones.php',
         'LTMS_Business_Aveonline_Guias' => __DIR__ . '/../..' . '/includes/business/class-ltms-business-aveonline-guias.php',
         'LTMS_Business_Aveonline_Hub_Log' => __DIR__ . '/../..' . '/includes/business/class-ltms-business-aveonline-hub-log.php',
         'LTMS_Business_Aveonline_Offices' => __DIR__ . '/../..' . '/includes/business/class-ltms-business-aveonline-offices.php',

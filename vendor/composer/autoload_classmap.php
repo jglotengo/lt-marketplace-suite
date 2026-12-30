@@ -625,6 +625,7 @@ return array(
     'LTMS_Business_Aveonline_Agents' => $baseDir . '/includes/business/class-ltms-business-aveonline-agents.php',
     'LTMS_Business_Aveonline_Carriers' => $baseDir . '/includes/business/class-ltms-business-aveonline-carriers.php',
     'LTMS_Business_Aveonline_Cities' => $baseDir . '/includes/business/class-ltms-business-aveonline-cities.php',
+    'LTMS_Business_Aveonline_Devoluciones' => $baseDir . '/includes/business/class-ltms-aveonline-devoluciones.php',
     'LTMS_Business_Aveonline_Guias' => $baseDir . '/includes/business/class-ltms-business-aveonline-guias.php',
     'LTMS_Business_Aveonline_Hub_Log' => $baseDir . '/includes/business/class-ltms-business-aveonline-hub-log.php',
     'LTMS_Business_Aveonline_Offices' => $baseDir . '/includes/business/class-ltms-business-aveonline-offices.php',
