@@ -9,6 +9,31 @@
 
 ---
 
+## 0.67. AUDIT-SHIPPING-AVE-2026-12-28/30 — Configuración de envío y pago al carrier por defecto (Aveonline)
+
+**Scope:** configuración del modelo de negocio confirmado por el owner (comprador ve $0, Lo Tengo absorbe el costo del carrier) + revisión completa de la documentación oficial de la API de Aveonline (`desarrolladores.aveonline.co`, llms-full.txt 569 KB) para maximizar el aprovechamiento sin contrato financiero. Incluye verificación de producción (ledger, zona, credenciales, wallet).
+
+**Configuración de producción aplicada:**
+- Zona Colombia: `ltms_free_absorbed` único método (free_shipping nativo eliminado).
+- `ltms_shipping_absorbed_payer = platform` (ABS-001): sin débito al vendor, costo real en el ledger de la plataforma.
+- `ltms_aveonline_wallet_central = yes` (AVW-001): todas las guías se cobran a la wallet central (Opción A).
+- Cron `ltms_aveonline_tracking_cron` agendado hourly (AVW-002).
+- Limpieza: 5 entries legados del ledger eliminados con respaldo JSON.
+
+**Fixes implementados:**
+- **ABS-001 (P1):** switch de pagador — `absorbed_payer()` default 'vendor' retrocompatible; modo 'platform' sin débito, quote_cost conserva el costo real.
+- **AVE-LEDGER-001 (P2):** guía Aveonline dispara `ltms_shipment_created` (ledger shipped con tracking).
+- **AVW-002 (P1):** cron de tracking — auto-sanación de entregas perdidas por webhook + captura de facturación (`factura_ave_tn` → pedido + ledger).
+- **AVL-003 (P1):** `mark_invoiced_from_carrier()` — entry `invoiced` con real_cost desde la API del carrier (totalflete), varianza + disputa automática + reconciliación vendor en transacción.
+- **AVW-003 (P2):** recuperación de guías por `ordencompra` (sin conocer el número) + AJAX admin.
+- **DP-E2E-001..006 (P1-P3):** ciclo Deprisa completo (ver sección 0.66 — mismo rango de fechas).
+
+**Hallazgos de la API oficial:** sin endpoint público de saldo (contrato financiero requerido — checklist en su doc); consulta de estado expone costo real (`totalflete`) y referencias de factura por guía; búsqueda por ordencompra/dsnumfactura/referencia; webhook personalizado no incluye comprobante base64 (eso es del hub de proveedores); combinación de cobro del modelo = `valorrecaudo=0/contraentrega=0/idasumecosto=0`.
+
+**Tests:** ShippingPayerModeTest (5), AveonlineLedgerLinkTest (4), AveonlineWalletCentralTest (3), AveonlineTrackingCronTest (8), DeprisaAuditTest (11). Suite completa: **6,229 tests / 15,487 assertions / 3 skipped — OK**. Deploys verificados: `92249a4c` → `0a243048` (payer=platform, wallet central=yes, cron agendado, classmap regenerado).
+
+---
+
 ## 0.66. AUDIT-DEPRISA-2026-12-28 — Módulo Deprisa (loader dual, API clients, split, tracking, devoluciones)
 
 **Scope:** auditoría E2E de `includes/deprisa/` (loader procedural activo + drop-in inactivo, API clients, order split multi-origen, tracking cron, devoluciones, metabox, vendor settings) + consumidores (plugin main lazy map, kernel shipping, cron manager) con verificación de estado en producción (`ltms_deprisa_enabled="no"`, credenciales configuradas, sandbox=1, 0 pedidos con guías).

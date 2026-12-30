@@ -4,6 +4,23 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-28/30 (AUDIT-SHIPPING-AVE — config de envío y pago a Aveonline)
+
+### Fixed — Ciclo de envío y pago al carrier por defecto (`ABS-001`, `AVE-LEDGER-001`, `AVW-001..003`, `AVL-003`)
+
+> Configuración del modelo de negocio confirmado por el owner: comprador ve $0, **Lo Tengo absorbe el costo** y paga a Aveonline (wallet prepaga central). Revisión completa de la documentación oficial de la API (desarrolladores.aveonline.co) para maximizar el aprovechamiento sin contrato financiero.
+
+- **Configuración de producción:** zona Colombia con `ltms_free_absorbed` (free_shipping nativo eliminado); `ltms_shipping_absorbed_payer = platform` (sin débito al vendor); `ltms_aveonline_wallet_central = yes` (todas las guías se cobran a la wallet central de la plataforma — Opción A); credenciales Aveonline verificadas presentes (JWT de API autenticado antes).
+- **ABS-001 (feat, P1):** switch de pagador del envío absorbido — `LTMS_Shipping_Cost_Ledger::absorbed_payer()` lee `ltms_shipping_absorbed_payer` (default 'vendor' retrocompatible). En modo 'platform': `vendor_charged = 0` (CASO A y CASO B, sin `debit_vendor_for_shipping`) pero `quote_cost` conserva el costo real para la conciliación. La plataforma paga la factura mensual del carrier y concilia con el ledger.
+- **AVE-LEDGER-001 (P2):** la creación de guías Aveonline ahora dispara `ltms_shipment_created` (ledger `quoted → shipped` con tracking) — el hook solo lo disparaba el split Deprisa.
+- **AVW-001 (P2):** wallet central — `get_vendor_idagente()` respeta `ltms_aveonline_wallet_central='yes'`: todas las guías se cobran al idagente global aunque el vendor tenga agente propio (Opción A: una sola recarga, un solo extracto de conciliación, sin vendedores bloqueados por saldo propio).
+- **AVW-002 (P1):** cron de tracking Aveonline (`LTMS_Aveonline_Tracking_Cron`, hourly, lock atómico, gate estricto DP-E2E-001) — red de seguridad del webhook: detecta entregas perdidas (completed + `ltms_shipping_delivered` con idempotencia) y captura la **facturación por guía desde la consulta de estado** (`factura_ave_tn` presente = carrier facturó) → persiste referencias en el pedido. AJAX manual para admins.
+- **AVL-003 (P1):** `mark_invoiced_from_carrier(order_id, real_cost, billing_ref)` — marca el entry del ledger `invoiced` con el costo real que el carrier reporta vía API (`totalflete`), varianza calculada, disputa automática si supera tolerancia, reconciliación del vendor en transacción. **Sin importar CSV ni contrato financiero.**
+- **AVW-003 (P2):** recuperación de guías perdidas — la API permite consultar estado por `ordencompra` sin conocer el número de guía (doc oficial estadoGuia). `find_guide_by_order(order_id)` + AJAX admin: persiste, enlaza y notifica al ledger.
+- **Hallazgo de la API oficial (docs/recaudo-y-billetera):** **NO existe endpoint público de saldo/billetera** — automatizar saldo/extracto/retiros requiere contratar las operaciones financieras con Aveonline (checklist en su doc). La conciliación ~automática se logra igual: la consulta de estado expone el costo real (`totalflete`) y las referencias de factura por guía (`factura_ave_tn/factura_ave_rec/recibo_caja`).
+- **Limpieza:** 5 entries legados del ledger (2026-11-17/18, carrier unknown, costos 0, 3 huérfanos) eliminados con respaldo JSON; classmap de composer regenerado para la clase nueva (vendor/ commiteado).
+- Tests: `ShippingPayerModeTest` (5), `AveonlineLedgerLinkTest` (4), `AveonlineWalletCentralTest` (3), `AveonlineTrackingCronTest` (8), `DeprisaAuditTest` (11, ciclo deprisa). Suite completa: **6,229 tests / 15,487 assertions / 3 skipped — OK**. Deploys verificados: gate payer=platform, wallet central=yes, cron agendado hourly, método ledger presente.
+
 ## [Unreleased] — 2026-12-28 (AVE-LEDGER-001)
 
 ### Fixed — la creación de guías Aveonline ahora notifica al Shipping Cost Ledger
