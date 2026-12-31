@@ -5750,3 +5750,25 @@ deben ocultarse (con aviso), no mostrarse inertes. Validación client-side que e
 
 1. **Caso real:** retención sustituía `reference` por `''` para borrar identificadores, pero esa columna es la idempotency key y tiene índice `udx_reference`. La segunda fila de la misma operación provocaba `Duplicate entry ''` y dejaba el cron fallando cada día. El test anterior exigía justamente el valor inseguro, por eso el defecto llegó a producción.
 2. **Regla preventiva:** al anonimizar claves naturales, usar placeholders deterministas y únicos por fila (por ejemplo `ret-{id}`), sin conservar el valor original. Probar al menos dos filas en la misma transacción y revisar el esquema/índice real. La validación post-deploy debe incluir una sonda con rollback y captura del error inmediato; limpiar `$wpdb->last_error` con consultas posteriores puede ocultar el fallo.
+
+## 43. DASH-COSTS-001..004 — dashboard de costos logísticos y re-auditoría del ledger
+
+### Lección #270: un filtro `date_to` con `YYYY-MM-DD` excluye el día que el usuario pidió
+
+1. **Caso real:** `build_entries_filters()` del Shipping Cost Ledger hacía `created_at <= '2026-12-31'`, que en MySQL equivale a `2026-12-31 00:00:00`; todas las entries del día final quedaban fuera tanto del filtro como del export CSV (que comparte el builder). La convención del repo ya era `fecha_fin → 23:59:59` pero el módulo no la aplicaba.
+2. **Regla preventiva:** centralizar la normalización en el builder compartido (`preg_match('/^\d{4}-\d{2}-\d{2}$/')` → añadir ` 23:59:59`; datetime explícito se respeta). Testear el rango con los args reales de `prepare` (no solo el SQL) y cubrir tanto filtro como export. Si el mismo filtro se usa en dos consultas, la prueba debe verificar ambas.
+
+### Lección #271: `$wpdb->prepare()` sin placeholders no es inocuo en WordPress moderno
+
+1. **Caso real:** `get_disputes('')` (sin filtro de status) llamaba `$wpdb->prepare("SELECT ... {$where} ...")` con `$args = []`; WP moderno dispara `_doing_it_wrong` porque el query no tiene `%`. Se repetía en cada carga de la pestaña Disputas sin fallo visible (solo log). El mismo patrón en `count_entries()` sin filtros se evitó de entrada.
+2. **Regla preventiva:** en métodos con WHERE opcional, construir primero `$sql` y `$args`; si `$args` está vacío, ejecutar `$wpdb->get_results/get_var($sql)` directo. Los mocks de test deben contar/registrar las llamadas a `prepare()` y fallar la expectativa cuando el SQL no tiene placeholders. Aplica a cualquier clase nueva con filters dinámicos.
+
+### Lección #272: si el backend acepta paginación pero la UI no la renderiza, la función no existe para el usuario
+
+1. **Caso real:** la pestaña Ledger leía `paged` y lo pasaba a `get_entries()` (OFFSET funcionaba), pero la vista nunca mostraba total ni controles de página: solo se veían las 50 entries más recientes y `paged` mayor a la última página dejaba la tabla vacía sin explicación. La auditoría de DASH-COSTS-002 solo miró la query y el export; la brecha estaba en la vista.
+2. **Regla preventiva:** al auditar una tabla paginada, recorrer la cadena completa query → vista → controles: `count_entries()` con el mismo builder, clamps de página, links que preserven filtros y total visible. Un test de la vista (aunque sea verificación de uso de `count_entries()` + contenedor de paginación) documenta el contrato. No dar por operable una pantalla solo porque el método de datos acepta `page`.
+
+### Lección #273: `phpunit archivo1 archivo2` ignora silenciosamente el segundo archivo
+
+1. **Caso real:** al correr `phpunit --testsuite=unit tests/unit/ShippingCostLedgerTest.php tests/unit/AdminShippingLedgerTest.php` el output reportó 33 tests, que coincidían con solo el primer archivo; `AdminShippingLedgerTest` (11 tests) no se ejecutó y la falsa alarma se detectó al sumar deltas esperados. La suite completa sí lo corrió (6,268 tests) y confirmó el verde.
+2. **Regla preventiva:** PHPUnit CLI acepta un único path como argumento; para varios archivos correrlos en comandos separados o `--filter`. Al verificar un fix con tests nuevos, comparar el delta de tests contra lo esperado y, cuando haya duda, correr la suite completa `--testsuite=unit` (siempre obligatoria antes de commitear).
