@@ -483,11 +483,16 @@ class LTMS_Admin_Shipping_Ledger {
             $where = 'WHERE status = %s';
             $args[] = $status_filter;
         }
+        $sql = "SELECT * FROM `{$table}` {$where} ORDER BY opened_at DESC LIMIT 200";
+        // LEDGER-DISPUTES-PREPARE-001: wpdb::prepare() sin placeholders dispara
+        // _doing_it_wrong en WP 6.3+ en cada carga de la pestaña Disputas
+        // (sin filtro no hay % en el SQL). Solo preparar si hay args.
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-        return $wpdb->get_results(
-            $wpdb->prepare( "SELECT * FROM `{$table}` {$where} ORDER BY opened_at DESC LIMIT 200", $args ),
-            ARRAY_A
-        );
+        if ( empty( $args ) ) {
+            return $wpdb->get_results( $sql, ARRAY_A );
+        }
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        return $wpdb->get_results( $wpdb->prepare( $sql, $args ), ARRAY_A );
     }
 
     /**

@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-31 (DASH-COSTS-003: re-auditoría del módulo Logística / Costos)
+
+### Fixed — hallazgos de la re-auditoría post DASH-COSTS-002
+
+- **LEDGER-DATE-END-001 (P1):** el filtro `f_date_to` del ledger (y el export CSV que hereda `build_entries_filters()`) comparaba `created_at <= 'YYYY-MM-DD'`, que en MySQL equivale a medianoche y excluía todas las entries del día final seleccionado. Ahora se normaliza a `YYYY-MM-DD 23:59:59` cuando el valor no trae hora explícita (mismo criterio que `aveonline-hub-log`); si trae hora se respeta tal cual.
+- **LEDGER-DISPUTES-PREPARE-001 (P2):** `LTMS_Admin_Shipping_Ledger::get_disputes('')` (sin filtro de status) llamaba `$wpdb->prepare()` sobre un SQL sin placeholders — `_doing_it_wrong` en WP 6.3+ en cada carga de la pestaña Disputas. Ahora prepara solo cuando hay args; sin filtro ejecuta la query directa.
+- **LEDGER-INVOICES-99ENVIOS-001 (P2):** la pestaña Facturas Carrier no ofrecía `99envios` en el select de import aunque el ledger lo soporta como carrier desde DASH-COSTS-001 (las facturas 99Envios no se podían conciliar desde el panel). Añadido a la lista de carriers del import.
+- Tests: +5 (`ShippingCostLedgerTest` +2: date_to fin-de-día en get_entries/export y datetime explícito respetado; `AdminShippingLedgerTest` +3: get_disputes sin/con filtro y lista de carriers del import). Suite completa local: **6,265 tests / 15,603 assertions / 3 skipped — OK** (delta +5 tests / +8 assertions sobre baseline 6,260 / 15,595).
+
 ## [Unreleased] — 2026-12-31 (DASH-COSTS-002: período aplicado a gráficos + export CSV del ledger)
 
 ### Added — mejoras del dashboard de costos logísticos

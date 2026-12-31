@@ -543,7 +543,9 @@ function ltms_render_ledger_tab(): void {
  */
 function ltms_render_invoices_tab(): void {
     $invoices = LTMS_Admin_Shipping_Ledger::get_invoices( 100 );
-    $carriers = [ 'deprisa', 'heka', 'aveonline', 'uber' ];
+    // LEDGER-INVOICES-99ENVIOS-001: 99envios es carrier del ledger desde
+    // DASH-COSTS-001 pero faltaba en el import de facturas.
+    $carriers = [ 'deprisa', 'heka', 'aveonline', 'uber', '99envios' ];
     ?>
     <?php if ( current_user_can( 'ltms_manage_platform_settings' ) ) : ?>
     <div style="background:#fff;padding:16px;border:1px solid #e5e7eb;border-radius:6px;margin-bottom:24px;">

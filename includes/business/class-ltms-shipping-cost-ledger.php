@@ -2352,8 +2352,16 @@ class LTMS_Shipping_Cost_Ledger {
             $args[] = sanitize_text_field( $filters['date_from'] );
         }
         if ( ! empty( $filters['date_to'] ) ) {
+            $date_to = sanitize_text_field( $filters['date_to'] );
+            // LEDGER-DATE-END-001: el date picker envía YYYY-MM-DD; comparar
+            // created_at <= 'YYYY-MM-DD' equivale a medianoche y excluía las
+            // entries del día final (filtro + export CSV). Normalizar a 23:59:59;
+            // si ya viene con hora explícita se respeta tal cual.
+            if ( preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date_to ) ) {
+                $date_to .= ' 23:59:59';
+            }
             $where .= ' AND created_at <= %s';
-            $args[] = sanitize_text_field( $filters['date_to'] );
+            $args[] = $date_to;
         }
 
         return [ $where, $args ];

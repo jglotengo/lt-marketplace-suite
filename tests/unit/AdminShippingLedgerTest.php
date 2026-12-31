@@ -186,6 +186,55 @@ class AdminShippingLedgerTest extends LTMS_Unit_Test_Case {
         $this->assertStringNotContainsString( "\n", rtrim( $csv, "\n" ) );
     }
 
+    // ── SECCIÓN 3b — get_disputes() (LEDGER-DISPUTES-PREPARE-001) ─────────
+
+    private function make_wpdb_stub(): object {
+        $GLOBALS['wpdb'] = new class {
+            public $prefix = 'wp_';
+            public array $calls = [];
+            public string $last_sql = '';
+            public function prepare( $sql, ...$args ) {
+                $this->calls[] = 'prepare';
+                return $sql;
+            }
+            public function get_results( $sql, $o = OBJECT ) {
+                $this->calls[] = 'get_results';
+                $this->last_sql = $sql;
+                return [];
+            }
+            public function get_var( $sql ) { return null; }
+            public function query( $sql ) { return true; }
+        };
+        return $GLOBALS['wpdb'];
+    }
+
+    public function test_get_disputes_without_filter_skips_prepare(): void {
+        $wpdb = $this->make_wpdb_stub();
+
+        \LTMS_Admin_Shipping_Ledger::get_disputes( '' );
+
+        $this->assertSame( [ 'get_results' ], $wpdb->calls, 'Sin filtro no debe llamarse wpdb::prepare() sin placeholders' );
+        $this->assertStringContainsString( 'ORDER BY opened_at DESC LIMIT 200', $wpdb->last_sql );
+    }
+
+    public function test_get_disputes_with_filter_uses_prepare(): void {
+        $wpdb = $this->make_wpdb_stub();
+
+        \LTMS_Admin_Shipping_Ledger::get_disputes( 'open' );
+
+        $this->assertSame( [ 'prepare', 'get_results' ], $wpdb->calls );
+        $this->assertStringContainsString( 'WHERE status = %s', $wpdb->last_sql );
+    }
+
+    public function test_invoices_tab_carrier_list_includes_99envios(): void {
+        // LEDGER-INVOICES-99ENVIOS-001: el import de facturas debe ofrecer 99envios.
+        $view = file_get_contents( dirname( __DIR__, 2 ) . '/includes/admin/views/html-admin-shipping-ledger.php' );
+        $this->assertStringContainsString(
+            "carriers = [ 'deprisa', 'heka', 'aveonline', 'uber', '99envios' ];",
+            $view
+        );
+    }
+
     // ── SECCIÓN 4 — Reflexión ─────────────────────────────────────────────
 
     public function test_export_methods_are_public_static(): void {

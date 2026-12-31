@@ -323,9 +323,32 @@ class ShippingCostLedgerTest extends LTMS_Unit_Test_Case {
         $this->assertStringContainsString( 'created_at >= %s', $wpdb->last_sql );
         $this->assertStringContainsString( 'created_at <= %s', $wpdb->last_sql );
         $this->assertSame(
-            [ 7, '99envios', 'invoiced', '2026-12-01', '2026-12-31', \LTMS_Shipping_Cost_Ledger::EXPORT_MAX_ROWS ],
+            [ 7, '99envios', 'invoiced', '2026-12-01', '2026-12-31 23:59:59', \LTMS_Shipping_Cost_Ledger::EXPORT_MAX_ROWS ],
             $wpdb->last_prepare_args
         );
+    }
+
+    public function test_get_entries_date_to_normalizes_end_of_day(): void {
+        // LEDGER-DATE-END-001: antes created_at <= '2026-12-31' excluía las
+        // entries del día final (medianoche). El filtro debe incluir el día.
+        $wpdb = $this->make_capturing_wpdb();
+
+        \LTMS_Shipping_Cost_Ledger::get_entries( [ 'date_to' => '2026-12-31' ] );
+        $this->assertSame( [ '2026-12-31 23:59:59', 50, 0 ], $wpdb->last_prepare_args );
+
+        $this->make_capturing_wpdb();
+        \LTMS_Shipping_Cost_Ledger::get_entries_for_export( [ 'date_to' => '2026-12-31' ] );
+        $this->assertSame(
+            [ '2026-12-31 23:59:59', \LTMS_Shipping_Cost_Ledger::EXPORT_MAX_ROWS ],
+            $GLOBALS['wpdb']->last_prepare_args
+        );
+    }
+
+    public function test_get_entries_date_to_keeps_explicit_datetime(): void {
+        $wpdb = $this->make_capturing_wpdb();
+
+        \LTMS_Shipping_Cost_Ledger::get_entries( [ 'date_to' => '2026-12-31 15:30:00' ] );
+        $this->assertSame( [ '2026-12-31 15:30:00', 50, 0 ], $wpdb->last_prepare_args );
     }
 
     public function test_get_entries_for_export_returns_rows(): void {
