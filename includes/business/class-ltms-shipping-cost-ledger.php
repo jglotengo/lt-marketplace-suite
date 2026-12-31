@@ -66,6 +66,7 @@ class LTMS_Shipping_Cost_Ledger {
     const CARRIER_HEKA         = 'heka';
     const CARRIER_AVEONLINE    = 'aveonline';
     const CARRIER_UBER         = 'uber';
+    const CARRIER_99ENVIOS     = '99envios';
     const CARRIER_PICKUP       = 'pickup';
     const CARRIER_OWN_DELIVERY = 'own_delivery';
     const CARRIER_FREE_ABSORBED = 'free_absorbed';
@@ -2149,6 +2150,71 @@ class LTMS_Shipping_Cost_Ledger {
     }
 
     /**
+     * DASH-COSTS-001: serie temporal DIARIA de costos logísticos para los
+     * gráficos del dashboard admin (ventana fija de los últimos N días).
+     *
+     * Agrupa el ledger por DATE(created_at). Devuelve solo los días con al
+     * menos un entry — la vista mapea labels/data directamente.
+     *
+     * @param int $days Ventana en días (1..365, default 30).
+     * @return array[] Cada fila: { day_key 'Y-m-d', cnt, quote, real, variance }.
+     */
+    public static function get_daily_series( int $days = 30 ): array {
+        global $wpdb;
+        $table = $wpdb->prefix . 'lt_shipping_cost_ledger';
+
+        $days = max( 1, min( 365, $days ) );
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        $rows = $wpdb->get_results( $wpdb->prepare(
+            "SELECT DATE(l.created_at)                    AS day_key,
+                    COUNT(*)                              AS cnt,
+                    COALESCE(SUM(l.quote_cost), 0)        AS quote,
+                    COALESCE(SUM(l.real_cost), 0)         AS real,
+                    COALESCE(SUM(CASE WHEN l.real_cost IS NOT NULL THEN l.variance ELSE 0 END), 0) AS variance
+             FROM `{$table}` l
+             WHERE l.created_at >= %s
+             GROUP BY DATE(l.created_at)
+             ORDER BY day_key ASC",
+            gmdate( 'Y-m-d 00:00:00', time() - ( $days - 1 ) * DAY_IN_SECONDS )
+        ), ARRAY_A );
+
+        return $rows ?: [];
+    }
+
+    /**
+     * DASH-COSTS-001: serie temporal MENSUAL de costos logísticos para los
+     * gráficos del dashboard admin (ventana fija de los últimos N meses).
+     *
+     * @param int $months Ventana en meses (1..36, default 12).
+     * @return array[] Cada fila: { month_key 'Y-m', cnt, quote, real, variance }.
+     */
+    public static function get_monthly_series( int $months = 12 ): array {
+        global $wpdb;
+        $table = $wpdb->prefix . 'lt_shipping_cost_ledger';
+
+        $months = max( 1, min( 36, $months ) );
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        $rows = $wpdb->get_results( $wpdb->prepare(
+            "SELECT DATE_FORMAT(l.created_at, %s)         AS month_key,
+                    COUNT(*)                              AS cnt,
+                    COALESCE(SUM(l.quote_cost), 0)        AS quote,
+                    COALESCE(SUM(l.real_cost), 0)         AS real,
+                    COALESCE(SUM(CASE WHEN l.real_cost IS NOT NULL THEN l.variance ELSE 0 END), 0) AS variance
+             FROM `{$table}` l
+             WHERE l.created_at >= %s
+             GROUP BY DATE_FORMAT(l.created_at, %s)
+             ORDER BY month_key ASC",
+            '%Y-%m',
+            gmdate( 'Y-m-01 00:00:00', strtotime( '-' . ( $months - 1 ) . ' months' ) ),
+            '%Y-%m'
+        ), ARRAY_A );
+
+        return $rows ?: [];
+    }
+
+    /**
      * Obtiene un entry del ledger por ID.
      *
      * @param int $ledger_id
@@ -2565,6 +2631,10 @@ class LTMS_Shipping_Cost_Ledger {
         if ( strpos( $method_id_lower, 'aveonline' ) !== false )   return self::CARRIER_AVEONLINE;
         if ( strpos( $method_id_lower, 'heka' ) !== false )        return self::CARRIER_HEKA;
         if ( strpos( $method_id_lower, 'uber' ) !== false )        return self::CARRIER_UBER;
+        // DASH-COSTS-001 FIX (P1): 99envios (Integration y devoluciones) no se
+        // mapeaba — los entries del ledger quedaban con carrier='unknown' y el
+        // P&L por carrier del dashboard no desglosaba 99Envios.
+        if ( strpos( $method_id_lower, '99envios' ) !== false )    return self::CARRIER_99ENVIOS;
         if ( strpos( $method_id_lower, 'pickup' ) !== false )      return self::CARRIER_PICKUP;
         if ( strpos( $method_id_lower, 'own' ) !== false )         return self::CARRIER_OWN_DELIVERY;
         if ( strpos( $method_id_lower, 'free_absorbed' ) !== false ) return self::CARRIER_FREE_ABSORBED;

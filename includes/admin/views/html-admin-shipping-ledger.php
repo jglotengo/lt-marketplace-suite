@@ -118,6 +118,10 @@ $error_code      = isset( $_GET['error'] ) ? sanitize_key( $_GET['error'] ) : ''
 function ltms_render_dashboard_tab( string $period ): void {
     $kpis = LTMS_Admin_Shipping_Ledger::get_dashboard_data( $period );
 
+    // DASH-COSTS-001: series temporales para los gráficos (ventanas fijas).
+    $daily_series   = LTMS_Shipping_Cost_Ledger::get_daily_series( 30 );
+    $monthly_series = LTMS_Shipping_Cost_Ledger::get_monthly_series( 12 );
+
     $period_labels = [
         'today'    => __( 'Hoy', 'ltms' ),
         'month'    => __( 'Este mes', 'ltms' ),
@@ -191,6 +195,32 @@ function ltms_render_dashboard_tab( string $period ): void {
     </div>
 
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;">
+        <!-- DASH-COSTS-001: Gráficos del ledger -->
+        <div>
+            <h3 style="margin-top:0;"><?php esc_html_e( 'Costos por Día', 'ltms' ); ?> <small style="color:#6b7280;font-weight:normal;">(<?php esc_html_e( 'últimos 30 días', 'ltms' ); ?>)</small></h3>
+            <div class="ltms-table-wrap" style="padding:12px;">
+                <div style="height:240px;">
+                    <canvas id="ltms-ledger-chart-daily"></canvas>
+                </div>
+                <div id="ltms-ledger-chart-daily-fallback" style="display:none;text-align:center;color:#6b7280;padding:40px 0;">
+                    <?php esc_html_e( 'Gráficos no disponibles (Chart.js no cargó).', 'ltms' ); ?>
+                </div>
+            </div>
+        </div>
+        <div>
+            <h3 style="margin-top:0;"><?php esc_html_e( 'Costos por Mes', 'ltms' ); ?> <small style="color:#6b7280;font-weight:normal;">(<?php esc_html_e( 'últimos 12 meses', 'ltms' ); ?>)</small></h3>
+            <div class="ltms-table-wrap" style="padding:12px;">
+                <div style="height:240px;">
+                    <canvas id="ltms-ledger-chart-monthly"></canvas>
+                </div>
+                <div id="ltms-ledger-chart-monthly-fallback" style="display:none;text-align:center;color:#6b7280;padding:40px 0;">
+                    <?php esc_html_e( 'Gráficos no disponibles (Chart.js no cargó).', 'ltms' ); ?>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:24px;">
         <!-- Por Carrier -->
         <div>
             <h3 style="margin-top:0;"><?php esc_html_e( 'Por Carrier', 'ltms' ); ?></h3>
@@ -253,6 +283,118 @@ function ltms_render_dashboard_tab( string $period ): void {
             </table>
         </div>
     </div>
+
+    <?php
+    // DASH-COSTS-001: render de gráficos con Chart.js (ya encolado por
+    // LTMS_Admin::enqueue_assets en todas las páginas admin LTMS).
+    // El listener DOMContentLoaded se registra aquí (body) pero se dispara
+    // DESPUÉS de que chart.umd.min.js (impreso en footer) haya ejecutado.
+    $chart_daily   = [
+        'labels'  => array_map( static fn( $r ) => (string) $r['day_key'], $daily_series ),
+        'quote'   => array_map( static fn( $r ) => (float) $r['quote'], $daily_series ),
+        'real'    => array_map( static fn( $r ) => (float) $r['real'], $daily_series ),
+    ];
+    $chart_monthly = [
+        'labels'  => array_map( static fn( $r ) => (string) $r['month_key'], $monthly_series ),
+        'quote'   => array_map( static fn( $r ) => (float) $r['quote'], $monthly_series ),
+        'real'    => array_map( static fn( $r ) => (float) $r['real'], $monthly_series ),
+    ];
+    ?>
+    <script>
+    ( function() {
+        'use strict';
+        var payload = {
+            daily:   <?php echo wp_json_encode( $chart_daily ); ?>,
+            monthly: <?php echo wp_json_encode( $chart_monthly ); ?>,
+            i18n: {
+                quote:   <?php echo wp_json_encode( __( 'Cotizado', 'ltms' ) ); ?>,
+                real:    <?php echo wp_json_encode( __( 'Real', 'ltms' ) ); ?>
+            }
+        };
+
+        function initLedgerCharts() {
+            if ( typeof Chart === 'undefined' ) {
+                var dfd = document.getElementById( 'ltms-ledger-chart-daily-fallback' );
+                var dfm = document.getElementById( 'ltms-ledger-chart-monthly-fallback' );
+                if ( dfd ) { dfd.style.display = 'block'; }
+                if ( dfm ) { dfm.style.display = 'block'; }
+                return;
+            }
+
+            var dailyCanvas = document.getElementById( 'ltms-ledger-chart-daily' );
+            if ( dailyCanvas ) {
+                new Chart( dailyCanvas, {
+                    type: 'line',
+                    data: {
+                        labels: payload.daily.labels,
+                        datasets: [
+                            {
+                                label: payload.i18n.quote,
+                                data: payload.daily.quote,
+                                borderColor: '#2563eb',
+                                backgroundColor: 'rgba(37,99,235,0.12)',
+                                fill: true,
+                                tension: 0.3,
+                                pointRadius: 2
+                            },
+                            {
+                                label: payload.i18n.real,
+                                data: payload.daily.real,
+                                borderColor: '#dc2626',
+                                backgroundColor: 'rgba(220,38,38,0.10)',
+                                fill: true,
+                                tension: 0.3,
+                                pointRadius: 2
+                            }
+                        ]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { position: 'bottom' } },
+                        scales: { y: { ticks: { callback: function( v ) { return '$' + Number( v ).toLocaleString(); } } } }
+                    }
+                } );
+            }
+
+            var monthlyCanvas = document.getElementById( 'ltms-ledger-chart-monthly' );
+            if ( monthlyCanvas ) {
+                new Chart( monthlyCanvas, {
+                    type: 'bar',
+                    data: {
+                        labels: payload.monthly.labels,
+                        datasets: [
+                            {
+                                label: payload.i18n.quote,
+                                data: payload.monthly.quote,
+                                backgroundColor: '#2563eb',
+                                borderRadius: 4
+                            },
+                            {
+                                label: payload.i18n.real,
+                                data: payload.monthly.real,
+                                backgroundColor: '#dc2626',
+                                borderRadius: 4
+                            }
+                        ]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { position: 'bottom' } },
+                        scales: { y: { ticks: { callback: function( v ) { return '$' + Number( v ).toLocaleString(); } } } }
+                    }
+                } );
+            }
+        }
+
+        if ( document.readyState === 'loading' ) {
+            document.addEventListener( 'DOMContentLoaded', initLedgerCharts );
+        } else {
+            initLedgerCharts();
+        }
+    } )();
+    </script>
     <?php
 }
 
@@ -272,7 +414,7 @@ function ltms_render_ledger_tab(): void {
 
     $entries = LTMS_Admin_Shipping_Ledger::get_ledger_data( $filters );
 
-    $carriers = [ 'deprisa', 'heka', 'aveonline', 'uber', 'pickup', 'own_delivery', 'free_absorbed' ];
+    $carriers = [ 'deprisa', 'heka', 'aveonline', 'uber', '99envios', 'pickup', 'own_delivery', 'free_absorbed' ];
     $statuses = [ 'quoted', 'shipped', 'delivered', 'invoiced', 'disputed', 'reconciled', 'writeoff' ];
     ?>
     <form method="get" style="background:#fff;padding:12px;border:1px solid #e5e7eb;border-radius:6px;margin-bottom:16px;">
