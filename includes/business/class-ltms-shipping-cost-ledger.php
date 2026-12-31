@@ -2325,8 +2325,32 @@ class LTMS_Shipping_Cost_Ledger {
     }
 
     /**
-     * Construye el WHERE + args compartidos por get_entries() y
-     * get_entries_for_export().
+     * DASH-COSTS-004: total de entries que coinciden con los filtros del
+     * ledger. Alimenta la paginación de la pestaña Ledger (get_entries() ya
+     * soporta LIMIT/OFFSET pero la vista no mostraba páginas ni total).
+     *
+     * @param array $filters { vendor_id, carrier, status, date_from, date_to }
+     */
+    public static function count_entries( array $filters = [] ): int {
+        global $wpdb;
+        $table = $wpdb->prefix . 'lt_shipping_cost_ledger';
+
+        list( $where, $args ) = self::build_entries_filters( $filters );
+
+        $sql = "SELECT COUNT(*) FROM `{$table}` WHERE {$where}";
+        // LEDGER-DISPUTES-PREPARE-001: sin filtros el SQL no tiene placeholders,
+        // así que no debe llamarse prepare().
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        if ( empty( $args ) ) {
+            return (int) $wpdb->get_var( $sql );
+        }
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        return (int) $wpdb->get_var( $wpdb->prepare( $sql, $args ) );
+    }
+
+    /**
+     * Construye el WHERE + args compartidos por get_entries(),
+     * get_entries_for_export() y count_entries().
      *
      * @param array $filters
      * @return array{ 0: string, 1: array }

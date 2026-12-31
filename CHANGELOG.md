@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-31 (DASH-COSTS-004: paginación real en la pestaña Ledger)
+
+### Fixed — re-auditoría (continuación)
+
+- **LEDGER-PAGINATION-001 (P2):** la pestaña Ledger pasaba `page` (desde `paged`) a `get_entries()` (que ya aplicaba `OFFSET`) pero la vista nunca renderizaba controles de página ni total — solo se alcanzaban a ver las 50 entries más recientes y `paged` mayor a la última página dejaba la tabla vacía sin explicación. Se añade `LTMS_Shipping_Cost_Ledger::count_entries( array $filters )` (comparte `build_entries_filters()`, evita `wpdb::prepare()` sin placeholders cuando no hay filtros) y paginación en la vista con total de entries, enlace anterior/siguiente, páginas numeradas con elipsis y preservación de los filtros activos (`f_carrier`, `f_vendor`, `f_status`, `f_date_from`, `f_date_to`). La página fuera de rango se clampa a la última válida.
+- **LEDGER-LABEL-PLURAL-001 (P3):** las etiquetas de las gráficas decían "últimos 1 días" / "últimos 1 meses" para ventanas de 1 día/mes; ahora usan `_n()` (`último 1 día` / `último 1 mes`).
+- Tests: +3 (`ShippingCostLedgerTest` +2: count_entries sin filtros sin `prepare()` y con filtros usando `build_entries_filters()` normalizado; `AdminShippingLedgerTest` +1: la pestaña Ledger usa `count_entries()` y renderiza paginación). Suite completa local: **6,268 tests / 15,614 assertions / 3 skipped — OK** (delta +3 tests / +11 assertions sobre 6,265 / 15,603).
+
 ## [Unreleased] — 2026-12-31 (DASH-COSTS-003: re-auditoría del módulo Logística / Costos)
 
 ### Fixed — hallazgos de la re-auditoría post DASH-COSTS-002

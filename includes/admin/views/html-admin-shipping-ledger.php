@@ -199,7 +199,7 @@ function ltms_render_dashboard_tab( string $period ): void {
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;">
         <!-- DASH-COSTS-001: Gráficos del ledger -->
         <div>
-            <h3 style="margin-top:0;"><?php esc_html_e( 'Costos por Día', 'ltms' ); ?> <small style="color:#6b7280;font-weight:normal;">(<?php echo esc_html( sprintf( __( 'últimos %d días', 'ltms' ), $series_window['days'] ) ); ?>)</small></h3>
+            <h3 style="margin-top:0;"><?php esc_html_e( 'Costos por Día', 'ltms' ); ?> <small style="color:#6b7280;font-weight:normal;">(<?php echo esc_html( sprintf( _n( 'último %d día', 'últimos %d días', $series_window['days'], 'ltms' ), $series_window['days'] ) ); ?>)</small></h3>
             <div class="ltms-table-wrap" style="padding:12px;">
                 <div style="height:240px;">
                     <canvas id="ltms-ledger-chart-daily"></canvas>
@@ -210,7 +210,7 @@ function ltms_render_dashboard_tab( string $period ): void {
             </div>
         </div>
         <div>
-            <h3 style="margin-top:0;"><?php esc_html_e( 'Costos por Mes', 'ltms' ); ?> <small style="color:#6b7280;font-weight:normal;">(<?php echo esc_html( sprintf( __( 'últimos %d meses', 'ltms' ), $series_window['months'] ) ); ?>)</small></h3>
+            <h3 style="margin-top:0;"><?php esc_html_e( 'Costos por Mes', 'ltms' ); ?> <small style="color:#6b7280;font-weight:normal;">(<?php echo esc_html( sprintf( _n( 'último %d mes', 'últimos %d meses', $series_window['months'], 'ltms' ), $series_window['months'] ) ); ?>)</small></h3>
             <div class="ltms-table-wrap" style="padding:12px;">
                 <div style="height:240px;">
                     <canvas id="ltms-ledger-chart-monthly"></canvas>
@@ -404,15 +404,23 @@ function ltms_render_dashboard_tab( string $period ): void {
  * Pestaña Ledger: tabla filtrable de entries.
  */
 function ltms_render_ledger_tab(): void {
-    $filters = [
+    $per_page     = 50;
+    $base_filters = [
         'carrier'   => sanitize_key( $_GET['f_carrier'] ?? '' ),
         'vendor_id' => (int) ( $_GET['f_vendor'] ?? 0 ),
         'status'    => sanitize_key( $_GET['f_status'] ?? '' ),
         'date_from' => sanitize_text_field( $_GET['f_date_from'] ?? '' ),
         'date_to'   => sanitize_text_field( $_GET['f_date_to'] ?? '' ),
-        'per_page'  => 50,
-        'page'      => max( 1, (int) ( $_GET['paged'] ?? 1 ) ),
     ];
+
+    // DASH-COSTS-004: total + paginación real. Antes la vista pasaba `page`
+    // a get_entries() pero nunca mostraba páginas: solo se alcanzaban a ver
+    // las 50 entries más recientes (y paged>última página daba tabla vacía).
+    $total       = LTMS_Shipping_Cost_Ledger::count_entries( $base_filters );
+    $total_pages = max( 1, (int) ceil( $total / $per_page ) );
+    $page        = min( $total_pages, max( 1, (int) ( $_GET['paged'] ?? 1 ) ) );
+
+    $filters = array_merge( $base_filters, [ 'per_page' => $per_page, 'page' => $page ] );
 
     $entries = LTMS_Admin_Shipping_Ledger::get_ledger_data( $filters );
 
@@ -535,6 +543,45 @@ function ltms_render_ledger_tab(): void {
             <?php endforeach; endif; ?>
         </tbody>
     </table>
+    <?php if ( $total_pages > 1 ) :
+        $ltms_ledger_page_url = static function ( int $p ) use ( $base_filters ): string {
+            return add_query_arg(
+                array_merge(
+                    [
+                        'page'        => 'ltms-shipping-ledger',
+                        'tab'         => 'ledger',
+                        'f_carrier'   => $base_filters['carrier'],
+                        'f_vendor'    => $base_filters['vendor_id'] ?: '',
+                        'f_status'    => $base_filters['status'],
+                        'f_date_from' => $base_filters['date_from'],
+                        'f_date_to'   => $base_filters['date_to'],
+                    ],
+                    $p > 1 ? [ 'paged' => $p ] : []
+                ),
+                admin_url( 'admin.php' )
+            );
+        };
+        ?>
+    <div class="ltms-ledger-pagination" style="display:flex;align-items:center;gap:6px;margin-top:12px;flex-wrap:wrap;">
+        <span style="color:#6b7280;font-size:12px;margin-right:6px;">
+            <?php printf( esc_html__( 'Página %1$d de %2$d · %3$d entries', 'ltms' ), $page, $total_pages, $total ); ?>
+        </span>
+        <?php if ( $page > 1 ) : ?>
+            <a href="<?php echo esc_url( $ltms_ledger_page_url( $page - 1 ) ); ?>" class="button button-small">&laquo;</a>
+        <?php endif; ?>
+        <?php for ( $p = 1; $p <= $total_pages; $p++ ) : ?>
+            <?php if ( abs( $p - $page ) <= 2 || $p === 1 || $p === $total_pages ) : ?>
+                <a href="<?php echo esc_url( $ltms_ledger_page_url( $p ) ); ?>"
+                   class="button button-small <?php echo $p === $page ? 'button-primary' : ''; ?>"><?php echo esc_html( (string) $p ); ?></a>
+            <?php elseif ( abs( $p - $page ) === 3 ) : ?>
+                <span style="color:#6b7280;">&hellip;</span>
+            <?php endif; ?>
+        <?php endfor; ?>
+        <?php if ( $page < $total_pages ) : ?>
+            <a href="<?php echo esc_url( $ltms_ledger_page_url( $page + 1 ) ); ?>" class="button button-small">&raquo;</a>
+        <?php endif; ?>
+    </div>
+    <?php endif; ?>
     <?php
 }
 

@@ -226,6 +226,13 @@ class AdminShippingLedgerTest extends LTMS_Unit_Test_Case {
         $this->assertStringContainsString( 'WHERE status = %s', $wpdb->last_sql );
     }
 
+    public function test_ledger_tab_uses_count_entries_for_pagination(): void {
+        // DASH-COSTS-004: la pestaña Ledger ahora calcula total y renderiza paginación.
+        $view = file_get_contents( dirname( __DIR__, 2 ) . '/includes/admin/views/html-admin-shipping-ledger.php' );
+        $this->assertStringContainsString( 'LTMS_Shipping_Cost_Ledger::count_entries(', $view );
+        $this->assertStringContainsString( 'ltms-ledger-pagination', $view );
+    }
+
     public function test_invoices_tab_carrier_list_includes_99envios(): void {
         // LEDGER-INVOICES-99ENVIOS-001: el import de facturas debe ofrecer 99envios.
         $view = file_get_contents( dirname( __DIR__, 2 ) . '/includes/admin/views/html-admin-shipping-ledger.php' );

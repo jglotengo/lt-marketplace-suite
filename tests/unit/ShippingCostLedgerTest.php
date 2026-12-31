@@ -269,22 +269,25 @@ class ShippingCostLedgerTest extends LTMS_Unit_Test_Case {
 
     // ─── SECCIÓN 1e ─── DASH-COSTS-002: get_entries_for_export ────────────
 
-    private function make_capturing_wpdb(array $rows = []): object {
+    private function make_capturing_wpdb(array $rows = [], mixed $get_var = null): object {
         $self = $this;
-        $GLOBALS['wpdb'] = new class($self, $rows) {
+        $GLOBALS['wpdb'] = new class($self, $rows, $get_var) {
             public $prefix = 'wp_';
             public array $last_prepare_args = [];
             public string $last_sql = '';
+            public int $prepare_calls = 0;
             private $test;
             private $rows;
-            public function __construct($test, array $rows) { $this->test = $test; $this->rows = $rows; }
+            private $get_var_result;
+            public function __construct($test, array $rows, $get_var) { $this->test = $test; $this->rows = $rows; $this->get_var_result = $get_var; }
             public function prepare($sql, ...$args) {
+                $this->prepare_calls++;
                 $this->last_sql = $sql;
                 $this->last_prepare_args = ( count( $args ) === 1 && is_array( $args[0] ) ) ? $args[0] : $args;
                 return $sql;
             }
             public function query($sql) { return true; }
-            public function get_var($sql) { return null; }
+            public function get_var($sql) { $this->last_sql = $sql; return $this->get_var_result; }
             public function get_row($sql, $o = OBJECT) { return null; }
             public function get_results($sql, $o = OBJECT) { return $this->rows; }
             public function get_col($sql) { return []; }
@@ -368,6 +371,31 @@ class ShippingCostLedgerTest extends LTMS_Unit_Test_Case {
         \LTMS_Shipping_Cost_Ledger::get_entries( [ 'per_page' => 50, 'page' => 3 ] );
         $this->assertStringContainsString( 'LIMIT %d OFFSET %d', $wpdb->last_sql );
         $this->assertSame( [ 50, 100 ], $wpdb->last_prepare_args );
+    }
+
+    // ─── SECCIÓN 1f ─── DASH-COSTS-004: count_entries ─────────────────────
+
+    public function test_count_entries_without_filters_skips_prepare(): void {
+        $wpdb = $this->make_capturing_wpdb( [], '42' );
+
+        $total = \LTMS_Shipping_Cost_Ledger::count_entries( [] );
+
+        $this->assertSame( 42, $total );
+        $this->assertSame( 0, $wpdb->prepare_calls, 'Sin filtros el SQL no tiene placeholders: no debe llamarse prepare()' );
+        $this->assertStringContainsString( 'SELECT COUNT(*)', $wpdb->last_sql );
+        $this->assertStringContainsString( 'WHERE 1=1', $wpdb->last_sql );
+    }
+
+    public function test_count_entries_with_filters_uses_prepare_and_shared_filters(): void {
+        $wpdb = $this->make_capturing_wpdb( [], '7' );
+
+        $total = \LTMS_Shipping_Cost_Ledger::count_entries( [ 'carrier' => '99envios', 'date_to' => '2026-12-31' ] );
+
+        $this->assertSame( 7, $total );
+        $this->assertSame( 1, $wpdb->prepare_calls );
+        $this->assertSame( [ '99envios', '2026-12-31 23:59:59' ], $wpdb->last_prepare_args );
+        $this->assertStringContainsString( 'carrier = %s', $wpdb->last_sql );
+        $this->assertStringContainsString( 'created_at <= %s', $wpdb->last_sql );
     }
 
     // ── SECCIÓN 2 — check_vendor_budget ───────────────────────────────────
