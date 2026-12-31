@@ -240,6 +240,113 @@ class ShippingCostLedgerTest extends LTMS_Unit_Test_Case {
         $this->assertArrayHasKey('variance', $series[0]);
     }
 
+    // ─── SECCIÓN 1d ─── DASH-COSTS-002: ventana de series por período ─────
+
+    public function test_get_series_window_maps_fixed_periods(): void {
+        $this->assertSame( [ 'days' => 1, 'months' => 1 ],   \LTMS_Shipping_Cost_Ledger::get_series_window( 'today' ) );
+        $this->assertSame( [ 'days' => 30, 'months' => 2 ],  \LTMS_Shipping_Cost_Ledger::get_series_window( 'last_30d' ) );
+        $this->assertSame( [ 'days' => 365, 'months' => 36 ], \LTMS_Shipping_Cost_Ledger::get_series_window( 'all' ) );
+    }
+
+    public function test_get_series_window_month_uses_day_of_month(): void {
+        $window = \LTMS_Shipping_Cost_Ledger::get_series_window( 'month' );
+        $this->assertSame( max( 1, (int) gmdate( 'j' ) ), $window['days'] );
+        $this->assertSame( 1, $window['months'] );
+    }
+
+    public function test_get_series_window_ytd_uses_day_of_year_and_month(): void {
+        $window = \LTMS_Shipping_Cost_Ledger::get_series_window( 'ytd' );
+        $this->assertSame( (int) gmdate( 'z' ) + 1, $window['days'] );
+        $this->assertSame( (int) gmdate( 'n' ), $window['months'] );
+    }
+
+    public function test_get_series_window_falls_back_to_month_for_unknown_period(): void {
+        $this->assertSame(
+            \LTMS_Shipping_Cost_Ledger::get_series_window( 'month' ),
+            \LTMS_Shipping_Cost_Ledger::get_series_window( 'bogus' )
+        );
+    }
+
+    // ─── SECCIÓN 1e ─── DASH-COSTS-002: get_entries_for_export ────────────
+
+    private function make_capturing_wpdb(array $rows = []): object {
+        $self = $this;
+        $GLOBALS['wpdb'] = new class($self, $rows) {
+            public $prefix = 'wp_';
+            public array $last_prepare_args = [];
+            public string $last_sql = '';
+            private $test;
+            private $rows;
+            public function __construct($test, array $rows) { $this->test = $test; $this->rows = $rows; }
+            public function prepare($sql, ...$args) {
+                $this->last_sql = $sql;
+                $this->last_prepare_args = ( count( $args ) === 1 && is_array( $args[0] ) ) ? $args[0] : $args;
+                return $sql;
+            }
+            public function query($sql) { return true; }
+            public function get_var($sql) { return null; }
+            public function get_row($sql, $o = OBJECT) { return null; }
+            public function get_results($sql, $o = OBJECT) { return $this->rows; }
+            public function get_col($sql) { return []; }
+            public function insert($t, $d, $f = null) { return 1; }
+            public function update($t, $d, $w, $f = null, $wf = null) { return 1; }
+            public function get_charset_collate() { return 'utf8mb4 utf8mb4_unicode_ci'; }
+        };
+        return $GLOBALS['wpdb'];
+    }
+
+    public function test_get_entries_for_export_has_no_offset_and_caps_rows(): void {
+        $wpdb = $this->make_capturing_wpdb();
+
+        $result = \LTMS_Shipping_Cost_Ledger::get_entries_for_export( [] );
+        $this->assertSame( [], $result );
+        $this->assertStringContainsString( 'ORDER BY created_at DESC LIMIT %d', $wpdb->last_sql );
+        $this->assertStringNotContainsString( 'OFFSET', $wpdb->last_sql );
+        $this->assertSame( [ \LTMS_Shipping_Cost_Ledger::EXPORT_MAX_ROWS ], $wpdb->last_prepare_args );
+        $this->assertSame( 5000, \LTMS_Shipping_Cost_Ledger::EXPORT_MAX_ROWS );
+    }
+
+    public function test_get_entries_for_export_applies_all_filters(): void {
+        $wpdb = $this->make_capturing_wpdb();
+
+        \LTMS_Shipping_Cost_Ledger::get_entries_for_export( [
+            'carrier'   => '99envios',
+            'vendor_id' => 7,
+            'status'    => 'invoiced',
+            'date_from' => '2026-12-01',
+            'date_to'   => '2026-12-31',
+        ] );
+
+        $this->assertStringContainsString( 'vendor_id = %d', $wpdb->last_sql );
+        $this->assertStringContainsString( 'carrier = %s', $wpdb->last_sql );
+        $this->assertStringContainsString( 'status = %s', $wpdb->last_sql );
+        $this->assertStringContainsString( 'created_at >= %s', $wpdb->last_sql );
+        $this->assertStringContainsString( 'created_at <= %s', $wpdb->last_sql );
+        $this->assertSame(
+            [ 7, '99envios', 'invoiced', '2026-12-01', '2026-12-31', \LTMS_Shipping_Cost_Ledger::EXPORT_MAX_ROWS ],
+            $wpdb->last_prepare_args
+        );
+    }
+
+    public function test_get_entries_for_export_returns_rows(): void {
+        $rows = [
+            [ 'id' => '1', 'order_id' => '100', 'carrier' => 'deprisa', 'quote_cost' => '50.00' ],
+        ];
+        $this->make_capturing_wpdb( $rows );
+
+        $result = \LTMS_Shipping_Cost_Ledger::get_entries_for_export( [] );
+        $this->assertCount( 1, $result );
+        $this->assertSame( 'deprisa', $result[0]['carrier'] );
+    }
+
+    public function test_get_entries_keeps_pagination_offset(): void {
+        $wpdb = $this->make_capturing_wpdb();
+
+        \LTMS_Shipping_Cost_Ledger::get_entries( [ 'per_page' => 50, 'page' => 3 ] );
+        $this->assertStringContainsString( 'LIMIT %d OFFSET %d', $wpdb->last_sql );
+        $this->assertSame( [ 50, 100 ], $wpdb->last_prepare_args );
+    }
+
     // ── SECCIÓN 2 — check_vendor_budget ───────────────────────────────────
 
     public function test_check_vendor_budget_returns_no_vendor_when_id_zero(): void {

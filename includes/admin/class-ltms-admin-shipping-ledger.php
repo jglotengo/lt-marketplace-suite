@@ -31,6 +31,8 @@ class LTMS_Admin_Shipping_Ledger {
         add_action( 'admin_post_ltms_save_vendor_budget', [ __CLASS__, 'handle_budget_save' ] );
         add_action( 'admin_post_ltms_resolve_dispute', [ __CLASS__, 'handle_dispute_resolution' ] );
         add_action( 'admin_post_ltms_open_dispute', [ __CLASS__, 'handle_open_dispute' ] );
+        // DASH-COSTS-002: export CSV del ledger (respeta los filtros activos).
+        add_action( 'admin_post_ltms_export_shipping_ledger', [ __CLASS__, 'handle_ledger_export' ] );
 
         // AJAX inline actions.
         add_action( 'wp_ajax_ltms_ledger_open_dispute', [ __CLASS__, 'ajax_open_dispute' ] );
@@ -284,6 +286,100 @@ class LTMS_Admin_Shipping_Ledger {
 
         wp_safe_redirect( add_query_arg( [ 'page' => 'ltms-shipping-ledger', 'tab' => 'disputes', 'opened' => $dispute_id ], admin_url( 'admin.php' ) ) );
         exit;
+    }
+
+    /**
+     * DASH-COSTS-002: export CSV del ledger — respeta los filtros activos de
+     * la pestaña Ledger (carrier, vendor, status, rango de fechas).
+     */
+    public static function handle_ledger_export(): void {
+        if ( ! current_user_can( 'ltms_view_wallet_ledger' ) ) {
+            wp_die( esc_html__( 'Sin permisos.', 'ltms' ) );
+        }
+
+        check_admin_referer( 'ltms_export_shipping_ledger' );
+
+        $filters = [
+            'carrier'   => sanitize_key( $_GET['f_carrier'] ?? '' ),
+            'vendor_id' => (int) ( $_GET['f_vendor'] ?? 0 ),
+            'status'    => sanitize_key( $_GET['f_status'] ?? '' ),
+            'date_from' => sanitize_text_field( $_GET['f_date_from'] ?? '' ),
+            'date_to'   => sanitize_text_field( $_GET['f_date_to'] ?? '' ),
+        ];
+
+        $rows = LTMS_Shipping_Cost_Ledger::get_entries_for_export( $filters );
+
+        header( 'Content-Type: text/csv; charset=UTF-8' );
+        header( 'Content-Disposition: attachment; filename="ltms-shipping-ledger-' . gmdate( 'Y-m-d' ) . '.csv"' );
+
+        echo self::build_ledger_csv( $rows ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CSV escapado vía fputcsv.
+
+        if ( class_exists( 'LTMS_Core_Logger' ) ) {
+            LTMS_Core_Logger::info(
+                'SHIPPING_LEDGER_CSV_EXPORT',
+                sprintf( 'Admin #%d exportó %d entries del ledger a CSV.', get_current_user_id(), count( $rows ) ),
+                [ 'admin_id' => get_current_user_id(), 'count' => count( $rows ), 'filters' => $filters ]
+            );
+        }
+
+        exit;
+    }
+
+    /**
+     * DASH-COSTS-002: construye el CSV del ledger (cabecera + filas) con
+     * protección contra formula injection (patrón CSV2-07).
+     *
+     * @param array $rows Filas de lt_shipping_cost_ledger.
+     * @return string CSV RFC 4180 completo.
+     */
+    public static function build_ledger_csv( array $rows ): string {
+        $fp = fopen( 'php://temp', 'r+' );
+        if ( false === $fp ) {
+            return '';
+        }
+
+        fputcsv( $fp, [
+            'ID', 'Pedido', 'Vendor', 'Carrier', 'Tracking', 'Cotizado',
+            'Buyer Paid', 'Vendor Charged', 'Real', 'Varianza', 'Varianza %',
+            'Moneda', 'Estado', 'Creado',
+        ] );
+
+        // AUDIT-PANEL-CSV-001 CSV2-07: proteccion formula injection para fputcsv.
+        // Valores que empiezan con = + - @ \t \r se interpretan como formula en
+        // Excel/Sheets; tracking_number/carrier/status provienen de inputs
+        // externos (carriers, webhooks) y deben neutralizarse con apóstrofo.
+        $csv_field = static function ( $v ): string {
+            $v = (string) ( $v ?? '' );
+            if ( '' !== $v && in_array( $v[0], [ '=', '+', '-', '@', "\t", "\r" ], true ) ) {
+                $v = "'" . $v;
+            }
+            return $v;
+        };
+
+        foreach ( $rows as $e ) {
+            fputcsv( $fp, [
+                $csv_field( $e['id'] ?? '' ),
+                $csv_field( $e['order_id'] ?? '' ),
+                $csv_field( $e['vendor_id'] ?? '' ),
+                $csv_field( $e['carrier'] ?? '' ),
+                $csv_field( $e['tracking_number'] ?? '' ),
+                (float) ( $e['quote_cost'] ?? 0 ),
+                (float) ( $e['buyer_paid'] ?? 0 ),
+                (float) ( $e['vendor_charged'] ?? 0 ),
+                null === ( $e['real_cost'] ?? null ) ? '' : (float) $e['real_cost'],
+                null === ( $e['variance'] ?? null ) ? '' : (float) $e['variance'],
+                null === ( $e['variance_pct'] ?? null ) ? '' : (float) $e['variance_pct'],
+                $csv_field( $e['currency'] ?? '' ),
+                $csv_field( $e['status'] ?? '' ),
+                $csv_field( $e['created_at'] ?? '' ),
+            ] );
+        }
+
+        rewind( $fp );
+        $csv = stream_get_contents( $fp );
+        fclose( $fp );
+
+        return false === $csv ? '' : $csv;
     }
 
     // =====================================================================

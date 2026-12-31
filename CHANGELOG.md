@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-31 (DASH-COSTS-002: período aplicado a gráficos + export CSV del ledger)
+
+### Added — mejoras del dashboard de costos logísticos
+
+- **DASH-COSTS-002a:** el selector de período del Dashboard (Hoy / Este mes / Últimos 30 días / Año a la fecha / Histórico) ahora también controla las ventanas de los gráficos — antes las series diaria y mensual eran fijas (30 días / 12 meses) sin importar el período elegido, así que los KPIs y las tablas cambiaban pero las gráficas no. Nuevo `LTMS_Shipping_Cost_Ledger::get_series_window($period)` (mapeo UTC: today=1d/1m, month=día-del-mes/1m, last_30d=30d/2m, ytd=día-del-año/mes-actual, all=365d/36m) y etiquetas de los gráficos sincronizadas con la ventana real.
+- **DASH-COSTS-002b:** export CSV del ledger desde la pestaña Ledger (`admin_post_ltms_export_shipping_ledger`) — respeta los filtros activos (carrier, vendor, status, rango de fechas) vía `get_entries_for_export()` con tope de 5,000 filas (`EXPORT_MAX_ROWS`) para evitar OOM, guard de capability `ltms_view_wallet_ledger` + nonce, protección formula-injection (CSV2-07) y registro en `LTMS_Core_Logger`. El builder puro `LTMS_Admin_Shipping_Ledger::build_ledger_csv()` queda testeable sin `exit`.
+- Tests: +16 (`ShippingCostLedgerTest` +8: ventanas por período, export sin paginación con filtros, paginación intacta; `AdminShippingLedgerTest` nuevo +8: hook, guards de capability/nonce, CSV con nulls y neutralización de fórmulas). Suite completa local: **6,260 tests / 15,595 assertions / 3 skipped — OK** (delta +16 tests / +54 assertions sobre baseline 6,244 / 15,541).
+
 ## [Unreleased] — 2026-12-30 (SHP-LEDGER: patrón Aveonline aplicado a Heka y Uber Direct)
 
 ### Fixed — Heka y Uber Direct conectados al Shipping Cost Ledger + Uber auto-sanación

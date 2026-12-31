@@ -71,6 +71,9 @@ class LTMS_Shipping_Cost_Ledger {
     const CARRIER_OWN_DELIVERY = 'own_delivery';
     const CARRIER_FREE_ABSORBED = 'free_absorbed';
 
+    // DASH-COSTS-002: tope de filas del export CSV del ledger (evita OOM).
+    const EXPORT_MAX_ROWS = 5000;
+
     /**
      * Inicialización: hooks de captura desde webhooks y cron de alertas.
      */
@@ -2215,6 +2218,39 @@ class LTMS_Shipping_Cost_Ledger {
     }
 
     /**
+     * DASH-COSTS-002: ventana de las series de los gráficos según el período
+     * seleccionado en el dashboard (antes las ventanas eran fijas 30d/12m).
+     *
+     * Mapeo (fechas UTC, consistente con created_at que se guarda en UTC):
+     *  - today     → diaria 1 día (solo hoy) / mensual mes en curso.
+     *  - month     → diaria desde el día 1 del mes / mensual mes en curso.
+     *  - last_30d  → diaria 30 días / mensual 2 meses (cruce de mes).
+     *  - ytd       → diaria desde el 1 de enero / mensual desde enero.
+     *  - all       → topes máximos de las series (365 días / 36 meses).
+     *
+     * @param string $period 'today' | 'month' | 'last_30d' | 'ytd' | 'all'
+     * @return array{ days: int, months: int }
+     */
+    public static function get_series_window( string $period ): array {
+        switch ( $period ) {
+            case 'today':
+                return [ 'days' => 1, 'months' => 1 ];
+            case 'last_30d':
+                return [ 'days' => 30, 'months' => 2 ];
+            case 'ytd':
+                return [
+                    'days'   => max( 1, (int) gmdate( 'z' ) + 1 ),
+                    'months' => max( 1, (int) gmdate( 'n' ) ),
+                ];
+            case 'all':
+                return [ 'days' => 365, 'months' => 36 ];
+            case 'month':
+            default:
+                return [ 'days' => max( 1, (int) gmdate( 'j' ) ), 'months' => 1 ];
+        }
+    }
+
+    /**
      * Obtiene un entry del ledger por ID.
      *
      * @param int $ledger_id
@@ -2243,6 +2279,59 @@ class LTMS_Shipping_Cost_Ledger {
         global $wpdb;
         $table = $wpdb->prefix . 'lt_shipping_cost_ledger';
 
+        list( $where, $args ) = self::build_entries_filters( $filters );
+
+        $per_page = (int) ( $filters['per_page'] ?? 50 );
+        $page     = (int) ( $filters['page'] ?? 1 );
+        $offset   = ( $page - 1 ) * $per_page;
+
+        $where .= ' ORDER BY created_at DESC LIMIT %d OFFSET %d';
+        $args[] = $per_page;
+        $args[] = $offset;
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        $rows = $wpdb->get_results(
+            $wpdb->prepare( "SELECT * FROM `{$table}` WHERE {$where}", $args ),
+            ARRAY_A
+        );
+
+        return $rows ?: [];
+    }
+
+    /**
+     * DASH-COSTS-002: entries del ledger para export CSV — mismos filtros que
+     * get_entries() pero sin paginación, con tope de EXPORT_MAX_ROWS filas
+     * para evitar agotar memoria (mismo criterio que el export de reservas).
+     *
+     * @param array $filters { vendor_id, carrier, status, date_from, date_to }
+     * @return array
+     */
+    public static function get_entries_for_export( array $filters = [] ): array {
+        global $wpdb;
+        $table = $wpdb->prefix . 'lt_shipping_cost_ledger';
+
+        list( $where, $args ) = self::build_entries_filters( $filters );
+
+        $where .= ' ORDER BY created_at DESC LIMIT %d';
+        $args[] = self::EXPORT_MAX_ROWS;
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        $rows = $wpdb->get_results(
+            $wpdb->prepare( "SELECT * FROM `{$table}` WHERE {$where}", $args ),
+            ARRAY_A
+        );
+
+        return $rows ?: [];
+    }
+
+    /**
+     * Construye el WHERE + args compartidos por get_entries() y
+     * get_entries_for_export().
+     *
+     * @param array $filters
+     * @return array{ 0: string, 1: array }
+     */
+    private static function build_entries_filters( array $filters ): array {
         $where = '1=1';
         $args  = [];
 
@@ -2267,21 +2356,7 @@ class LTMS_Shipping_Cost_Ledger {
             $args[] = sanitize_text_field( $filters['date_to'] );
         }
 
-        $per_page = (int) ( $filters['per_page'] ?? 50 );
-        $page     = (int) ( $filters['page'] ?? 1 );
-        $offset   = ( $page - 1 ) * $per_page;
-
-        $where .= ' ORDER BY created_at DESC LIMIT %d OFFSET %d';
-        $args[] = $per_page;
-        $args[] = $offset;
-
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-        $rows = $wpdb->get_results(
-            $wpdb->prepare( "SELECT * FROM `{$table}` WHERE {$where}", $args ),
-            ARRAY_A
-        );
-
-        return $rows ?: [];
+        return [ $where, $args ];
     }
 
     // =====================================================================

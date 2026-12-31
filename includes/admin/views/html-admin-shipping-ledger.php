@@ -118,9 +118,11 @@ $error_code      = isset( $_GET['error'] ) ? sanitize_key( $_GET['error'] ) : ''
 function ltms_render_dashboard_tab( string $period ): void {
     $kpis = LTMS_Admin_Shipping_Ledger::get_dashboard_data( $period );
 
-    // DASH-COSTS-001: series temporales para los gráficos (ventanas fijas).
-    $daily_series   = LTMS_Shipping_Cost_Ledger::get_daily_series( 30 );
-    $monthly_series = LTMS_Shipping_Cost_Ledger::get_monthly_series( 12 );
+    // DASH-COSTS-002: las ventanas de los gráficos siguen el período
+    // seleccionado (antes eran fijas: 30d / 12m).
+    $series_window  = LTMS_Shipping_Cost_Ledger::get_series_window( $period );
+    $daily_series   = LTMS_Shipping_Cost_Ledger::get_daily_series( $series_window['days'] );
+    $monthly_series = LTMS_Shipping_Cost_Ledger::get_monthly_series( $series_window['months'] );
 
     $period_labels = [
         'today'    => __( 'Hoy', 'ltms' ),
@@ -197,7 +199,7 @@ function ltms_render_dashboard_tab( string $period ): void {
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;">
         <!-- DASH-COSTS-001: Gráficos del ledger -->
         <div>
-            <h3 style="margin-top:0;"><?php esc_html_e( 'Costos por Día', 'ltms' ); ?> <small style="color:#6b7280;font-weight:normal;">(<?php esc_html_e( 'últimos 30 días', 'ltms' ); ?>)</small></h3>
+            <h3 style="margin-top:0;"><?php esc_html_e( 'Costos por Día', 'ltms' ); ?> <small style="color:#6b7280;font-weight:normal;">(<?php echo esc_html( sprintf( __( 'últimos %d días', 'ltms' ), $series_window['days'] ) ); ?>)</small></h3>
             <div class="ltms-table-wrap" style="padding:12px;">
                 <div style="height:240px;">
                     <canvas id="ltms-ledger-chart-daily"></canvas>
@@ -208,7 +210,7 @@ function ltms_render_dashboard_tab( string $period ): void {
             </div>
         </div>
         <div>
-            <h3 style="margin-top:0;"><?php esc_html_e( 'Costos por Mes', 'ltms' ); ?> <small style="color:#6b7280;font-weight:normal;">(<?php esc_html_e( 'últimos 12 meses', 'ltms' ); ?>)</small></h3>
+            <h3 style="margin-top:0;"><?php esc_html_e( 'Costos por Mes', 'ltms' ); ?> <small style="color:#6b7280;font-weight:normal;">(<?php echo esc_html( sprintf( __( 'últimos %d meses', 'ltms' ), $series_window['months'] ) ); ?>)</small></h3>
             <div class="ltms-table-wrap" style="padding:12px;">
                 <div style="height:240px;">
                     <canvas id="ltms-ledger-chart-monthly"></canvas>
@@ -443,6 +445,24 @@ function ltms_render_ledger_tab(): void {
 
         <button type="submit" class="button button-primary"><?php esc_html_e( 'Filtrar', 'ltms' ); ?></button>
         <a href="<?php echo esc_url( LTMS_Admin_Shipping_Ledger::tab_url( 'ledger' ) ); ?>" class="button"><?php esc_html_e( 'Limpiar', 'ltms' ); ?></a>
+        <?php
+        // DASH-COSTS-002: export CSV respetando los filtros activos.
+        $export_url = wp_nonce_url(
+            add_query_arg(
+                [
+                    'action'      => 'ltms_export_shipping_ledger',
+                    'f_carrier'   => $filters['carrier'],
+                    'f_vendor'    => $filters['vendor_id'] ?: '',
+                    'f_status'    => $filters['status'],
+                    'f_date_from' => $filters['date_from'],
+                    'f_date_to'   => $filters['date_to'],
+                ],
+                admin_url( 'admin-post.php' )
+            ),
+            'ltms_export_shipping_ledger'
+        );
+        ?>
+        <a href="<?php echo esc_url( $export_url ); ?>" class="button"><?php esc_html_e( 'Exportar CSV', 'ltms' ); ?></a>
     </form>
 
     <table class="wp-list-table widefat striped">
