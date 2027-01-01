@@ -15,6 +15,10 @@ class LTMS_Uber_Direct_Webhook_Handler {
      * `event.refund_request` de Uber Direct — el carrier notifica que ofrece
      * un reembolso por el envío (por pérdida, daño o cancelación). Se registra
      * en el ledger como nota crédito a favor del vendor.
+     *
+     * UBR-004 FIX: ruta alias — el despacho canónico pasa por el mapa de
+     * LTMS_Api_Webhook_Router (su regex genérico matchea antes, WH-AUDIT-001;
+     * sin la entrada 'uber-refund' en el mapa esta ruta era inalcanzable).
      */
     public static function register_refund_route(): void {
         register_rest_route( 'ltms/v1', '/webhooks/uber-refund', [

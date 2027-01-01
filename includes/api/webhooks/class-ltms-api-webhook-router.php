@@ -7,7 +7,7 @@
  *
  * Endpoint: POST /wp-json/ltms/v1/webhooks/{provider}
  * Providers soportados: addi, openpay, siigo, aveonline, zapsign, alegra,
- * stripe, uber-direct
+ * stripe, uber-direct, uber-refund
  *
  * Stripe y Uber Direct además registran rutas dedicadas propias (alias): el
  * mapa de este router es la fuente de despacho canónica porque su regex
@@ -15,7 +15,7 @@
  *
  * @package    LTMS
  * @subpackage LTMS/includes/api/webhooks
- * @version    1.7.2
+ * @version    1.7.3
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -55,6 +55,23 @@ final class LTMS_Api_Webhook_Router {
         // ambas vías despachan al mismo handle().
         'stripe'      => 'LTMS_Stripe_Webhook_Handler',
         'uber-direct' => 'LTMS_Uber_Direct_Webhook_Handler',
+        // UBR-004 FIX (verificación prod 2027-01-01, P1): UBR-003 registró la
+        // ruta dedicada '/webhooks/uber-refund' pero el regex genérico de este
+        // router matchea ANTES (misma mecánica WH-AUDIT-001) y 'uber-refund'
+        // no estaba en el mapa → POST /webhooks/uber-refund respondía
+        // 404 "Unknown provider" (verificado en producción: HTTP 404). El
+        // handler del refund no es handle() sino handle_refund_request() —
+        // ver $handler_methods.
+        'uber-refund' => 'LTMS_Uber_Direct_Webhook_Handler',
+    ];
+
+    /**
+     * Método handler por provider cuando no es handle().
+     *
+     * @var array<string,string>
+     */
+    private static array $handler_methods = [
+        'uber-refund' => 'handle_refund_request',
     ];
 
     /**
@@ -118,9 +135,12 @@ final class LTMS_Api_Webhook_Router {
             return new WP_REST_Response( [ 'error' => 'Unknown provider' ], 404 );
         }
 
-        $class = self::$handlers[ $provider ];
+        $class  = self::$handlers[ $provider ];
+        // UBR-004 FIX: resolve el método específico del handler — los providers
+        // despachan por handle() salvo entrada en $handler_methods.
+        $method = self::$handler_methods[ $provider ] ?? 'handle';
 
-        if ( ! class_exists( $class ) ) {
+        if ( ! class_exists( $class ) || ! method_exists( $class, $method ) ) {
             return new WP_REST_Response( [ 'error' => 'Handler unavailable' ], 503 );
         }
 
@@ -128,7 +148,7 @@ final class LTMS_Api_Webhook_Router {
         self::log_incoming( $provider, $request );
 
         try {
-            return $class::handle( $request );
+            return $class::$method( $request );
         } catch ( \Throwable $e ) {
             if ( class_exists( 'LTMS_Core_Logger' ) ) {
                 LTMS_Core_Logger::error(

@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2027-01-01 (UBR-004: webhook refund_request de Uber Direct inalcanzable)
+
+### Fixed — verificación read-only de pendientes en producción
+
+- **UBR-004 (P1):** `POST /wp-json/ltms/v1/webhooks/uber-refund` (UBR-003, 2026-12-30) respondía en producción `404 {"error":"Unknown provider"}` — el regex genérico de `LTMS_Api_Webhook_Router` se registra antes (WH-AUDIT-001) y despacha al primer patrón que matchea, pero `'uber-refund'` no estaba en su mapa `$handlers`, así que la ruta dedicada de UBR-003 era inalcanzable y todo `event.refund_request` de Uber Direct se habría perdido. Fix: entrada `'uber-refund' => 'LTMS_Uber_Direct_Webhook_Handler'` en el mapa + nuevo `$handler_methods` (provider → método específico, `handle_refund_request` en lugar de `handle`) resuelto en `dispatch()` con guard `method_exists()`. La ruta dedicada queda como alias. La verificación read-only de prod también confirmó: crons `ltms_return_policy_sla_alert` (AVE-NOV-002) y `ltms_shipping_ledger_daily_alerts` agendados; credenciales 99Envios Integration vacías (pendiente del owner); sin `error_log`.
+- Tests: +4 (`WebhookRoutingAuditTest`: runtime `/webhooks/uber-refund` → 401 fail-closed del handler y no 404 del router; wiring `'uber-refund' => 'handle_refund_request'`; cobertura DINÁMICA — toda ruta dedicada `/webhooks/<name>` en un handler debe estar en el mapa del router; `'uber-refund'` añadido a `EXPECTED_MAP`). Validación anti-falso-verde: con el router pre-fix el test runtime falla `404 !== 401`. Suite completa local: **6,271 tests / 15,637 assertions / 3 skipped — OK** (delta +3 tests / +23 assertions sobre baseline 6,268 / 15,614).
+
 ## [Unreleased] — 2026-12-31 (DASH-COSTS-004: paginación real en la pestaña Ledger)
 
 ### Fixed — re-auditoría (continuación)

@@ -67,6 +67,7 @@ final class WebhookRoutingAuditTest extends LTMS_Unit_Test_Case {
 		'alegra'      => 'LTMS_Alegra_Webhook_Handler',
 		'stripe'      => 'LTMS_Stripe_Webhook_Handler',
 		'uber-direct' => 'LTMS_Uber_Direct_Webhook_Handler',
+		'uber-refund' => 'LTMS_Uber_Direct_Webhook_Handler',
 	];
 
 	private array $transients = [];
@@ -199,6 +200,34 @@ final class WebhookRoutingAuditTest extends LTMS_Unit_Test_Case {
 		$this->assertSame( [ 'error' => 'Webhook endpoint not configured' ], $response->get_data() );
 	}
 
+	/**
+	 * UBR-004 (P1, verificación prod 2027-01-01): POST /webhooks/uber-refund
+	 * respondía 404 "Unknown provider" porque el regex genérico del router
+	 * matchea antes (WH-AUDIT-001) y 'uber-refund' no estaba en el mapa. La
+	 * respuesta debe venir de handle_refund_request() — 401 fail-closed sin
+	 * secret — no del 404 del router.
+	 */
+	public function test_dispatch_uber_refund_reaches_refund_handler(): void {
+		$GLOBALS['wpdb'] = new class {
+			public string $prefix = 'wp_';
+			public function prepare( string $sql, ...$args ): string { return $sql; }
+			public function get_var( $sql = null ): mixed { return null; }
+		};
+
+		$request = new \WP_REST_Request( 'POST', '/ltms/v1/webhooks/uber-refund' );
+		$request->set_url_params( [ 'provider' => 'uber-refund' ] );
+		$request->set_body( '{}' );
+
+		$response = \LTMS_Api_Webhook_Router::dispatch( $request );
+
+		$this->assertSame(
+			401,
+			$response->get_status(),
+			'UBR-004: /webhooks/uber-refund debe alcanzar handle_refund_request (401 fail-closed sin secret), no el 404 del router.'
+		);
+		$this->assertSame( [ 'error' => 'Webhook endpoint not configured' ], $response->get_data() );
+	}
+
 	// ====================================================================
 	//  WH-AUDIT-001 (P1) — source: mapa completo + log de desconocidos
 	// ====================================================================
@@ -212,6 +241,67 @@ final class WebhookRoutingAuditTest extends LTMS_Unit_Test_Case {
 				1,
 				preg_match( "/'" . preg_quote( $provider, '/' ) . "'\s*=>\s*'" . preg_quote( $handler_class, '/' ) . "'/", $source ),
 				"WH-AUDIT-001: el mapa del router debe cubrir '{$provider}' => {$handler_class} — su regex genérico matchea antes que la ruta dedicada."
+			);
+		}
+	}
+
+	/**
+	 * UBR-004: handle_refund_request() no es handle() — el router debe
+	 * resolver el método específico vía $handler_methods, no solo la clase.
+	 */
+	public function test_router_wires_uber_refund_to_refund_method(): void {
+		$source = file_get_contents( self::ROUTER_PATH );
+		$this->assertNotFalse( $source );
+
+		$this->assertStringContainsString(
+			"'uber-refund' => 'handle_refund_request'",
+			$source,
+			'UBR-004: el router debe resolver handle_refund_request() para uber-refund — despachar a handle() descartaría el evento refund_request.'
+		);
+	}
+
+	/**
+	 * UBR-004 (regresión estructural): TODA ruta dedicada '/webhooks/<name>'
+	 * registrada por un handler debe tener entrada en el mapa $handlers del
+	 * router, porque el regex genérico matchea antes (WH-AUDIT-001). Este test
+	 * escanea dinámicamente los handlers — el gap de uber-refund existió
+	 * porque la cobertura del mapa era una lista estática.
+	 */
+	public function test_router_map_covers_every_dedicated_webhook_path_in_handlers(): void {
+		$router_source = file_get_contents( self::ROUTER_PATH );
+		$this->assertNotFalse( $router_source );
+
+		$this->assertSame(
+			1,
+			preg_match( '/private static array \$handlers = \[(.*?)\];/s', $router_source, $m ),
+			'UBR-004: no se pudo extraer el mapa $handlers del router.'
+		);
+		$this->assertGreaterThan(
+			0,
+			preg_match_all( "/^\s*'([a-z0-9_\-]+)'\s*=>/m", $m[1], $keys ),
+			'UBR-004: el mapa $handlers del router no puede estar vacío.'
+		);
+
+		$dedicated = [];
+		foreach ( glob( dirname( self::ROUTER_PATH ) . '/class-ltms-*.php' ) ?: [] as $file ) {
+			if ( $file === self::ROUTER_PATH ) {
+				continue;
+			}
+			$src = file_get_contents( $file );
+			$this->assertNotFalse( $src );
+			if ( preg_match_all( "#'/webhooks/([a-z0-9_\-]+)'#", $src, $hits ) ) {
+				foreach ( $hits[1] as $provider ) {
+					$dedicated[ $provider ] = basename( $file );
+				}
+			}
+		}
+		$this->assertNotEmpty( $dedicated, 'UBR-004: deben existir rutas dedicadas /webhooks/ en los handlers.' );
+
+		foreach ( $dedicated as $provider => $file ) {
+			$this->assertContains(
+				$provider,
+				$keys[1],
+				"UBR-004: la ruta dedicada '/webhooks/{$provider}' ({$file}) matchea el regex genérico del router ANTES que la ruta dedicada (WH-AUDIT-001) — sin entrada en \$handlers responde 404 'Unknown provider' y el proveedor pierde eventos."
 			);
 		}
 	}
