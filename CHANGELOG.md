@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2027-01-01 (UI-COVERAGE-005: credenciales SAT/DIAN + certs retención en Fiscal CO)
+
+### Fixed — continuación del ciclo UI-COVERAGE
+
+- **UI-COV-O (P2):** los handlers de acceso en línea para autoridades fiscales (NF-3: `ltms_generate_fiscal_credentials`, `ltms_list_fiscal_credentials`, `ltms_revoke_fiscal_credentials` — Basic Auth contra `lt_fiscal_access_credentials` para los endpoints `/wp-json/ltms/v1/fiscal/*`, Art. 30-B CFF / ET 437-2 DIAN) y los certificados anuales de retención (`ltms_generate_withholding_cert`, `ltms_download_withholding_cert` con guard IDOR) existían sin NINGÚN punto de entrada en la UI — la autoridad fiscal no podía recibir credenciales ni el admin emitir/descargar certs. Fix: nueva sección en Fiscal CO con generación DIAN/SAT (contraseña mostrada una sola vez), tabla de credenciales con revocación inline, y generación/descarga de certificados por año + vendor.
+- **UI-COV-P (P3):** el panel PCI DSS (`ltms-pci-dss`) usaba el padre inexistente `'ltms'` → menú standalone en wp-admin; movido a `ltms-dashboard` (cierra el patrón UI-COV-A/D — ya no queda NINGÚN submenú con padre inexistente).
+- Tests: +2 (`UiCoverageAuditTest` → 19 tests / 85+ assertions). Suite completa local: **6,290 tests / 15,722 assertions / 3 skipped — OK** (delta +2 tests / +11 assertions sobre 6,288 / 15,711).
+
 ## [Unreleased] — 2027-01-01 (UI-COVERAGE-004: reportes SAT/MLM/SOS/Fontur + cleanup duplicado)
 
 ### Fixed — continuación del ciclo UI-COVERAGE
