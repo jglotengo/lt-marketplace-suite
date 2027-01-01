@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2027-01-01 (UI-COVERAGE-006: pestaña Incidencias ReDi)
+
+### Fixed — continuación del ciclo UI-COVERAGE
+
+- **UI-COV-Q (P2):** las incidencias ReDi tenían intake (`ltms_create_incident`), consulta (`ltms_get_incidents`) y handler de gestión (`ltms_admin_change_incident` — con defense-in-depth RD-4 en `change_status`) pero NINGÚN panel admin: el admin no podía ver ni gestionar las incidencias abiertas por vendedores. Fix: nueva pestaña "Incidencias" en la página ReDi — listado ordenado por vencimiento de SLA (vencidas resaltadas en rojo), filtros por estado/pedido, y formulario de cambio de estado (estados canónicos `STATUSES` del handler: open/investigating/escalated/resolved/closed) + notas, wired al handler existente (nonce `ltms_dashboard_nonce`, `manage_woocommerce`).
+- Tests: +1 (`UiCoverageAuditTest` → 20 tests / 91+ assertions). Suite completa local: **6,291 tests / 15,728 assertions / 3 skipped — OK** (delta +1 test / +6 assertions sobre 6,290 / 15,722).
+
 ## [Unreleased] — 2027-01-01 (UI-COVERAGE-005: credenciales SAT/DIAN + certs retención en Fiscal CO)
 
 ### Fixed — continuación del ciclo UI-COVERAGE
