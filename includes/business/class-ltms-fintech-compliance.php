@@ -931,9 +931,50 @@ class LTMS_Fintech_Compliance {
                 </tr>
                 <tr>
                     <th>Tokenización OpenPay</th>
-                    <td>✅ Activa (PAN nunca toca servidores LTMS — tokenizado en cliente).</td>
+                    <td>✅ Activa (PAN nunca toca servidores LTMS - tokenizado en cliente).</td>
                 </tr>
             </table>
+
+            <h2><?php esc_html_e( 'PLD — Reporte de Operaciones SOS', 'ltms' ); ?></h2>
+            <?php // UI-COV-K FIX (UI-COVERAGE-AUDIT-001): ltms_generate_sos_report era handler AJAX sin UI. ?>
+            <p style="font-size:13px;color:#646970;">
+                <?php esc_html_e( 'Genera el reporte de Operaciones SOS (Prevención de Lavado de Dinero, FT-1) con las alertas vigentes por país.', 'ltms' ); ?>
+            </p>
+            <p>
+                <button type="button" id="ltms-sos-report-btn" class="button button-secondary"
+                        data-nonce="<?php echo esc_attr( wp_create_nonce( 'ltms_ft_nonce' ) ); ?>">
+                    <?php esc_html_e( 'Generar reporte SOS', 'ltms' ); ?>
+                </button>
+                <span id="ltms-sos-report-result" role="status" aria-live="polite" style="margin-left:8px;font-style:italic;"></span>
+            </p>
+            <script>
+            ( function() {
+                var btn = document.getElementById( 'ltms-sos-report-btn' );
+                if ( ! btn ) { return; }
+                var result = document.getElementById( 'ltms-sos-report-result' );
+                btn.addEventListener( 'click', function() {
+                    var body = new URLSearchParams();
+                    body.append( 'action', 'ltms_generate_sos_report' );
+                    body.append( 'nonce', btn.dataset.nonce );
+                    btn.disabled = true;
+                    result.textContent = '<?php echo esc_js( __( 'Generando…', 'ltms' ) ); ?>';
+                    fetch( ajaxurl, { method: 'POST', body: body, credentials: 'same-origin' } )
+                        .then( function( r ) { return r.json(); } )
+                        .then( function( r ) {
+                            btn.disabled = false;
+                            if ( r && r.success ) {
+                                var d = r.data || {};
+                                result.textContent = '<?php echo esc_js( __( 'OK:', 'ltms' ) ); ?> ' +
+                                    ( ( d.alerts && d.alerts.length ) || 0 ) + ' <?php echo esc_js( __( 'alerta(s).', 'ltms' ) ); ?>' +
+                                    ( d.file_path ? ' <?php echo esc_js( __( 'Archivo:', 'ltms' ) ); ?> ' + d.file_path : '' );
+                            } else {
+                                result.textContent = '<?php echo esc_js( __( 'Error.', 'ltms' ) ); ?>';
+                            }
+                        } )
+                        .catch( function() { btn.disabled = false; result.textContent = 'Error de red'; } );
+                } );
+            } )();
+            </script>
         </div>
         <?php
     }

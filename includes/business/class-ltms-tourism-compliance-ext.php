@@ -18,7 +18,11 @@ class LTMS_Tourism_Compliance_Ext {
     public static function init(): void {
         // NT-3: Verificación automática RNT.
         add_action( 'ltms_save_rnt', [ __CLASS__, 'auto_verify_rnt_fontur' ], 10, 2 );
-        add_action( 'wp_ajax_ltms_verify_rnt_manual', [ __CLASS__, 'ajax_verify_rnt_manual' ] );
+        // UI-COV-M (UI-COVERAGE-AUDIT-001): el handler AJAX duplicado de
+        // verificación manual RNT fue DESPUBLICADO — reproducía exactamente la
+        // verificación de ltms_admin_verify_rnt (LTMS_Admin_Bookings), que es
+        // la que la vista Turismo consume. Código muerto prohibido por
+        // trazabilidad (AGENTS.md).
 
         // NT-4: Operadores turísticos — campos adicionales en KYC.
         add_action( 'woocommerce_checkout_after_order_review', [ __CLASS__, 'render_tourism_operator_fields' ] );
@@ -155,24 +159,6 @@ class LTMS_Tourism_Compliance_Ext {
             ],
             [ 'vendor_id' => $vendor_id ]
         );
-    }
-
-    /**
-     * AJAX: verificación manual de RNT (admin).
-     */
-    public static function ajax_verify_rnt_manual(): void {
-        check_ajax_referer( 'ltms_admin_nonce', 'nonce' );
-        if ( ! current_user_can( 'ltms_manage_platform_settings' ) ) {
-            wp_send_json_error( [ 'message' => __( 'Sin permisos.', 'ltms' ) ], 403 );
-        }
-        $vendor_id = (int) ( $_POST['vendor_id'] ?? 0 );
-        $approved  = (bool) ( $_POST['approved'] ?? false );
-        $notes     = sanitize_textarea_field( $_POST['notes'] ?? '' );
-
-        if ( class_exists( 'LTMS_Business_Tourism_Compliance' ) ) {
-            LTMS_Business_Tourism_Compliance::verify_rnt( $vendor_id, $approved, $notes );
-        }
-        wp_send_json_success( [ 'verified' => $approved ] );
     }
 
     // ================================================================

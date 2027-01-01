@@ -134,6 +134,56 @@ $summary  = $wpdb->get_row( "SELECT COUNT(*) as total, SUM(rnt_verified=1) as ve
         <?php endif; ?>
     </div>
 
+    <!-- UI-COV-L FIX (UI-COVERAGE-AUDIT-001): reporte FONTUR mensual — handler AJAX sin UI -->
+    <div class="ltms-form-section" style="margin-top:16px;">
+        <h3 style="margin:0 0 8px;font-size:15px;">&#x1F4C4; <?php esc_html_e( 'Reporte FONTUR mensual (NT-6)', 'ltms' ); ?></h3>
+        <p style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0;">
+            <input type="number" id="ltms-fontur-month" min="1" max="12" placeholder="<?php esc_attr_e( 'Mes (1-12)', 'ltms' ); ?>"
+                   value="<?php echo esc_attr( (int) current_time( 'n' ) ); ?>" style="width:110px;">
+            <input type="number" id="ltms-fontur-year" min="2024" max="2100" value="<?php echo esc_attr( (int) current_time( 'Y' ) ); ?>"
+                   style="width:90px;">
+            <button type="button" id="ltms-fontur-report-btn" class="ltms-btn ltms-btn-outline ltms-btn-sm"
+                    data-nonce="<?php echo esc_attr( wp_create_nonce( 'ltms_admin_nonce' ) ); ?>">
+                <?php esc_html_e( 'Generar reporte', 'ltms' ); ?>
+            </button>
+            <span id="ltms-fontur-result" role="status" aria-live="polite" style="font-size:12px;font-style:italic;"></span>
+        </p>
+        <script>
+        ( function() {
+            var btn = document.getElementById( 'ltms-fontur-report-btn' );
+            if ( ! btn ) { return; }
+            var result = document.getElementById( 'ltms-fontur-result' );
+            btn.addEventListener( 'click', function() {
+                var month = ( document.getElementById( 'ltms-fontur-month' ) || {} ).value || '0';
+                var year  = ( document.getElementById( 'ltms-fontur-year' ) || {} ).value || '0';
+                var body  = new URLSearchParams();
+                body.append( 'action', 'ltms_generate_fontur_report' );
+                body.append( 'nonce', btn.dataset.nonce );
+                body.append( 'month', month );
+                body.append( 'year', year );
+                btn.disabled = true;
+                result.textContent = '<?php echo esc_js( __( 'Generando…', 'ltms' ) ); ?>';
+                fetch( ajaxurl, { method: 'POST', body: body, credentials: 'same-origin' } )
+                    .then( function( r ) { return r.json(); } )
+                    .then( function( r ) {
+                        btn.disabled = false;
+                        if ( r && r.success ) {
+                            var blob = new Blob( [ JSON.stringify( r.data, null, 2 ) ], { type: 'application/json' } );
+                            var a = document.createElement( 'a' );
+                            a.href = URL.createObjectURL( blob );
+                            a.download = 'fontur-' + ( year || 'reporte' ) + '-' + ( month || 'ultimo' ) + '.json';
+                            a.click();
+                            result.textContent = '<?php echo esc_js( __( 'Reporte generado. Descargando JSON…', 'ltms' ) ); ?>';
+                        } else {
+                            result.textContent = '<?php echo esc_js( __( 'Error:', 'ltms' ) ); ?> ' + ( ( r && r.data && r.data.message ) || ( r && r.data ) || '' );
+                        }
+                    } )
+                    .catch( function() { btn.disabled = false; result.textContent = 'Error de red'; } );
+            } );
+        } )();
+        </script>
+    </div>
+
     <!-- Sección: RNT próximos a vencer -->
     <?php if ( ! empty( $expiring ) ) : ?>
     <div class="ltms-table-wrap">

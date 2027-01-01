@@ -87,6 +87,71 @@ if ( $mlm_enabled ) {
                 <span class="ltms-stat-value"><?php echo esc_html( $avg_depth ); ?> <?php esc_html_e( 'niveles', 'ltms' ); ?></span>
             </div>
         </div>
+        <?php // UI-COV-J FIX (UI-COVERAGE-AUDIT-001): reporte anual MLM y alertas antipirámide eran handlers AJAX sin UI. ?>
+        <p style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px;">
+            <input type="number" id="ltms-mlm-report-year" value="<?php echo esc_attr( current_time( 'Y' ) ); ?>"
+                   min="2024" max="2100" style="width:90px;padding:6px 10px;border:1px solid #d1d5db;border-radius:6px;">
+            <button type="button" id="ltms-mlm-report-btn" class="ltms-btn ltms-btn-outline ltms-btn-sm"
+                    data-nonce="<?php echo esc_attr( wp_create_nonce( 'ltms_admin_nonce' ) ); ?>">
+                &#x1F4C4; <?php esc_html_e( 'Reporte anual MLM', 'ltms' ); ?>
+            </button>
+            <button type="button" id="ltms-mlm-alerts-btn" class="ltms-btn ltms-btn-outline ltms-btn-sm"
+                    data-nonce="<?php echo esc_attr( wp_create_nonce( 'ltms_admin_nonce' ) ); ?>">
+                &#x26A0;&#xFE0F; <?php esc_html_e( 'Alertas antipirámide', 'ltms' ); ?>
+            </button>
+        </p>
+        <div id="ltms-mlm-result" role="status" aria-live="polite" style="margin-top:8px;"></div>
+        <script>
+        ( function() {
+            var result = document.getElementById( 'ltms-mlm-result' );
+            if ( ! result ) { return; }
+            function post( action, extra, btn, cb ) {
+                var body = new URLSearchParams();
+                body.append( 'action', action );
+                body.append( 'nonce', btn.dataset.nonce );
+                Object.keys( extra || {} ).forEach( function( k ) { body.append( k, extra[ k ] ); } );
+                btn.disabled = true;
+                result.textContent = '<?php echo esc_js( __( 'Consultando…', 'ltms' ) ); ?>';
+                fetch( ajaxurl, { method: 'POST', body: body, credentials: 'same-origin' } )
+                    .then( function( r ) { return r.json(); } )
+                    .then( function( r ) { btn.disabled = false; cb( r ); } )
+                    .catch( function() { btn.disabled = false; result.textContent = 'Error de red'; } );
+            }
+            var reportBtn = document.getElementById( 'ltms-mlm-report-btn' );
+            if ( reportBtn ) {
+                reportBtn.addEventListener( 'click', function() {
+                    var year = ( document.getElementById( 'ltms-mlm-report-year' ) || {} ).value || '';
+                    post( 'ltms_generate_mlm_report', { year: year }, reportBtn, function( res ) {
+                        if ( res && res.success ) {
+                            var blob = new Blob( [ JSON.stringify( res.data, null, 2 ) ], { type: 'application/json' } );
+                            var a = document.createElement( 'a' );
+                            a.href = URL.createObjectURL( blob );
+                            a.download = 'mlm-reporte-' + ( year || 'anual' ) + '.json';
+                            a.click();
+                            result.textContent = '<?php echo esc_js( __( 'Reporte generado. Descargando JSON…', 'ltms' ) ); ?>';
+                        } else {
+                            result.textContent = '<?php echo esc_js( __( 'Error:', 'ltms' ) ); ?> ' + ( ( res && res.data && res.data.message ) || ( res && res.data ) || '' );
+                        }
+                    } );
+                } );
+            }
+            var alertsBtn = document.getElementById( 'ltms-mlm-alerts-btn' );
+            if ( alertsBtn ) {
+                alertsBtn.addEventListener( 'click', function() {
+                    post( 'ltms_view_pyramid_alerts', {}, alertsBtn, function( res ) {
+                        if ( res && res.success ) {
+                            var alerts = ( res.data && res.data.alerts ) || [];
+                            result.textContent = alerts.length
+                                ? ( alerts.length + ' <?php echo esc_js( __( 'alerta(s) activa(s):', 'ltms' ) ); ?> ' + alerts.map( function( x ) { return '#' + ( x.id || '?' ) + ' (riesgo ' + ( x.risk_score || '?' ) + ')' } ).join( ', ' ) )
+                                : '<?php echo esc_js( __( 'Sin alertas antipirámide activas.', 'ltms' ) ); ?>';
+                        } else {
+                            result.textContent = '<?php echo esc_js( __( 'Error:', 'ltms' ) ); ?> ' + ( ( res && res.data && res.data.message ) || ( res && res.data ) || '' );
+                        }
+                    } );
+                } );
+            }
+        } )();
+        </script>
         <?php else : ?>
         <p style="color:#888;margin:0;">
             <?php esc_html_e( 'La red de referidos está desactivada.', 'ltms' ); ?>

@@ -121,11 +121,13 @@ $nonce       = wp_create_nonce( 'ltms_retention_nonce' );
     </p>
 
     <h3><?php esc_html_e( 'Endpoints REST para autoservicio ARCO', 'ltms' ); ?></h3>
+    <?php // UI-COV-N FIX (UI-COVERAGE-AUDIT-001): la doc decía /arco/* pero las rutas registradas (LTMS_Compliance_Guardian) son /privacy/*. ?>
     <p class="description">
-        <code>GET /wp-json/ltms/v1/arco/access</code> — <?php esc_html_e( 'Obtener todos mis datos personales.', 'ltms' ); ?><br>
-        <code>POST /wp-json/ltms/v1/arco/rectify</code> — <?php esc_html_e( 'Rectificar mis datos.', 'ltms' ); ?><br>
-        <code>POST /wp-json/ltms/v1/arco/cancel</code> — <?php esc_html_e( 'Solicitar supresión (anonimización inmediata + retención programada de registros fiscales).', 'ltms' ); ?><br>
-        <code>POST /wp-json/ltms/v1/arco/oppose</code> — <?php esc_html_e( 'Oponerse al tratamiento (marketing, profiling, data sharing).', 'ltms' ); ?>
+        <code>GET /wp-json/ltms/v1/privacy/access</code> - <?php esc_html_e( 'Obtener todos mis datos personales.', 'ltms' ); ?><br>
+        <code>POST /wp-json/ltms/v1/privacy/rectify</code> - <?php esc_html_e( 'Rectificar mis datos.', 'ltms' ); ?><br>
+        <code>DELETE /wp-json/ltms/v1/privacy/cancel</code> - <?php esc_html_e( 'Solicitar supresión (anonimización inmediata + retención programada de registros fiscales).', 'ltms' ); ?><br>
+        <code>POST /wp-json/ltms/v1/privacy/oppose</code> - <?php esc_html_e( 'Oponerse al tratamiento (marketing, profiling, data sharing).', 'ltms' ); ?><br>
+        <code>GET /wp-json/ltms/v1/privacy/export</code> - <?php esc_html_e( 'Descarga de portabilidad (JSON adjunto).', 'ltms' ); ?>
     </p>
 </div>
 

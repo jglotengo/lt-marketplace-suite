@@ -458,10 +458,59 @@ $hist_url     = admin_url( 'admin.php?page=ltms-fiscal-history&country=MX' );
                 <input type="text" name="sat_rfc" maxlength="13" style="padding:8px 12px;border:1px solid #d1d5db;border-radius:6px;width:180px;"
                        placeholder="<?php esc_attr_e( 'Opcional - 12 o 13 caracteres', 'ltms' ); ?>">
             </div>
-            <button type="submit" name="ltms_sat_report" class="ltms-btn ltms-btn-primary">
+            <?php // UI-COV-I FIX (UI-COVERAGE-AUDIT-001): el submit clásico no tenía procesador en PHP — el reporte se genera vía ltms_generate_sat_report. ?>
+            <button type="button" id="ltms-sat-report-btn" class="ltms-btn ltms-btn-primary"
+                    data-nonce="<?php echo esc_attr( wp_create_nonce( 'ltms_admin_nonce' ) ); ?>">
                 &#x1F4CA; <?php esc_html_e( 'Generar reporte SAT (JSON)', 'ltms' ); ?>
             </button>
         </form>
+        <span id="ltms-sat-report-status" style="display:block;margin-top:8px;font-size:0.85rem;font-style:italic;"></span>
+        <script>
+        ( function() {
+            var btn = document.getElementById( 'ltms-sat-report-btn' );
+            if ( ! btn ) { return; }
+            var status = document.getElementById( 'ltms-sat-report-status' );
+            var form = btn.closest( 'form' );
+            btn.addEventListener( 'click', function() {
+                var periodo = ( form.querySelector( '[name="sat_periodo"]' ) || {} ).value || '';
+                var rfc = ( form.querySelector( '[name="sat_rfc"]' ) || {} ).value || '';
+                if ( ! /^\d{4}-\d{2}$/.test( periodo ) ) {
+                    status.textContent = '<?php echo esc_js( __( 'Selecciona un período válido (YYYY-MM).', 'ltms' ) ); ?>';
+                    return;
+                }
+                btn.disabled = true;
+                status.textContent = '<?php echo esc_js( __( 'Generando reporte…', 'ltms' ) ); ?>';
+                fetch( ajaxurl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: new URLSearchParams( {
+                        action: 'ltms_generate_sat_report',
+                        nonce:  btn.dataset.nonce,
+                        period: periodo,
+                        vendor_rfc: rfc
+                    } )
+                } )
+                .then( function( r ) { return r.json(); } )
+                .then( function( res ) {
+                    btn.disabled = false;
+                    if ( res && res.success ) {
+                        var d = res.data;
+                        status.textContent = '<?php echo esc_js( __( 'OK:', 'ltms' ) ); ?> ' +
+                            ( d.transaction_count || 0 ) + ' <?php echo esc_js( __( 'transacciones,', 'ltms' ) ); ?> ' +
+                            ( d.vendor_count || 0 ) + ' <?php echo esc_js( __( 'vendedores. Descargando JSON…', 'ltms' ) ); ?>';
+                        var blob = new Blob( [ JSON.stringify( d, null, 2 ) ], { type: 'application/json' } );
+                        var a = document.createElement( 'a' );
+                        a.href = URL.createObjectURL( blob );
+                        a.download = 'sat-art30b-' + periodo + '.json';
+                        a.click();
+                    } else {
+                        status.textContent = '<?php echo esc_js( __( 'Error:', 'ltms' ) ); ?> ' + ( ( res && res.data && res.data.message ) || ( res && res.data ) || '' );
+                    }
+                } )
+                .catch( function( e ) { btn.disabled = false; status.textContent = 'Error: ' + e.message; } );
+            } );
+        } )();
+        </script>
         <p style="font-size:0.75rem;color:#9ca3af;margin-top:16px;margin-bottom:0;">
             <?php esc_html_e( 'Base normativa MX: LIVA Art. 1-A BIS y 18-B · LISR Art. 113-A · LIEPS Art. 2 · CFF Art. 30-B · RMF 2025 Regla 12.2.10 · Ficha 168/CFF', 'ltms' ); ?>
         </p>

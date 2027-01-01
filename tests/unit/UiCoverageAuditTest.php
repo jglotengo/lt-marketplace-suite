@@ -50,6 +50,11 @@ final class UiCoverageAuditTest extends LTMS_Unit_Test_Case {
 	private const REDI_VIEW_PATH       = __DIR__ . '/../../includes/admin/views/html-admin-redi.php';
 	private const PRIVACY_SECTION_PATH = __DIR__ . '/../../includes/admin/views/settings/section-privacy.php';
 	private const TOTP_PATH            = __DIR__ . '/../../includes/core/class-ltms-totp-2fa.php';
+	private const FISCAL_MX_VIEW_PATH  = __DIR__ . '/../../includes/admin/views/html-admin-fiscal-mexico.php';
+	private const MARKETING_VIEW_PATH  = __DIR__ . '/../../includes/admin/views/html-admin-marketing.php';
+	private const FINTECH_PATH         = __DIR__ . '/../../includes/business/class-ltms-fintech-compliance.php';
+	private const TOURISM_VIEW_PATH    = __DIR__ . '/../../includes/admin/views/html-admin-tourism-compliance.php';
+	private const TOURISM_EXT_PATH     = __DIR__ . '/../../includes/business/class-ltms-tourism-compliance-ext.php';
 
 	// ====================================================================
 	//  UI-COV-A (P1) — panel de brechas + rotación de clave + capacitación
@@ -343,6 +348,132 @@ final class UiCoverageAuditTest extends LTMS_Unit_Test_Case {
 			'disabled( \'yes\' !== (string) $enabled )',
 			$source,
 			'UI-COV-H: el botón de reset debe estar deshabilitado si el usuario nunca enroló 2FA.'
+		);
+	}
+
+	// ====================================================================
+	//  UI-COV-I (P2) — reporte SAT Art. 30-B en Fiscal México
+	// ====================================================================
+
+	public function test_fiscal_mx_view_wires_sat_report_ajax(): void {
+		$source = file_get_contents( self::FISCAL_MX_VIEW_PATH );
+		$this->assertNotFalse( $source );
+
+		$this->assertStringContainsString(
+			"'ltms_generate_sat_report'",
+			$source,
+			'UI-COV-I: el botón del reporte SAT debe llamar al handler AJAX existente — el submit clásico name=ltms_sat_report no tenía NINGÚN procesador PHP.'
+		);
+		$this->assertStringNotContainsString(
+			'name="ltms_sat_report"',
+			$source,
+			'UI-COV-I: el submit clásico muerto debe eliminarse (POST sin handler = botón roto).'
+		);
+		$this->assertStringContainsString(
+			"wp_create_nonce( 'ltms_admin_nonce' )",
+			$source,
+			'UI-COV-I: el fetch SAT debe llevar nonce ltms_admin_nonce (fail-closed del handler).'
+		);
+	}
+
+	// ====================================================================
+	//  UI-COV-J (P2) — MLM: reporte anual + alertas antipirámide
+	// ====================================================================
+
+	public function test_marketing_view_wires_mlm_report_and_pyramid_alerts(): void {
+		$source = file_get_contents( self::MARKETING_VIEW_PATH );
+		$this->assertNotFalse( $source );
+
+		$this->assertStringContainsString(
+			"'ltms_generate_mlm_report'",
+			$source,
+			'UI-COV-J: la sección MLM de Marketing debe exponer el reporte anual (handler sin caller).'
+		);
+		$this->assertStringContainsString(
+			"'ltms_view_pyramid_alerts'",
+			$source,
+			'UI-COV-J: las alertas antipirámide (lt_anti_pyramid_alerts) deben ser consultables desde la UI.'
+		);
+		$this->assertStringContainsString(
+			'ltms-mlm-report-btn',
+			$source,
+			'UI-COV-J: el botón de reporte debe existir en el DOM.'
+		);
+	}
+
+	// ====================================================================
+	//  UI-COV-K (P2) — reporte SOS (PLD) en el panel Fintech
+	// ====================================================================
+
+	public function test_fintech_panel_wires_sos_report(): void {
+		$source = file_get_contents( self::FINTECH_PATH );
+		$this->assertNotFalse( $source );
+
+		$this->assertStringContainsString(
+			"'ltms_generate_sos_report'",
+			$source,
+			'UI-COV-K: el panel Fintech debe exponer el botón del reporte SOS/PLD — el handler (nonce ltms_ft_nonce) no tenía UI.'
+		);
+		$this->assertGreaterThanOrEqual(
+			1,
+			substr_count( $source, "wp_create_nonce( 'ltms_ft_nonce' )" ),
+			'UI-COV-K: el botón del panel debe crear el nonce ltms_ft_nonce que el handler verifica fail-closed.'
+		);
+	}
+
+	// ====================================================================
+	//  UI-COV-L/M (P2) — reporte FONTUR + despublicar verify_rnt_manual
+	// ====================================================================
+
+	public function test_tourism_view_wires_fontur_report(): void {
+		$source = file_get_contents( self::TOURISM_VIEW_PATH );
+		$this->assertNotFalse( $source );
+
+		$this->assertStringContainsString(
+			"'ltms_generate_fontur_report'",
+			$source,
+			'UI-COV-L: la vista Turismo debe exponer el reporte FONTUR mensual (NT-6, handler sin caller).'
+		);
+	}
+
+	public function test_duplicate_verify_rnt_manual_is_unpublished(): void {
+		$source = file_get_contents( self::TOURISM_EXT_PATH );
+		$this->assertNotFalse( $source );
+
+		$this->assertStringNotContainsString(
+			'ltms_verify_rnt_manual',
+			$source,
+			'UI-COV-M: verify_rnt_manual duplicaba exactamente ltms_admin_verify_rnt (consumido por la vista Turismo) — código muerto prohibido por trazabilidad.'
+		);
+		$this->assertStringNotContainsString(
+			'function ajax_verify_rnt_manual',
+			$source,
+			'UI-COV-M: el método muerto debe eliminarse en el mismo commit que su registro.'
+		);
+	}
+
+	// ====================================================================
+	//  UI-COV-N (P3) — doc de rutas ARCO /arco/* → /privacy/*
+	// ====================================================================
+
+	public function test_privacy_section_documents_real_arco_routes(): void {
+		$source = file_get_contents( self::PRIVACY_SECTION_PATH );
+		$this->assertNotFalse( $source );
+
+		$this->assertStringNotContainsString(
+			'ltms/v1/arco/',
+			$source,
+			'UI-COV-N: la doc debe referenciar las rutas REALES (/privacy/*, registradas en LTMS_Compliance_Guardian) — /arco/* no existe.'
+		);
+		$this->assertStringContainsString(
+			'ltms/v1/privacy/access',
+			$source,
+			'UI-COV-N: debe documentar GET /privacy/access con el método HTTP real.'
+		);
+		$this->assertStringContainsString(
+			'DELETE /wp-json/ltms/v1/privacy/cancel',
+			$source,
+			'UI-COV-N: la cancelación ARCO es DELETE (método real de la ruta), no POST.'
 		);
 	}
 }
