@@ -55,6 +55,7 @@ final class UiCoverageAuditTest extends LTMS_Unit_Test_Case {
 	private const FINTECH_PATH         = __DIR__ . '/../../includes/business/class-ltms-fintech-compliance.php';
 	private const TOURISM_VIEW_PATH    = __DIR__ . '/../../includes/admin/views/html-admin-tourism-compliance.php';
 	private const TOURISM_EXT_PATH     = __DIR__ . '/../../includes/business/class-ltms-tourism-compliance-ext.php';
+	private const FISCAL_CO_VIEW_PATH  = __DIR__ . '/../../includes/admin/views/html-admin-fiscal-colombia.php';
 
 	// ====================================================================
 	//  UI-COV-A (P1) — panel de brechas + rotación de clave + capacitación
@@ -474,6 +475,53 @@ final class UiCoverageAuditTest extends LTMS_Unit_Test_Case {
 			'DELETE /wp-json/ltms/v1/privacy/cancel',
 			$source,
 			'UI-COV-N: la cancelación ARCO es DELETE (método real de la ruta), no POST.'
+		);
+	}
+
+	// ====================================================================
+	//  UI-COV-O (P2) — credenciales SAT/DIAN + certs retención en Fiscal CO
+	// ====================================================================
+
+	public function test_fiscal_co_view_wires_credentials_and_withholding_certs(): void {
+		$source = file_get_contents( self::FISCAL_CO_VIEW_PATH );
+		$this->assertNotFalse( $source );
+
+		foreach ( [ 'ltms_generate_fiscal_credentials', 'ltms_list_fiscal_credentials', 'ltms_revoke_fiscal_credentials', 'ltms_generate_withholding_cert', 'ltms_download_withholding_cert' ] as $action ) {
+			$this->assertStringContainsString(
+				$action,
+				$source,
+				"UI-COV-O: la vista Fiscal CO debe wirear {$action} — los handlers de acceso en línea SAT/DIAN (NF-3) y certs de retención existían sin NINGÚN caller."
+			);
+		}
+		$this->assertStringContainsString(
+			"wp_create_nonce( 'ltms_admin_nonce' )",
+			$source,
+			'UI-COV-O: los handlers exigen nonce ltms_admin_nonce fail-closed.'
+		);
+		$this->assertStringContainsString(
+			'password',
+			$source,
+			'UI-COV-O: la respuesta de generación de credencial expone la contraseña una sola vez — la UI debe mostrarla con aviso de copiado.'
+		);
+	}
+
+	// ====================================================================
+	//  UI-COV-P (P3) — ltms-pci-dss bajo el menú principal
+	// ====================================================================
+
+	public function test_pci_dss_panel_registered_under_ltms_dashboard(): void {
+		$source = file_get_contents( self::FINTECH_PATH );
+		$this->assertNotFalse( $source );
+
+		$this->assertDoesNotMatchRegularExpression(
+			"#add_submenu_page\(\s*'ltms',#",
+			$source,
+			"UI-COV-P: el panel PCI DSS no debe registrarse bajo el padre inexistente 'ltms' (menú standalone en wp-admin)."
+		);
+		$this->assertStringContainsString(
+			"add_submenu_page(\n            'ltms-dashboard',",
+			$source,
+			'UI-COV-P: el panel PCI DSS debe quedar bajo ltms-dashboard (mismo patrón UI-COV-A/D).'
 		);
 	}
 }

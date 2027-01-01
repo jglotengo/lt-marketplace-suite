@@ -878,10 +878,14 @@ class LTMS_Fintech_Compliance {
 
     /**
      * Registra panel admin PCI DSS.
+     *
+     * UI-COV-P FIX (UI-COVERAGE-AUDIT-001): el padre era 'ltms' — slug que no
+     * existe (menú principal = 'ltms-dashboard'), creaba menú standalone en
+     * wp-admin. Mismo patrón que UI-COV-A/D.
      */
     public static function register_pci_dss_panel(): void {
         add_submenu_page(
-            'ltms',
+            'ltms-dashboard',
             __( 'PCI DSS Compliance', 'ltms' ),
             __( 'PCI DSS', 'ltms' ),
             'manage_options',
