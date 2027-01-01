@@ -83,6 +83,77 @@ class LTMS_TOTP_2FA {
 
         // Página intermedia de verificación 2FA.
         add_action( 'login_form_ltms_2fa', [ __CLASS__, 'render_2fa_challenge_page' ] );
+
+        // UI-COV-H FIX (UI-COVERAGE-AUDIT-001): el reset administrativo de 2FA
+        // (P2-18, lost phone recovery) existía como handler AJAX sin NINGÚN
+        // botón en la UI. Sección en el perfil de usuario (admin editando a
+        // otro usuario) con estado + botón de reset.
+        add_action( 'edit_user_profile', [ __CLASS__, 'render_admin_2fa_section' ] );
+    }
+
+    /**
+     * UI-COV-H FIX: sección 2FA en el perfil de otro usuario (solo admins).
+     * Muestra el estado y expone el botón que consume
+     * wp_ajax_ltms_admin_reset_2fa (nonce ltms_admin_nonce).
+     */
+    public static function render_admin_2fa_section( \WP_User $profile_user ): void {
+        if ( ! current_user_can( 'manage_options' ) ) {
+            return;
+        }
+        $enabled  = get_user_meta( $profile_user->ID, '_ltms_2fa_enabled', true );
+        $enabled_at = get_user_meta( $profile_user->ID, '_ltms_2fa_enabled_at', true );
+        ?>
+        <h2><?php esc_html_e( 'Autenticación en dos pasos (2FA)', 'ltms' ); ?></h2>
+        <table class="form-table" role="presentation">
+            <tr>
+                <th scope="row"><?php esc_html_e( 'Estado', 'ltms' ); ?></th>
+                <td>
+                    <?php if ( 'yes' === (string) $enabled ) : ?>
+                        <span style="color:#16a34a;font-weight:600;">✔ <?php esc_html_e( 'Activo', 'ltms' ); ?></span>
+                        <?php if ( $enabled_at ) : ?>
+                            — <?php echo esc_html( sprintf( /* translators: %s: date */ __( 'desde %s', 'ltms' ), $enabled_at ) ); ?>
+                        <?php endif; ?>
+                    <?php else : ?>
+                        <span style="color:#6b7280;"><?php esc_html_e( 'Inactivo (el usuario no enroló 2FA).', 'ltms' ); ?></span>
+                    <?php endif; ?>
+                </td>
+            </tr>
+        </table>
+        <p>
+            <button type="button" id="ltms-admin-2fa-reset" class="button"
+                    data-user-id="<?php echo esc_attr( $profile_user->ID ); ?>"
+                    data-nonce="<?php echo esc_attr( wp_create_nonce( 'ltms_admin_nonce' ) ); ?>"
+                    <?php disabled( 'yes' !== (string) $enabled ); ?>>
+                <?php esc_html_e( 'Resetear 2FA (pérdida de teléfono)', 'ltms' ); ?>
+            </button>
+            <span id="ltms-admin-2fa-result" role="status" aria-live="polite" style="margin-left:8px;"></span>
+        </p>
+        <script>
+        ( function() {
+            var btn = document.getElementById( 'ltms-admin-2fa-reset' );
+            if ( ! btn ) { return; }
+            var result = document.getElementById( 'ltms-admin-2fa-result' );
+            btn.addEventListener( 'click', function() {
+                if ( ! window.confirm( '<?php echo esc_js( __( '¿Resetear el 2FA de este usuario? Podrá volver a enrolarse en su próximo ingreso.', 'ltms' ) ); ?>' ) ) { return; }
+                var body = new URLSearchParams();
+                body.append( 'action', 'ltms_admin_reset_2fa' );
+                body.append( 'nonce', btn.getAttribute( 'data-nonce' ) );
+                body.append( 'user_id', btn.getAttribute( 'data-user-id' ) );
+                btn.disabled = true;
+                fetch( '<?php echo esc_js( admin_url( 'admin-ajax.php' ) ); ?>', { method: 'POST', body: body, credentials: 'same-origin' } )
+                    .then( function( r ) { return r.json(); } )
+                    .then( function( r ) {
+                        result.textContent = r && r.success
+                            ? ( ( r.data && r.data.message ) || 'OK' )
+                            : ( ( r && r.data && r.data.message ) || 'Error' );
+                        if ( r && r.success ) { setTimeout( function() { window.location.reload(); }, 1500 ); }
+                        else { btn.disabled = false; }
+                    } )
+                    .catch( function() { btn.disabled = false; result.textContent = 'Error de red'; } );
+            } );
+        } )();
+        </script>
+        <?php
     }
 
     // ================================================================

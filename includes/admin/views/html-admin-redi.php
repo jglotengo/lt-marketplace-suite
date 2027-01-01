@@ -155,6 +155,13 @@ function ltms_redi_page_url( string $tab, int $p, string $s, string $st ): strin
         <a href="<?php echo esc_url( ltms_redi_page_url( $active_tab, 1, '', '' ) ); ?>" class="ltms-btn ltms-btn-outline ltms-btn-sm">&#x2715; <?php esc_html_e( 'Limpiar', 'ltms' ); ?></a>
         <?php endif; ?>
         <span style="font-size:12px;color:#888;margin-left:auto;"><?php printf( esc_html__( '%d registros', 'ltms' ), $total_rows ); ?></span>
+        <?php if ( 'commissions' === $active_tab ) : ?>
+        <?php // UI-COV-F FIX (UI-COVERAGE-AUDIT-001): export_redi_commissions existia sin UI. ?>
+        <button type="button" id="ltms-redi-export-commissions" class="ltms-btn ltms-btn-outline ltms-btn-sm"
+                data-nonce="<?php echo esc_attr( $nonce ); ?>">
+            &#x1F4E5; <?php esc_html_e( 'Exportar CSV', 'ltms' ); ?>
+        </button>
+        <?php endif; ?>
     </form>
 
     <?php
@@ -340,6 +347,34 @@ function ltms_redi_page_url( string $tab, int $p, string $s, string $st ): strin
         e.preventDefault();
         if ( ! window.confirm( '<?php echo esc_js( __( "Activar este acuerdo?", "ltms" ) ); ?>' ) ) return;
         ltmsRediAction( 'ltms_approve_redi_agreement', $( this ).data( 'id' ), $( this ).data( 'nonce' ), $( this ) );
+    } );
+
+    // UI-COV-F FIX: export de comisiones ReDi → handler ltms_export_redi_commissions
+    // (devuelve CSV en base64 dentro del JSON; se decodifica y descarga).
+    $( document ).on( 'click', '#ltms-redi-export-commissions', function( e ) {
+        e.preventDefault();
+        var $btn = $( this ).prop( 'disabled', true );
+        $.post( ajaxurl, {
+            action: 'ltms_export_redi_commissions',
+            nonce:  $btn.data( 'nonce' )
+        } ).done( function( res ) {
+            $btn.prop( 'disabled', false );
+            if ( res && res.success && res.data && res.data.csv ) {
+                var csv = decodeURIComponent( escape( window.atob( res.data.csv ) ) );
+                var blob = new Blob( [ csv ], { type: 'text/csv;charset=utf-8;' } );
+                var a = document.createElement( 'a' );
+                a.href = URL.createObjectURL( blob );
+                a.download = 'ltms-redi-commissions-' + new Date().toISOString().slice( 0, 10 ) + '.csv';
+                document.body.appendChild( a );
+                a.click();
+                a.remove();
+            } else {
+                window.alert( ( res && res.data && res.data.message ) || '<?php echo esc_js( __( "Error al exportar.", "ltms" ) ); ?>' );
+            }
+        } ).fail( function() {
+            $btn.prop( 'disabled', false );
+            window.alert( '<?php echo esc_js( __( "Error de conexion.", "ltms" ) ); ?>' );
+        } );
     } );
 }( jQuery ) );
 </script>

@@ -89,6 +89,19 @@ $nonce       = wp_create_nonce( 'ltms_retention_nonce' );
                 data-nonce="<?php echo esc_attr( $nonce ); ?>">
             <?php esc_html_e( 'Ejecutar política de retención ahora', 'ltms' ); ?>
         </button>
+        <?php // UI-COV-G FIX (UI-COVERAGE-AUDIT-001): sweep manual y refresh de estado existían como handlers AJAX sin UI. ?>
+        <button type="button"
+                id="ltms-retention-sweep-now"
+                class="button button-secondary"
+                data-nonce="<?php echo esc_attr( wp_create_nonce( 'ltms_admin_nonce' ) ); ?>">
+            <?php esc_html_e( 'Sweep manual KYC/B2', 'ltms' ); ?>
+        </button>
+        <button type="button"
+                id="ltms-retention-refresh-status"
+                class="button button-link"
+                data-nonce="<?php echo esc_attr( $nonce ); ?>">
+            <?php esc_html_e( 'Actualizar estado', 'ltms' ); ?>
+        </button>
         <span id="ltms-retention-status" style="margin-left:12px;font-style:italic;"></span>
     </p>
 
@@ -132,6 +145,48 @@ jQuery(function($){
                     $.each(resp.data.tables, function(k,v){ rows += (v.rows||0); });
                 }
                 $status.text('<?php echo esc_js( __( 'OK —', 'ltms' ) ); ?> ' + rows + ' <?php echo esc_js( __( 'filas procesadas.', 'ltms' ) ); ?>');
+            } else {
+                $status.text('<?php echo esc_js( __( 'Error.', 'ltms' ) ); ?>');
+            }
+        }).fail(function(){
+            $status.text('<?php echo esc_js( __( 'Error de red.', 'ltms' ) ); ?>');
+        }).always(function(){
+            $btn.prop('disabled', false);
+        });
+    });
+
+    // UI-COV-G FIX: sweep manual → ltms_retention_manual_sweep (nonce ltms_admin_nonce).
+    $('#ltms-retention-sweep-now').on('click', function(){
+        var $btn = $(this), $status = $('#ltms-retention-status');
+        if (!window.confirm('<?php echo esc_js( __( '¿Ejecutar el sweep manual de retención (KYC/B2)?', 'ltms' ) ); ?>')) return;
+        $btn.prop('disabled', true);
+        $status.text('<?php echo esc_js( __( 'Ejecutando...', 'ltms' ) ); ?>');
+        $.post(ajaxurl, {
+            action: 'ltms_retention_manual_sweep',
+            nonce: $btn.data('nonce')
+        }).done(function(resp){
+            if (resp && resp.success) {
+                $status.text('<?php echo esc_js( __( 'Sweep ejecutado.', 'ltms' ) ); ?>');
+            } else {
+                $status.text('<?php echo esc_js( __( 'Error.', 'ltms' ) ); ?>');
+            }
+        }).fail(function(){
+            $status.text('<?php echo esc_js( __( 'Error de red.', 'ltms' ) ); ?>');
+        }).always(function(){
+            $btn.prop('disabled', false);
+        });
+    });
+
+    // UI-COV-G FIX: refresh de estado → ltms_retention_status.
+    $('#ltms-retention-refresh-status').on('click', function(){
+        var $btn = $(this), $status = $('#ltms-retention-status');
+        $btn.prop('disabled', true);
+        $.post(ajaxurl, {
+            action: 'ltms_retention_status',
+            nonce: $btn.data('nonce')
+        }).done(function(resp){
+            if (resp && resp.success) {
+                $status.text('<?php echo esc_js( __( 'Última ejecución:', 'ltms' ) ); ?> ' + (resp.data.last_run ? (resp.data.last_run.run_at || '—') : '<?php echo esc_js( __( 'nunca', 'ltms' ) ); ?>'));
             } else {
                 $status.text('<?php echo esc_js( __( 'Error.', 'ltms' ) ); ?>');
             }

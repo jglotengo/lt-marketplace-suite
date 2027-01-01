@@ -46,6 +46,10 @@ final class UiCoverageAuditTest extends LTMS_Unit_Test_Case {
 	private const GUARDIAN_PATH        = __DIR__ . '/../../includes/business/class-ltms-compliance-guardian.php';
 	private const ADMIN_BOOKINGS_PATH  = __DIR__ . '/../../includes/admin/class-ltms-admin-bookings.php';
 	private const ADMIN_PATH           = __DIR__ . '/../../includes/admin/class-ltms-admin.php';
+	private const BOOKINGS_VIEW_PATH   = __DIR__ . '/../../includes/admin/views/html-admin-bookings.php';
+	private const REDI_VIEW_PATH       = __DIR__ . '/../../includes/admin/views/html-admin-redi.php';
+	private const PRIVACY_SECTION_PATH = __DIR__ . '/../../includes/admin/views/settings/section-privacy.php';
+	private const TOTP_PATH            = __DIR__ . '/../../includes/core/class-ltms-totp-2fa.php';
 
 	// ====================================================================
 	//  UI-COV-A (P1) — panel de brechas + rotación de clave + capacitación
@@ -237,6 +241,108 @@ final class UiCoverageAuditTest extends LTMS_Unit_Test_Case {
 			'function render_tourism',
 			$admin,
 			'UI-COV-D: el render callback muerto render_tourism() debe eliminarse.'
+		);
+	}
+
+	// ====================================================================
+	//  UI-COV-E (P2) — ciclo de vida de reservas en el admin bookings
+	// ====================================================================
+
+	public function test_bookings_view_wires_lifecycle_actions(): void {
+		$source = file_get_contents( self::BOOKINGS_VIEW_PATH );
+		$this->assertNotFalse( $source );
+
+		foreach ( [ 'ltms_booking_confirm', 'ltms_booking_check_in', 'ltms_booking_check_out', 'ltms_booking_complete' ] as $action ) {
+			$this->assertStringContainsString(
+				$action,
+				$source,
+				"UI-COV-E: la vista de reservas debe exponer el botón para {$action} — los handlers existían sin NINGÚN caller y el admin solo podía cancelar."
+			);
+		}
+		$this->assertStringContainsString(
+			"wp_create_nonce( 'ltms_dashboard_nonce' )",
+			$source,
+			'UI-COV-E: los handlers del ciclo de vida exigen nonce ltms_dashboard_nonce (fail-closed).'
+		);
+		$this->assertStringContainsString(
+			"data-action",
+			$source,
+			'UI-COV-E: los botones deben llevar el nombre del action en data-action para el dispatcher JS.'
+		);
+	}
+
+	// ====================================================================
+	//  UI-COV-F (P2) — export de comisiones ReDi
+	// ====================================================================
+
+	public function test_redi_view_wires_commissions_export(): void {
+		$source = file_get_contents( self::REDI_VIEW_PATH );
+		$this->assertNotFalse( $source );
+
+		$this->assertStringContainsString(
+			"'ltms_export_redi_commissions'",
+			$source,
+			'UI-COV-F: la pestaña comisiones ReDi debe exponer el botón que llama al handler existente (CSV base64 → descarga).'
+		);
+		$this->assertStringContainsString(
+			'ltms-redi-export-commissions',
+			$source,
+			'UI-COV-F: el botón de export debe existir en el DOM de la vista.'
+		);
+	}
+
+	// ====================================================================
+	//  UI-COV-G (P3) — retención: sweep manual + refresh de estado
+	// ====================================================================
+
+	public function test_privacy_section_wires_manual_sweep_and_status(): void {
+		$source = file_get_contents( self::PRIVACY_SECTION_PATH );
+		$this->assertNotFalse( $source );
+
+		$this->assertStringContainsString(
+			"'ltms_retention_manual_sweep'",
+			$source,
+			'UI-COV-G: el sweep manual (ltms_retention_manual_sweep) debe tener botón en la sección de privacidad — era handler AJAX sin caller.'
+		);
+		$this->assertStringContainsString(
+			"'ltms_retention_status'",
+			$source,
+			'UI-COV-G: el reporte de estado (ltms_retention_status) debe ser consultable desde la UI.'
+		);
+		$this->assertStringContainsString(
+			"wp_create_nonce( 'ltms_admin_nonce' )",
+			$source,
+			'UI-COV-G: el sweep exige nonce ltms_admin_nonce (distinto del ltms_retention_nonce de la política).'
+		);
+	}
+
+	// ====================================================================
+	//  UI-COV-H (P3) — 2FA admin reset en el perfil de usuario
+	// ====================================================================
+
+	public function test_totp_profile_section_wires_admin_reset(): void {
+		$source = file_get_contents( self::TOTP_PATH );
+		$this->assertNotFalse( $source );
+
+		$this->assertStringContainsString(
+			"add_action( 'edit_user_profile', [ __CLASS__, 'render_admin_2fa_section' ] )",
+			$source,
+			'UI-COV-H: el reset administrativo de 2FA debe tener sección en el perfil del usuario (admin editando a otro).'
+		);
+		$this->assertMatchesRegularExpression(
+			"#function render_admin_2fa_section\( \\\\WP_User \\\$profile_user \): void \{[\s\S]*current_user_can\( 'manage_options' \)#",
+			$source,
+			'UI-COV-H: la sección debe renderizar solo para manage_options (guard servidor, no solo botón deshabilitado).'
+		);
+		$this->assertStringContainsString(
+			"'ltms_admin_reset_2fa'",
+			$source,
+			'UI-COV-H: el botón debe llamar al handler existente wp_ajax_ltms_admin_reset_2fa (P2-18, lost phone recovery).'
+		);
+		$this->assertStringContainsString(
+			'disabled( \'yes\' !== (string) $enabled )',
+			$source,
+			'UI-COV-H: el botón de reset debe estar deshabilitado si el usuario nunca enroló 2FA.'
 		);
 	}
 }

@@ -175,14 +175,36 @@ $active_filters = $current_status || $df || $dt;
                         </span>
                     </td>
                     <td>
+                        <?php
+                        // UI-COV-E FIX (UI-COVERAGE-AUDIT-001): el ciclo de vida de
+                        // la reserva (confirmar → check-in → check-out → completar)
+                        // tenía handlers AJAX (ltms_booking_*) sin NINGÚN botón en
+                        // la UI — el admin solo podía cancelar. Cada estado ofrece
+                        // su siguiente acción vía los handlers existentes.
+                        $next_actions = [
+                            'pending'     => [ 'ltms_booking_confirm',   __( 'Confirmar', 'ltms' ) ],
+                            'confirmed'   => [ 'ltms_booking_check_in',  __( 'Check-in', 'ltms' ) ],
+                            'checked_in'  => [ 'ltms_booking_check_out', __( 'Check-out', 'ltms' ) ],
+                            'checked_out' => [ 'ltms_booking_complete',  __( 'Completar', 'ltms' ) ],
+                        ];
+                        if ( isset( $next_actions[ $st_key ] ) ) :
+                            ?>
+                            <button class="ltms-btn ltms-btn-primary ltms-btn-sm ltms-booking-action"
+                                    data-action="<?php echo esc_attr( $next_actions[ $st_key ][0] ); ?>"
+                                    data-id="<?php echo esc_attr( $b['id'] ); ?>"
+                                    data-label="<?php echo esc_attr( $next_actions[ $st_key ][1] ); ?>">
+                                &#x2714; <?php echo esc_html( $next_actions[ $st_key ][1] ); ?>
+                            </button>
+                            <br>
+                        <?php endif; ?>
                         <?php if ( ! in_array( $st_key, [ 'cancelled', 'checked_out', 'completed' ], true ) ) : ?>
                         <button class="ltms-btn ltms-btn-danger ltms-btn-sm ltms-cancel-booking"
                                 data-id="<?php echo esc_attr( $b['id'] ); ?>"
                                 data-nonce="<?php echo esc_attr( wp_create_nonce( 'ltms_admin_booking' ) ); ?>">
                             &#x274C; <?php esc_html_e( 'Cancelar', 'ltms' ); ?>
                         </button>
-                        <?php else : ?>
-                        <span style="color:#ccc;">—</span>
+                        <?php elseif ( ! isset( $next_actions[ $st_key ] ) ) : ?>
+                        <span style="color:#ccc;">-</span>
                         <?php endif; ?>
                     </td>
                 </tr>
@@ -207,6 +229,33 @@ jQuery( function( $ ) {
             nonce:          $btn.data( 'nonce' )
         }, function( r ) {
             r.success ? location.reload() : console.warn( r.data );
+        } );
+    } );
+
+    // UI-COV-E FIX: acciones de ciclo de vida → handlers ltms_booking_* existentes
+    // (nonce ltms_dashboard_nonce, ownership+payment checks ya en el backend).
+    var ltmsBookingActionNonce = '<?php echo esc_js( wp_create_nonce( 'ltms_dashboard_nonce' ) ); ?>';
+    $( '.ltms-booking-action' ).on( 'click', function() {
+        var $btn = $( this ).prop( 'disabled', true );
+        var label = $btn.data( 'label' ) || 'la acción';
+        if ( ! window.confirm( '<?php echo esc_js( __( '¿Confirmas', 'ltms' ) ); ?>' + ' "' + label + '"?' ) ) {
+            $btn.prop( 'disabled', false );
+            return;
+        }
+        $.post( ajaxurl, {
+            action:     $btn.data( 'action' ),
+            booking_id: $btn.data( 'id' ),
+            nonce:      ltmsBookingActionNonce
+        }, function( r ) {
+            if ( r && r.success ) {
+                location.reload();
+            } else {
+                window.alert( ( r && r.data && r.data.message ) || '<?php echo esc_js( __( 'Error al ejecutar la acción.', 'ltms' ) ); ?>' );
+                $btn.prop( 'disabled', false );
+            }
+        } ).fail( function() {
+            window.alert( '<?php echo esc_js( __( 'Error de conexión.', 'ltms' ) ); ?>' );
+            $btn.prop( 'disabled', false );
         } );
     } );
 } );
