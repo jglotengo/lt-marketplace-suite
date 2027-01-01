@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2027-01-01 (UI-COVERAGE-002: fixes P1/P2 de cobertura backend↔UI)
+
+### Fixed — ciclo UI-COVERAGE-002 (sobre la auditoría UI-COVERAGE-AUDIT-001)
+
+- **UI-COV-A (P1):** el panel "Brechas de Datos" (HD-10) renderizaba `#ltms-breach-form` sin NINGÚN wiring al handler `wp_ajax_ltms_register_breach` — el form hacía submit GET sin handler y el registro de brechas (GDPR art. 33 / Ley 1581 art. 22 / LFPDPPP art. 20, plazo 72h) no era operable desde wp-admin. Fix: JS inline que publica los campos `description/severity/affected_count/data_types` al handler con nonce, muestra deadline y recarga. Además el panel "Protección de Datos" ahora expone el botón de rotación de clave (`ltms_rotate_encryption_key`, HD-9) y el de capacitación anual (`ltms_mark_training_complete`, HD-11) — ambos eran admin tools sin trigger. Ambos submenús movidos del padre inexistente `'ltms'` a `ltms-dashboard` (devenían menús standalone en wp-admin).
+- **UI-COV-B (P1):** `ajax_respond_pqr()` existía sin NINGÚN caller — las PQRs radicadas vía REST `/pqr` (AC-2) no se podían responder ni cerrar desde wp-admin (Ley 1480/2011 art. 53). Fix: nuevo panel admin `ltms-pqr` (bajo ltms-dashboard, manage_options) con listado de PQRs abiertas ordenado por SLA (vencidas resaltadas), link al pedido, y formulario de respuesta que consume el handler existente (dispara `ltms_pqr_closed` → reporte PPC SIC AC-3).
+- **UI-COV-C (P1):** los endpoints REST ARCO `/privacy/export` y `/personal-data-access-log` no tenían punto de entrada UI — el titular no podía ejercer portabilidad (Ley 1581 art. 8 lit. h) ni consultar su bitácora. Fix: nueva sección "Mis datos personales" en Mi Cuenta (`woocommerce_edit_account_form`) con botones fetch + `X-WP-Nonce` (la auth cookie de REST exige nonce; un `<a href>` directo responde 403 `rest_cookie_invalid_nonce`) y canal DPO para cancelación/oposición (la eliminación self-service queda como decisión de negocio pendiente — choca con retención fiscal).
+- **UI-COV-D (P2):** dedup del menú de bookings — `LTMS_Admin_Bookings` registraba Reservas/Calendario/Turismo bajo el padre inexistente `'lt-marketplace-suite'` (menú standalone "Reservas" aparte) con slugs `ltms-bookings`/`ltms-tourism-compliance` duplicados vs el registry de `LTMS_Admin`. Fix: `LTMS_Admin_Bookings` es dueño de las 3 páginas bajo `ltms-dashboard` (capability `manage_options`); el registry de `LTMS_Admin` ya no duplica los slugs ni conserva los render callbacks muertos `render_bookings()`/`render_tourism()`.
+- Tests: +7 (`UiCoverageAuditTest`, source-based — wiring brechas/rotación/capacitación, padres de menú, panel PQR completo, sección ARCO con nonce REST, dedup de registry). Suite completa local: **6,278 tests / 15,671 assertions / 3 skipped — OK** (delta +7 tests / +34 assertions sobre baseline 6,271 / 15,637).
+
 ## [Unreleased] — 2027-01-01 (UBR-004: webhook refund_request de Uber Direct inalcanzable)
 
 ### Fixed — verificación read-only de pendientes en producción

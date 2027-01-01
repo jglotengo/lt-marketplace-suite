@@ -520,10 +520,14 @@ class LTMS_Data_Protection_Compliance {
 
     /**
      * Página admin "Protección de Datos".
+     *
+     * UI-COV-A FIX (UI-COVERAGE-AUDIT-001): el padre era 'ltms' — slug que no
+     * existe (el menú principal es 'ltms-dashboard'), así que esta página se
+     * registraba como menú standalone en wp-admin. Consolidada bajo el menú LT.
      */
     public static function register_data_protection_panel(): void {
         add_submenu_page(
-            'ltms',
+            'ltms-dashboard',
             __( 'Protección de Datos', 'ltms' ),
             __( 'Protección Datos', 'ltms' ),
             'manage_options',
@@ -533,11 +537,22 @@ class LTMS_Data_Protection_Compliance {
     }
 
     public static function render_data_protection_panel(): void {
+        global $wpdb;
         $sic_reg = LTMS_Core_Config::get( 'ltms_sic_registration_number', '' );
         $sic_exp = LTMS_Core_Config::get( 'ltms_sic_registration_expires', '' );
         $dpo_name = LTMS_Core_Config::get( 'ltms_dpo_name', '' );
         $dpo_email = LTMS_Core_Config::get( 'ltms_dpo_email', '' );
         $dpo_phone = LTMS_Core_Config::get( 'ltms_dpo_phone', '' );
+        $key_version   = (string) get_option( 'ltms_encryption_key_version', 'v1' );
+        $last_rotation = (int) get_option( 'ltms_last_key_rotation', 0 );
+        $training_table = $wpdb->prefix . 'lt_data_protection_training';
+        $training_table_exists = (string) $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $training_table ) );
+        $last_training = $training_table_exists
+            ? $wpdb->get_var( $wpdb->prepare(
+                "SELECT MAX(completed_at) FROM `{$training_table}` WHERE user_id = %d AND module = 'data_protection'",
+                get_current_user_id()
+            ) )
+            : null;
         ?>
         <div class="wrap">
             <h1>🔐 <?php esc_html_e( 'Protección de Datos y Seguridad Información', 'ltms' ); ?></h1>
@@ -554,7 +569,73 @@ class LTMS_Data_Protection_Compliance {
             </table>
             <h2><?php esc_html_e( 'Content-Security-Policy', 'ltms' ); ?></h2>
             <p><?php esc_html_e( 'CSP activo (HD-1). Verificar con developer tools → Network → Headers.', 'ltms' ); ?></p>
+
+            <h2><?php esc_html_e( 'Rotación de clave de cifrado (HD-9)', 'ltms' ); ?></h2>
+            <table class="form-table">
+                <tr><th>Versión actual</th><td><?php echo esc_html( $key_version ); ?></td></tr>
+                <tr><th>Última rotación</th><td><?php echo $last_rotation ? esc_html( wp_date( 'Y-m-d H:i', $last_rotation ) ) : '—'; ?></td></tr>
+            </table>
+            <p>
+                <button type="button" id="ltms-rotate-key-btn" class="button">
+                    <?php esc_html_e( 'Rotar clave ahora', 'ltms' ); ?>
+                </button>
+                <span id="ltms-rotate-key-result" role="status" aria-live="polite"></span>
+            </p>
+
+            <h2><?php esc_html_e( 'Capacitación anual en protección de datos (HD-11)', 'ltms' ); ?></h2>
+            <p>
+                <?php
+                echo $last_training
+                    ? sprintf( /* translators: %s: date */ esc_html__( 'Última capacitación completada: %s', 'ltms' ), '<strong>' . esc_html( $last_training ) . '</strong>' )
+                    : esc_html__( 'Sin registro de capacitación completada para tu usuario.', 'ltms' );
+                ?>
+            </p>
+            <p>
+                <button type="button" id="ltms-training-complete-btn" class="button">
+                    <?php esc_html_e( 'Marcar capacitación como completada', 'ltms' ); ?>
+                </button>
+                <span id="ltms-training-result" role="status" aria-live="polite"></span>
+            </p>
         </div>
+        <script>
+        ( function() {
+            var ajaxUrl = '<?php echo esc_js( admin_url( 'admin-ajax.php' ) ); ?>';
+            var nonce   = '<?php echo esc_js( wp_create_nonce( 'ltms_admin_nonce' ) ); ?>';
+
+            function postAction( action, extra, resultEl, btn, okMsg ) {
+                var body = new URLSearchParams();
+                body.append( 'action', action );
+                body.append( 'nonce', nonce );
+                Object.keys( extra || {} ).forEach( function( k ) { body.append( k, extra[ k ] ); } );
+                btn.disabled = true;
+                fetch( ajaxUrl, { method: 'POST', body: body, credentials: 'same-origin' } )
+                    .then( function( r ) { return r.json(); } )
+                    .then( function( r ) {
+                        btn.disabled = false;
+                        resultEl.textContent = r && r.success ? okMsg : ( ( r && r.data && r.data.message ) || 'Error' );
+                        if ( r && r.success ) { setTimeout( function() { window.location.reload(); }, 1800 ); }
+                    } )
+                    .catch( function() { btn.disabled = false; resultEl.textContent = 'Error de red'; } );
+            }
+
+            var rotateBtn = document.getElementById( 'ltms-rotate-key-btn' );
+            if ( rotateBtn ) {
+                rotateBtn.addEventListener( 'click', function() {
+                    if ( ! window.confirm( '<?php echo esc_js( __( '¿Confirmas la rotación de la clave de cifrado?', 'ltms' ) ); ?>' ) ) { return; }
+                    postAction( 'ltms_rotate_encryption_key', {}, document.getElementById( 'ltms-rotate-key-result' ), rotateBtn,
+                        '<?php echo esc_js( __( 'Rotación de clave registrada.', 'ltms' ) ); ?>' );
+                } );
+            }
+
+            var trainingBtn = document.getElementById( 'ltms-training-complete-btn' );
+            if ( trainingBtn ) {
+                trainingBtn.addEventListener( 'click', function() {
+                    postAction( 'ltms_mark_training_complete', { score: '' }, document.getElementById( 'ltms-training-result' ), trainingBtn,
+                        '<?php echo esc_js( __( 'Capacitación registrada.', 'ltms' ) ); ?>' );
+                } );
+            }
+        } )();
+        </script>
         <?php
     }
 
@@ -780,10 +861,13 @@ class LTMS_Data_Protection_Compliance {
 
     /**
      * Página admin "Brechas de Seguridad".
+     *
+     * UI-COV-A FIX (UI-COVERAGE-AUDIT-001): padre 'ltms' (inexistente) →
+     * 'ltms-dashboard'; el panel quedó como menú standalone en wp-admin.
      */
     public static function register_breach_panel(): void {
         add_submenu_page(
-            'ltms',
+            'ltms-dashboard',
             __( 'Brechas de Datos', 'ltms' ),
             __( 'Brechas Datos', 'ltms' ),
             'manage_options',
@@ -810,6 +894,48 @@ class LTMS_Data_Protection_Compliance {
                 <p><label><?php esc_html_e( 'Datos comprometidos:', 'ltms' ); ?> <input type="text" name="data_types" placeholder="email, phone, document_number"></label></p>
                 <button type="submit" class="button button-primary"><?php esc_html_e( 'Registrar brecha', 'ltms' ); ?></button>
             </form>
+            <div id="ltms-breach-result" role="status" aria-live="polite" style="margin-top:8px;"></div>
+            <script>
+            ( function() {
+                var form = document.getElementById( 'ltms-breach-form' );
+                if ( ! form ) { return; }
+                var result = document.getElementById( 'ltms-breach-result' );
+                var ajaxUrl = '<?php echo esc_js( admin_url( 'admin-ajax.php' ) ); ?>';
+                var nonce   = '<?php echo esc_js( wp_create_nonce( 'ltms_admin_nonce' ) ); ?>';
+
+                form.addEventListener( 'submit', function( e ) {
+                    e.preventDefault();
+                    var fd     = new FormData( form );
+                    var body   = new URLSearchParams();
+                    body.append( 'action', 'ltms_register_breach' );
+                    body.append( 'nonce', nonce );
+                    [ 'description', 'severity', 'affected_count', 'data_types' ].forEach( function( k ) {
+                        body.append( k, fd.get( k ) || '' );
+                    } );
+                    var btn = form.querySelector( 'button[type=submit]' );
+                    btn.disabled = true;
+                    fetch( ajaxUrl, { method: 'POST', body: body, credentials: 'same-origin' } )
+                        .then( function( r ) { return r.json(); } )
+                        .then( function( r ) {
+                            btn.disabled = false;
+                            if ( r && r.success ) {
+                                result.innerHTML = '<div class="notice notice-success inline"><p>' +
+                                    '<?php echo esc_js( __( 'Brecha #', 'ltms' ) ); ?>' + r.data.breach_id +
+                                    ' — <?php echo esc_js( __( 'notificar a la autoridad antes de:', 'ltms' ) ); ?> ' +
+                                    r.data.deadline + '</p></div>';
+                                setTimeout( function() { window.location.reload(); }, 2500 );
+                            } else {
+                                result.innerHTML = '<div class="notice notice-error inline"><p>' +
+                                    ( ( r && r.data && r.data.message ) || 'Error' ) + '</p></div>';
+                            }
+                        } )
+                        .catch( function() {
+                            btn.disabled = false;
+                            result.innerHTML = '<div class="notice notice-error inline"><p>Error de red</p></div>';
+                        } );
+                } );
+            } )();
+            </script>
             <h2><?php esc_html_e( 'Brechas registradas', 'ltms' ); ?></h2>
             <table class="wp-list-table widefat">
                 <thead><tr><th>ID</th><th>Fecha</th><th>Severidad</th><th>Afectados</th><th>Notificada</th></tr></thead>

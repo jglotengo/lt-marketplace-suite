@@ -33,9 +33,16 @@ class LTMS_Admin_Bookings {
     }
 
     public static function add_menu_pages(): void {
-        add_submenu_page( 'lt-marketplace-suite', __( 'Reservas', 'ltms' ),            __( 'Reservas', 'ltms' ),        'manage_options', 'ltms-bookings',            [ self::class, 'render_bookings_list' ] );
-        add_submenu_page( 'lt-marketplace-suite', __( 'Calendario', 'ltms' ),          __( 'Calendario', 'ltms' ),       'manage_options', 'ltms-booking-calendar',    [ self::class, 'render_booking_calendar' ] );
-        add_submenu_page( 'lt-marketplace-suite', __( 'Compliance Turístico', 'ltms' ), __( 'Turismo / RNT', 'ltms' ),   'manage_options', 'ltms-tourism-compliance',   [ self::class, 'render_compliance_panel' ] );
+        // UI-COV-D FIX (UI-COVERAGE-AUDIT-001): el padre era
+        // 'lt-marketplace-suite' — slug que NO es el menú principal del plugin
+        // (el real es 'ltms-dashboard'). WP creaba un menú standalone "Reservas"
+        // separado en wp-admin y, además, los slugs ltms-bookings y
+        // ltms-tourism-compliance quedaban duplicados con los que registra
+        // LTMS_Admin::register_menus() bajo ltms-dashboard (esas entradas se
+        // retiraron del registry — esta clase es la dueña de las 3 páginas).
+        add_submenu_page( 'ltms-dashboard', __( 'Reservas', 'ltms' ),            __( 'Reservas', 'ltms' ),        'manage_options', 'ltms-bookings',            [ self::class, 'render_bookings_list' ] );
+        add_submenu_page( 'ltms-dashboard', __( 'Calendario', 'ltms' ),          __( 'Calendario', 'ltms' ),       'manage_options', 'ltms-booking-calendar',    [ self::class, 'render_booking_calendar' ] );
+        add_submenu_page( 'ltms-dashboard', __( 'Compliance Turístico', 'ltms' ), __( 'Turismo / RNT', 'ltms' ),   'manage_options', 'ltms-tourism-compliance',   [ self::class, 'render_compliance_panel' ] );
     }
 
     public static function render_bookings_list(): void {

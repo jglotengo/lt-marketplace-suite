@@ -232,22 +232,11 @@ final class LTMS_Admin {
                 'callback'   => [ $this, 'render_pages' ],
             ],
             // v1.7.0 Booking & Tourism submenus
-            [
-                'parent'     => 'ltms-dashboard',
-                'page_title' => __( 'Alojamiento / Reservas', 'ltms' ),
-                'menu_title' => __( 'Reservas', 'ltms' ),
-                'capability' => 'ltms_manage_platform_settings',
-                'slug'       => 'ltms-bookings',
-                'callback'   => [ $this, 'render_bookings' ],
-            ],
-            [
-                'parent'     => 'ltms-dashboard',
-                'page_title' => __( 'Compliance Turismo', 'ltms' ),
-                'menu_title' => __( 'Turismo', 'ltms' ),
-                'capability' => 'ltms_manage_platform_settings',
-                'slug'       => 'ltms-tourism',
-                'callback'   => [ $this, 'render_tourism' ],
-            ],
+            // UI-COV-D FIX (UI-COVERAGE-AUDIT-001): las entradas ltms-bookings y
+            // ltms-tourism se RETIRARON de este registry — LTMS_Admin_Bookings
+            // registra los mismos slugs bajo ltms-dashboard (con la query de
+            // listado preparada y capability manage_options). Duplicarlas aquí
+            // generaba dos entradas de menú con el mismo slug.
             // v2.9.2 — Ave-Hub
             [
                 'parent'     => 'ltms-dashboard',
@@ -533,14 +522,6 @@ final class LTMS_Admin {
 
     public function render_pages(): void {
         $this->render_view( 'html-admin-pages' );
-    }
-
-    public function render_bookings(): void {
-        $this->render_view( 'html-admin-bookings' );
-    }
-
-    public function render_tourism(): void {
-        $this->render_view( 'html-admin-tourism-compliance' );
     }
 
     // v2.9.2 — Ave-Hub

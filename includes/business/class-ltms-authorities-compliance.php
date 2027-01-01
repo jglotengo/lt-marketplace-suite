@@ -206,6 +206,10 @@ class LTMS_Authorities_Compliance {
         // AC-2: Sistema PQR formal.
         add_action( 'rest_api_init', [ __CLASS__, 'register_pqr_endpoint' ] );
         add_action( 'ltms_daily_cron', [ __CLASS__, 'enforce_pqr_sla' ] );
+        // UI-COV-B FIX (UI-COVERAGE-AUDIT-001): panel admin para listar y
+        // responder PQRs — ajax_respond_pqr() existía sin NINGÚN caller en la
+        // UI, así que las PQRs radicadas no podían cerrarse desde wp-admin.
+        add_action( 'admin_menu', [ __CLASS__, 'register_pqr_admin_page' ] );
 
         // AC-3: Reporte PPC SIC.
         add_action( 'ltms_pqr_closed', [ __CLASS__, 'report_to_ppc_sic' ], 10, 2 );
@@ -274,6 +278,149 @@ class LTMS_Authorities_Compliance {
             'message' => __( 'PQR respondida y cerrada.', 'ltms' ),
             'pqr_id'  => $pqr_id,
         ] );
+    }
+
+    /**
+     * UI-COV-B FIX (UI-COVERAGE-AUDIT-001): panel admin "PQRs / PQRS".
+     *
+     * La intake REST /pqr (AC-2) y el handler ajax_respond_pqr existían, pero
+     * no había NINGUNA pantalla que listara las PQRs ni las respondiera — el
+     * ciclo PQR era inoperable desde wp-admin (Ley 1480/2011 art. 53).
+     */
+    public static function register_pqr_admin_page(): void {
+        add_submenu_page(
+            'ltms-dashboard',
+            __( 'PQRs / PQRS', 'ltms' ),
+            __( 'PQRs / PQRS', 'ltms' ),
+            'manage_options',
+            'ltms-pqr',
+            [ __CLASS__, 'render_pqr_admin_page' ]
+        );
+    }
+
+    /**
+     * Lista PQRs abiertas (open/in_progress/awaiting_response/escalated_sic)
+     * ordenadas por SLA y permite responder/cerrar cada una vía
+     * ajax_respond_pqr().
+     */
+    public static function render_pqr_admin_page(): void {
+        global $wpdb;
+        $table = $wpdb->prefix . 'lt_pqr_requests';
+        $table_exists = (string) $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) );
+        $pqrs = [];
+        if ( $table_exists ) {
+            $pqrs = $wpdb->get_results(
+                "SELECT id, radicated_number, user_id, order_id, type, subject, description, status, sla_deadline, created_at
+                 FROM `{$table}`
+                 WHERE status IN ( 'open', 'in_progress', 'awaiting_response', 'escalated_sic' )
+                 ORDER BY sla_deadline ASC
+                 LIMIT 100",
+                ARRAY_A
+            ) ?: [];
+        }
+        $now_ts = current_time( 'timestamp' );
+        ?>
+        <div class="wrap">
+            <h1><?php esc_html_e( 'PQRs / PQRS — Ley 1480/2011 art. 53', 'ltms' ); ?></h1>
+            <p><?php esc_html_e( 'Solicitudes abiertas ordenadas por vencimiento de SLA. Responder cierra la PQR y dispara el reporte PPC SIC (AC-3).', 'ltms' ); ?></p>
+
+            <table class="wp-list-table widefat striped">
+                <thead>
+                    <tr>
+                        <th><?php esc_html_e( 'Radicado', 'ltms' ); ?></th>
+                        <th><?php esc_html_e( 'Tipo', 'ltms' ); ?></th>
+                        <th><?php esc_html_e( 'Asunto', 'ltms' ); ?></th>
+                        <th><?php esc_html_e( 'Cliente', 'ltms' ); ?></th>
+                        <th><?php esc_html_e( 'SLA', 'ltms' ); ?></th>
+                        <th><?php esc_html_e( 'Estado', 'ltms' ); ?></th>
+                        <th><?php esc_html_e( 'Responder', 'ltms' ); ?></th>
+                    </tr>
+                </thead>
+                <tbody>
+                <?php if ( empty( $pqrs ) ) : ?>
+                    <tr><td colspan="7"><?php esc_html_e( 'Sin PQRs abiertas.', 'ltms' ); ?></td></tr>
+                <?php else : foreach ( $pqrs as $p ) :
+                    $sla_ts   = strtotime( $p['sla_deadline'] );
+                    $overdue  = $sla_ts < $now_ts;
+                    $user     = get_userdata( (int) $p['user_id'] );
+                    ?>
+                    <tr <?php echo $overdue ? 'style="background:#fef2f2;"' : ''; ?>>
+                        <td><strong>#<?php echo esc_html( $p['radicated_number'] ); ?></strong></td>
+                        <td><?php echo esc_html( $p['type'] ); ?></td>
+                        <td style="max-width:260px;">
+                            <?php echo esc_html( $p['subject'] ); ?><br>
+                            <span style="color:#646970;font-size:12px;"><?php echo esc_html( wp_trim_words( $p['description'], 18 ) ); ?></span>
+                        </td>
+                        <td>
+                            <?php echo $user ? esc_html( $user->user_email ) : esc_html( '#' . $p['user_id'] ); ?>
+                            <?php if ( (int) $p['order_id'] > 0 ) : ?>
+                                <br><a href="<?php echo esc_url( admin_url( 'post.php?post=' . (int) $p['order_id'] . '&action=edit' ) ); ?>">
+                                    <?php echo esc_html( sprintf( /* translators: %d: order id */ __( 'Pedido #%d', 'ltms' ), (int) $p['order_id'] ) ); ?>
+                                </a>
+                            <?php endif; ?>
+                        </td>
+                        <td <?php echo $overdue ? 'style="color:#dc2626;font-weight:600;"' : ''; ?>>
+                            <?php echo esc_html( wp_date( 'Y-m-d', $sla_ts ) . ( $overdue ? ' (VENCIDA)' : '' ) ); ?>
+                        </td>
+                        <td><strong><?php echo esc_html( $p['status'] ); ?></strong></td>
+                        <td>
+                            <details>
+                                <summary class="button button-small"><?php esc_html_e( 'Responder', 'ltms' ); ?></summary>
+                                <div style="margin-top:8px;background:#f9fafb;padding:8px;border:1px solid #e5e7eb;border-radius:4px;">
+                                    <textarea name="ltms-pqr-response-<?php echo esc_attr( $p['id'] ); ?>" rows="3" style="width:100%;" placeholder="<?php esc_attr_e( 'Respuesta formal al titular…', 'ltms' ); ?>"></textarea>
+                                    <button type="button" class="button button-primary button-small ltms-pqr-respond-btn" data-pqr-id="<?php echo esc_attr( $p['id'] ); ?>">
+                                        <?php esc_html_e( 'Enviar y cerrar', 'ltms' ); ?>
+                                    </button>
+                                    <span class="ltms-pqr-result" role="status" aria-live="polite"></span>
+                                </div>
+                            </details>
+                        </td>
+                    </tr>
+                <?php endforeach; endif; ?>
+                </tbody>
+            </table>
+        </div>
+        <script>
+        ( function() {
+            var ajaxUrl = '<?php echo esc_js( admin_url( 'admin-ajax.php' ) ); ?>';
+            var nonce   = '<?php echo esc_js( wp_create_nonce( 'ltms_admin_nonce' ) ); ?>';
+
+            document.querySelectorAll( '.ltms-pqr-respond-btn' ).forEach( function( btn ) {
+                btn.addEventListener( 'click', function() {
+                    var pqrId  = btn.getAttribute( 'data-pqr-id' );
+                    var ta     = document.querySelector( 'textarea[name="ltms-pqr-response-' + pqrId + '"]' );
+                    var result = btn.parentNode.querySelector( '.ltms-pqr-result' );
+                    var text   = ta ? ta.value.trim() : '';
+                    if ( ! text ) {
+                        result.textContent = '<?php echo esc_js( __( 'Escribe la respuesta antes de enviar.', 'ltms' ) ); ?>';
+                        return;
+                    }
+                    var body = new URLSearchParams();
+                    body.append( 'action', 'ltms_respond_pqr' );
+                    body.append( 'nonce', nonce );
+                    body.append( 'pqr_id', pqrId );
+                    body.append( 'response', text );
+                    btn.disabled = true;
+                    fetch( ajaxUrl, { method: 'POST', body: body, credentials: 'same-origin' } )
+                        .then( function( r ) { return r.json(); } )
+                        .then( function( r ) {
+                            if ( r && r.success ) {
+                                result.textContent = '<?php echo esc_js( __( 'PQR respondida y cerrada.', 'ltms' ) ); ?>';
+                                setTimeout( function() { window.location.reload(); }, 1500 );
+                            } else {
+                                btn.disabled = false;
+                                result.textContent = ( r && r.data && r.data.message ) || 'Error';
+                            }
+                        } )
+                        .catch( function() {
+                            btn.disabled = false;
+                            result.textContent = 'Error de red';
+                        } );
+                } );
+            } );
+        } )();
+        </script>
+        <?php
     }
 
     // ================================================================

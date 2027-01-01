@@ -72,6 +72,11 @@ class LTMS_Compliance_Guardian {
         add_action( 'woocommerce_edit_account_form', [ __CLASS__, 'render_meta_opt_out' ] );
         add_action( 'woocommerce_save_account_details', [ __CLASS__, 'save_meta_opt_out' ] );
 
+        // M6 UI: sección ARCO en Mi Cuenta (UI-COVERAGE-AUDIT-001).
+        // Los endpoints REST /privacy/* existían sin NINGÚN punto de entrada en
+        // la UI — el titular no podía ejercer acceso/portabilidad/bitácora.
+        add_action( 'woocommerce_edit_account_form', [ __CLASS__, 'render_arco_privacy_section' ], 20 );
+
         // AJAX: aceptar/rechazar cookies.
         add_action( 'wp_ajax_ltms_cookie_consent', [ __CLASS__, 'ajax_cookie_consent' ] );
         add_action( 'wp_ajax_nopriv_ltms_cookie_consent', [ __CLASS__, 'ajax_cookie_consent' ] );
@@ -802,6 +807,91 @@ class LTMS_Compliance_Guardian {
         if ( class_exists( 'LTMS_Legal_Compliance' ) ) {
             LTMS_Legal_Compliance::log_consent( $user_id, 'meta_opt_' . $opt_out, true, '1.0', 'account' );
         }
+    }
+
+    // ================================================================
+    // M6 UI: SECCIÓN ARCO EN MI CUENTA (UI-COVERAGE-AUDIT-001)
+    // ================================================================
+
+    /**
+     * Punto de entrada UI de los derechos ARCO (Ley 1581/2012 art. 8 +
+     * LFPDPPP). Los botones consumen los endpoints REST /privacy/export y
+     * /personal-data-access-log vía fetch con X-WP-Nonce (la autenticación
+     * cookie de la REST API exige el nonce — un <a href> directo responde
+     * 403 rest_cookie_invalid_nonce).
+     *
+     * Rectificación: los campos de esta misma pantalla ya editan los datos.
+     * Cancelación / Oposición: se canalizan por el DPO — la eliminación
+     * self-service choca con la retención fiscal de órdenes (decisión de
+     * negocio pendiente del owner, no se implementa sin su visto bueno).
+     */
+    public static function render_arco_privacy_section(): void {
+        $dpo_email = LTMS_Core_Config::get( 'ltms_dpo_email', '' );
+        if ( empty( $dpo_email ) ) {
+            $dpo_email = get_option( 'admin_email' );
+        }
+        $export_url     = rest_url( 'ltms/v1/privacy/export' );
+        $access_log_url = rest_url( 'ltms/v1/personal-data-access-log' );
+        ?>
+        <fieldset class="ltms-arco-privacy" style="margin:16px 0;padding:12px;border:1px solid #e5e7eb;border-radius:8px;">
+            <legend style="font-size:13px;font-weight:700;color:#374151;padding:0 6px;">&#x1F512; <?php esc_html_e( 'Mis datos personales (Ley 1581/2012 · LFPDPPP)', 'ltms' ); ?></legend>
+            <p style="font-size:12px;color:#4b5563;margin:8px 0;">
+                <?php esc_html_e( 'Ejerce tus derechos ARCO: descarga tus datos personales y consulta la bitácora de quién accedió a ellos.', 'ltms' ); ?>
+            </p>
+            <p style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;">
+                <button type="button" class="button" data-ltms-arco="export"
+                        data-arco-url="<?php echo esc_url( $export_url ); ?>"
+                        data-arco-filename="mis-datos-ltms-<?php echo esc_attr( get_current_user_id() ); ?>.json">
+                    <?php esc_html_e( 'Descargar mis datos (portabilidad)', 'ltms' ); ?>
+                </button>
+                <button type="button" class="button" data-ltms-arco="access-log"
+                        data-arco-url="<?php echo esc_url( $access_log_url ); ?>"
+                        data-arco-filename="bitacora-accesos-mis-datos.json">
+                    <?php esc_html_e( 'Bitácora de accesos a mis datos', 'ltms' ); ?>
+                </button>
+            </p>
+            <p style="font-size:12px;color:#6b7280;margin:8px 0;">
+                <?php esc_html_e( 'Rectificación: edita tus datos en esta misma pantalla y guarda.', 'ltms' ); ?>
+                <?php esc_html_e( 'Cancelación u oposición: escríbenos a', 'ltms' ); ?>
+                <a href="mailto:<?php echo esc_attr( $dpo_email ); ?>"><?php echo esc_html( $dpo_email ); ?></a>.
+            </p>
+            <p class="ltms-arco-result" role="status" aria-live="polite" style="font-size:12px;color:#16a34a;margin:4px 0 0;"></p>
+        </fieldset>
+        <script>
+        ( function() {
+            var result = document.querySelector( '.ltms-arco-privacy .ltms-arco-result' );
+            var nonce  = '<?php echo esc_js( wp_create_nonce( 'wp_rest' ) ); ?>';
+            document.querySelectorAll( '[data-ltms-arco]' ).forEach( function( btn ) {
+                btn.addEventListener( 'click', function() {
+                    if ( ! result ) { return; }
+                    var url = btn.getAttribute( 'data-arco-url' );
+                    var name = btn.getAttribute( 'data-arco-filename' ) || 'datos.json';
+                    btn.disabled = true;
+                    result.textContent = '';
+                    fetch( url, { headers: { 'X-WP-Nonce': nonce }, credentials: 'same-origin' } )
+                        .then( function( r ) {
+                            if ( ! r.ok ) { throw new Error( 'HTTP ' + r.status ); }
+                            return r.blob();
+                        } )
+                        .then( function( blob ) {
+                            btn.disabled = false;
+                            var a = document.createElement( 'a' );
+                            a.href = URL.createObjectURL( blob );
+                            a.download = name;
+                            document.body.appendChild( a );
+                            a.click();
+                            a.remove();
+                        } )
+                        .catch( function() {
+                            btn.disabled = false;
+                            result.style.color = '#dc2626';
+                            result.textContent = '<?php echo esc_js( __( 'No se pudo descargar. Vuelve a intentar.', 'ltms' ) ); ?>';
+                        } );
+                } );
+            } );
+        } )();
+        </script>
+        <?php
     }
 
     // ================================================================
