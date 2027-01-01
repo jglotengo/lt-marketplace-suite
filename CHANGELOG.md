@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2027-01-01 (UI-COVERAGE-003: ciclo de vida reservas, export ReDi, sweep retención, reset 2FA)
+
+### Fixed — continuación del ciclo UI-COVERAGE (P2/P3 con handler existente)
+
+- **UI-COV-E (P2):** el ciclo de vida de reservas (`ltms_booking_confirm/check_in/check_out/complete`) tenía handlers AJAX con ownership+payment checks sin NINGÚN botón — el admin solo podía **cancelar** reservas. Fix: la vista de reservas ahora ofrece la acción siguiente según estado (Pendiente→Confirmar, Confirmada→Check-in, Check-in→Check-out, Check-out→Completar) vía los handlers existentes (nonce `ltms_dashboard_nonce`).
+- **UI-COV-F (P2):** `ltms_export_redi_commissions` (CSV con protección formula-injection, BOM UTF-8) existía sin UI. Fix: botón "Exportar CSV" en la pestaña Comisiones de ReDi — decodifica el base64 de la respuesta y descarga el archivo.
+- **UI-COV-G (P3):** `ltms_retention_manual_sweep` y `ltms_retention_status` eran handlers sin caller. Fix: botones "Sweep manual KYC/B2" y "Actualizar estado" en la sección Privacidad (nonce `ltms_admin_nonce` para el sweep — distinto del `ltms_retention_nonce` de la política).
+- **UI-COV-H (P3):** el reset administrativo de 2FA (`ltms_admin_reset_2fa`, P2-18 lost phone recovery) era handler sin UI. Fix: nueva sección "Autenticación en dos pasos" en el perfil de usuario (solo `edit_user_profile` para admins con `manage_options`) mostrando estado + botón de reset (deshabilitado si el usuario nunca enroló).
+- Tests: +4 (`UiCoverageAuditTest` → 11 tests). Suite completa local: **6,282 tests / 15,690 assertions / 3 skipped — OK** (delta +4 tests / +19 assertions sobre 6,278 / 15,671).
+- Backlog pendiente de decisión del owner: MLM report/alerts + campaigns, SOS report, Fontur report, SAT (botón clásico vs AJAX), credenciales DIAN, reconciliación bancaria, monthly close, affiliates panel, Zapsign contracts, incidents admin panel, get_deposit modal, Core REST//shipping/* sin documentar, ledger wp_ajax dormidos, MLM legacy ×3.
+
 ## [Unreleased] — 2027-01-01 (UI-COVERAGE-002: fixes P1/P2 de cobertura backend↔UI)
 
 ### Fixed — ciclo UI-COVERAGE-002 (sobre la auditoría UI-COVERAGE-AUDIT-001)
