@@ -524,4 +524,39 @@ final class UiCoverageAuditTest extends LTMS_Unit_Test_Case {
 			'UI-COV-P: el panel PCI DSS debe quedar bajo ltms-dashboard (mismo patrón UI-COV-A/D).'
 		);
 	}
+
+	// ====================================================================
+	//  UI-COV-Q (P2) — pestaña Incidencias ReDi en el admin
+	// ====================================================================
+
+	public function test_redi_view_wires_incidents_tab_to_change_status_handler(): void {
+		$source = file_get_contents( self::REDI_VIEW_PATH );
+		$this->assertNotFalse( $source );
+
+		$this->assertStringContainsString(
+			"'ltms_admin_change_incident'",
+			$source,
+			'UI-COV-Q: el panel de incidencias debe llamar a wp_ajax_ltms_admin_change_incident — el handler existía sin NINGÚN caller y las incidencias no se podían gestionar desde wp-admin.'
+		);
+		$this->assertStringContainsString(
+			"wp_create_nonce( 'ltms_dashboard_nonce' )",
+			$source,
+			'UI-COV-Q: el handler exige nonce ltms_dashboard_nonce (defense-in-depth RD-4 en change_status).'
+		);
+		$this->assertMatchesRegularExpression(
+			'#FROM `\{\$incidents_table\}` \{\$where_sql\} ORDER BY sla_due_at ASC#',
+			$source,
+			'UI-COV-Q: el listado debe priorizar las incidencias más próximas a vencer de SLA.'
+		);
+		$this->assertStringContainsString(
+			"investigating",
+			$source,
+			'UI-COV-Q: los estados deben cubrir la lista canónica STATUSES del handler (open/investigating/escalated/resolved/closed).'
+		);
+		$this->assertStringContainsString(
+			'incidents',
+			$source,
+			'UI-COV-Q: la pestaña incidents debe estar permitida en el allowlist de tabs.'
+		);
+	}
 }
