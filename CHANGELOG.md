@@ -4,6 +4,18 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2027-01-01 (UI-COVERAGE-004: reportes SAT/MLM/SOS/Fontur + cleanup duplicado)
+
+### Fixed — continuación del ciclo UI-COVERAGE
+
+- **UI-COV-I (P2):** el botón "Generar reporte SAT (JSON)" de Fiscal México hacía un submit clásico `name="ltms_sat_report"` que NO tenía NINGÚN procesador PHP — el botón estaba muerto mientras el handler AJAX `ltms_generate_sat_report` (Art. 30-B CFF, ficha 168/CFF, con registro de acceso en `lt_sat_online_access` y download_token) no recibía llamadas. Fix: botón convertido a AJAX (periodo + RFC opcional) que consume el handler y descarga el JSON, replicando el patrón del reporte DIAN.
+- **UI-COV-J (P2):** la sección "Red de Referidos (MLM)" de Marketing solo mostraba stats — el reporte anual (`ltms_generate_mlm_report`) y las alertas antipirámide (`ltms_view_pyramid_alerts`, tabla `lt_anti_pyramid_alerts`) eran handlers sin caller. Fix: selector de año + botones con descarga JSON y resumen de alertas activas.
+- **UI-COV-K (P2):** `ltms_generate_sos_report` (PLD, FT-1, nonce `ltms_ft_nonce`) sin UI. Fix: sección "PLD — Reporte de Operaciones SOS" en el panel Fintech (PCI DSS) con botón que consume el handler y muestra alertas/archivo generado.
+- **UI-COV-L (P2):** `ltms_generate_fontur_report` (NT-6, Ley 2068/2020 art. 14) sin UI — solo corría vía cron mensual. Fix: bloque "Reporte FONTUR mensual" en la vista Turismo con mes/año y descarga JSON.
+- **UI-COV-M (cleanup):** `wp_ajax_ltms_verify_rnt_manual`/`ajax_verify_rnt_manual()` DESPUBLICADOS — duplicaban exactamente la verificación de `ltms_admin_verify_rnt` (LTMS_Admin_Bookings), que es la que la vista Turismo consume. Registro y método eliminados en el mismo commit (código muerto prohibido por trazabilidad).
+- **UI-COV-N (P3):** la sección Privacidad documentaba rutas `/arco/*` que NO existen — las reales registradas en `LTMS_Compliance_Guardian` son `/privacy/*` (y `cancel` es DELETE, no POST). Doc corregida + añadida `/privacy/export`.
+- Tests: +6 (`UiCoverageAuditTest` → 17 tests / 74+ assertions). Suite completa local: **6,288 tests / 15,711 assertions / 3 skipped — OK** (delta +6 tests / +21 assertions sobre 6,282 / 15,690).
+
 ## [Unreleased] — 2027-01-01 (UI-COVERAGE-003: ciclo de vida reservas, export ReDi, sweep retención, reset 2FA)
 
 ### Fixed — continuación del ciclo UI-COVERAGE (P2/P3 con handler existente)
