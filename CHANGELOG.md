@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2027-01-01 (UI-COVERAGE-007: detalle depósitos, fix caps, árbol MLM)
+
+### Fixed — cierre de los P3 con wiring objetivo
+
+- **UI-COV-R (P3):** `ltms_get_deposit` existía sin NINGÚN caller. Fix: botón "Ver" en cada fila de la página Depósitos + modal de detalle que consume el handler (nonce `ltms_admin_nonce`, `manage_woocommerce`).
+- **UI-COV-S (P3):** `ltms_fix_admin_caps` estaba documentado como "acción JS de consola" sin NINGÚN botón. Fix: sección "Herramientas de mantenimiento" en la página Seguridad con botón de restauración de capacidades de roles LTMS (confirm + nonce).
+- **UI-COV-T (P3):** `ltms_get_mlm_tree_data` (árbol de referidos por vendor vía `LTMS_Referral_Tree`) sin caller. Fix: visor "Ver árbol de referidos" en la sección MLM de Marketing (render jerárquico con stats, fallback JSON).
+- Evaluados y DOCUMENTADOS como pendientes de decisión (no despublicados por riesgo/beneficio): `ltms_aveonline_*` guías/agents (9 actions legacy — relations SÍ tienen UI en settings; las guías generan costo real de carrier: despublicar solo tras confirmar que el flujo real corre por vendor shipments/metaboxes), `own_delivery_mark_delivered` + `pickup_mark_picked_up` (vendor-facing, requieren botones en el dashboard de pedidos vendor — diseño pendiente), `ltms_export_legal_evidence`/`ltms_snapshot_order` (el auto-snapshot en cambios de estado ya cubre el flujo principal; tools manuales forenses de bajo uso), `ltms_block/`waitlist y resto de misc P3.
+- Tests: +3 (`UiCoverageAuditTest` → 23 tests / 100+ assertions). Suite completa local: **6,294 tests / 15,737 assertions / 3 skipped — OK** (delta +3 tests / +9 assertions sobre 6,291 / 15,728).
+
 ## [Unreleased] — 2027-01-01 (UI-COVERAGE-006: pestaña Incidencias ReDi)
 
 ### Fixed — continuación del ciclo UI-COVERAGE
