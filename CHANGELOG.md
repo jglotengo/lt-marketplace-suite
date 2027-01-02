@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2027-01-01 (UI-COVERAGE-008: inventario documental REST ltms/v1)
+
+### Added — documentación
+
+- **docs/REST-ENDPOINTS.md (UI-COV-U):** inventario canónico de TODAS las rutas REST `ltms/v1` (33 rutas): webhooks de proveedores (mapa del router + sonda de verificación), robot Dropi/KACHE, endpoints de frontend con consumidor interno activo (booking-calendar, PQR, ARCO/privacy), y las rutas sin consumidor interno pendientes de decisión (Core REST pública, `/shipping/*`, `/fiscal/*` con Basic Auth de autoridades, `/vendor/metrics`, `/affiliates/*`, `/takedown-notice`) — con método HTTP, autenticación y convenciones transversales (X-WP-Nonce, rate limits, CSV2-07). Cierra el tratamiento "documentar" del informe UI-COVERAGE-AUDIT-001.
+
 ## [Unreleased] — 2027-01-01 (UI-COVERAGE-007: detalle depósitos, fix caps, árbol MLM)
 
 ### Fixed — cierre de los P3 con wiring objetivo
