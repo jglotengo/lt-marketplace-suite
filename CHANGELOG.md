@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2027-01-01 (UI-COVERAGE-009: panel legacy Aveonline despublicado)
+
+### Removed — decisión de producto (owner)
+
+- **UI-COV-V:** despublicados los **13 entry points AJAX** del panel legacy de emisión manual de guías Aveonline y del CRUD de agentes (7 guías: cotizar/generar/mis/estado/reimprimir/recogida/recuperar; 4 agentes: list/update/status/create_user; 1 print de relación; 1 trigger manual de tracking). Motivos validados con evidencia: `ajax_generar_guia` contiene la única lógica de emisión manual (no es duplicado), pero con `ltms_aveonline_wallet_central=yes` + pagador platform la emisión self-service sin modelo de cobro por guía gasta dinero de la plataforma sin control; el flujo soportado es **Orden de Compra** (UI en Settings→Aveonline) + recuperación (`find_guide_by_order` vía metabox devoluciones) + tracking cron/webhook. **Lógica de negocio conservada intacta**: `notify_shipment_created` (eslabón ledger), `find_guide_by_order`, lecturas de agentes del parallel-quoter, OC, relations create/list/delete, sandbox, hub. Los métodos `ajax_*` permanecen con docblock DESPUBLICADO (reactivables desde el historial git del `init()` si existe volumen real + modelo de cobro). Verificado en prod: `has_action(...) === false` para los 13; vivos intactos.
+- Tests: +1 (`UiCoverageAuditTest` → 24 tests: ausencia de los 13 registrations en los 4 archivos + conservación de la lógica viva). Suite completa local: **6,295 tests / 15,792 assertions / 3 skipped — OK** (delta +1 test / +55 assertions sobre 6,294 / 15,737).
+
 ## [Unreleased] — 2027-01-01 (UI-COVERAGE-008: inventario documental REST ltms/v1)
 
 ### Added — documentación
