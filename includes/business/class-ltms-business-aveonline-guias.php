@@ -30,18 +30,16 @@ class LTMS_Business_Aveonline_Guias {
         add_action( 'ltms_plugin_activated', [ __CLASS__, 'maybe_create_table' ] );
         self::maybe_create_table();
 
-        // AJAX handlers (solo usuarios logueados)
-        add_action( 'wp_ajax_ltms_aveonline_cotizar',             [ __CLASS__, 'ajax_cotizar'            ] );
-        add_action( 'wp_ajax_ltms_aveonline_generar_guia',        [ __CLASS__, 'ajax_generar_guia'       ] );
-        add_action( 'wp_ajax_ltms_aveonline_mis_guias',           [ __CLASS__, 'ajax_mis_guias'          ] );
-        add_action( 'wp_ajax_ltms_aveonline_estado_guia',         [ __CLASS__, 'ajax_estado_guia'        ] );
-        add_action( 'wp_ajax_ltms_aveonline_reimprimir_guia',     [ __CLASS__, 'ajax_reimprimir_guia'    ] );
-        add_action( 'wp_ajax_ltms_aveonline_solicitar_recogida',  [ __CLASS__, 'ajax_solicitar_recogida' ] );
-
-        // AVW-003 (AUDIT-SHIPPING-AVE-2026-12-28): recuperación de guía por
-        // orden de compra — la API permite consultar estado por `ordencompra`
-        // sin conocer el número de guía (doc oficial estadoGuia).
-        add_action( 'wp_ajax_ltms_aveonline_recover_guide',       [ __CLASS__, 'ajax_recover_guide'      ] );
+        // UI-COVERAGE-009 (2027-01-01, decisión del owner): el panel legacy de
+        // emisión manual de guías por vendor fue DESPUBLICADO — los entry
+        // points HTTP de este panel no se registran más. Motivos: wallet
+        // central (ltms_aveonline_wallet_central=yes) + pagador platform → la
+        // emisión self-service sin modelo de cobro por guía gasta dinero de la
+        // plataforma sin control; el flujo soportado es Orden de Compra +
+        // recuperación (find_guide_by_order) + tracking cron/webhook. NO
+        // re-registrar sin nueva decisión de producto. Los métodos ajax_*
+        // permanecen (lógica única; reactivables desde el historial git
+        // añadiendo de nuevo los add_action de este init).
     }
 
     // ── Tabla DB ──────────────────────────────────────────────────────────────
@@ -269,6 +267,10 @@ class LTMS_Business_Aveonline_Guias {
 
     /**
      * AJAX admin: recuperación de guía por orden de compra (AVW-003).
+     *
+     * DESPUBLICADO (UI-COVERAGE-009): sin entry point HTTP — la recuperación
+     * viva corre por find_guide_by_order() desde el metabox de devoluciones.
+     * NO invocar ni re-registrar sin nueva decisión de producto.
      */
     public static function ajax_recover_guide(): void {
         check_ajax_referer( 'ltms_aveonline_recover', 'nonce' );
@@ -426,6 +428,11 @@ class LTMS_Business_Aveonline_Guias {
      *              valor_declarado, valorrecaudo, contraentrega, idasumecosto,
      *              destinatario, dir_dest, tel_dest, email_dest, nit_dest,
      *              contenido, tipo_entrega, order_id
+     *
+     * DESPUBLICADO (UI-COVERAGE-009): sin entry point HTTP desde el retiro
+     * del panel legacy de emisión manual — NO invocar ni re-registrar sin
+     * nueva decisión de producto (lógica conservada; reactivable desde el
+     * historial git del init()).
      */
     public static function ajax_generar_guia(): void {
         self::check_vendor_nonce();

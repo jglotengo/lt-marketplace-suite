@@ -54,7 +54,9 @@ class LTMS_Aveonline_Tracking_Cron {
 
     public static function register(): void {
         add_action( self::CRON_HOOK, [ self::class, 'run' ] );
-        add_action( 'wp_ajax_ltms_aveonline_tracking_manual', [ self::class, 'ajax_tracking_manual' ] );
+        // UI-COVERAGE-009: el trigger AJAX manual fue DESPUBLICADO (sin UI que
+        // lo consuma; el cron corre hourly como red de seguridad del webhook).
+        // NO re-registrar sin nueva decisión de producto.
         self::activate();
     }
 

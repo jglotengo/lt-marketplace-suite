@@ -47,11 +47,11 @@ final class LTMS_Business_Aveonline_Agents {
 		// Cron de retry para agentes que fallaron al crearse
 		add_action( 'ltms_aveonline_retry_create_agent', [ $instance, 'retry_create_agent' ] );
 
-		// ── AJAX handlers — admin ────────────────────────────────────────────
-		add_action( 'wp_ajax_ltms_aveonline_list_agents',          [ __CLASS__, 'ajax_list_agents'          ] );
-		add_action( 'wp_ajax_ltms_aveonline_update_agent',         [ __CLASS__, 'ajax_update_agent'         ] );
-		add_action( 'wp_ajax_ltms_aveonline_update_agent_status',  [ __CLASS__, 'ajax_update_agent_status'  ] );
-		add_action( 'wp_ajax_ltms_aveonline_create_agent_user',    [ __CLASS__, 'ajax_create_agent_user'    ] );
+		// UI-COVERAGE-009 (2027-01-01, decisión del owner): el CRUD AJAX de
+		// gestión de agentes fue DESPUBLICADO — sin UI que lo consuma y sin
+		// contrato externo. La lectura de agentes (get_vendor_id_from_package /
+		// get_vendor_idagente, usada por el parallel-quoter) sigue viva. NO
+		// re-registrar sin nueva decisión de producto.
 	}
 
 	// ── Handlers ──────────────────────────────────────────────────

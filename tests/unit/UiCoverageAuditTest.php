@@ -58,6 +58,10 @@ final class UiCoverageAuditTest extends LTMS_Unit_Test_Case {
 	private const FISCAL_CO_VIEW_PATH  = __DIR__ . '/../../includes/admin/views/html-admin-fiscal-colombia.php';
 	private const DEPOSITS_PATH        = __DIR__ . '/../../includes/admin/class-ltms-admin-deposits.php';
 	private const SECURITY_VIEW_PATH   = __DIR__ . '/../../includes/admin/views/html-admin-security.php';
+	private const AVEONLINE_GUIAS_PATH     = __DIR__ . '/../../includes/business/class-ltms-business-aveonline-guias.php';
+	private const AVEONLINE_AGENTS_PATH    = __DIR__ . '/../../includes/business/class-ltms-business-aveonline-agents.php';
+	private const AVEONLINE_RELATIONS_PATH = __DIR__ . '/../../includes/business/class-ltms-business-aveonline-shipment-relations.php';
+	private const AVEONLINE_TRACKING_PATH  = __DIR__ . '/../../includes/business/class-ltms-aveonline-tracking-cron.php';
 
 	// ====================================================================
 	//  UI-COV-A (P1) — panel de brechas + rotación de clave + capacitación
@@ -611,6 +615,73 @@ final class UiCoverageAuditTest extends LTMS_Unit_Test_Case {
 			'ltms-mlm-tree-btn',
 			$source,
 			'UI-COV-T: el botón del árbol debe existir en el DOM.'
+		);
+	}
+
+	// ====================================================================
+	//  UI-COV-V (P2, decisión owner) — panel legacy Aveonline despublicado
+	// ====================================================================
+
+	/**
+	 * UI-COV-V (UI-COVERAGE-009, decisión del owner 2027-01-01): el panel
+	 * legacy de emisión manual de guías Aveonline fue DESPUBLICADO — wallet
+	 * central + pagador platform hacen peligrosa la emisión self-service sin
+	 * modelo de cobro por guía; el flujo soportado es Orden de Compra +
+	 * recuperación + tracking cron/webhook. Los métodos ajax_* permanecen
+	 * (lógica única, reactivable desde el historial git del init()).
+	 */
+	public function test_aveonline_legacy_panel_ajax_unpublished(): void {
+		$legacy_actions = [
+			'wp_ajax_ltms_aveonline_cotizar',
+			'wp_ajax_ltms_aveonline_generar_guia',
+			'wp_ajax_ltms_aveonline_mis_guias',
+			'wp_ajax_ltms_aveonline_estado_guia',
+			'wp_ajax_ltms_aveonline_reimprimir_guia',
+			'wp_ajax_ltms_aveonline_solicitar_recogida',
+			'wp_ajax_ltms_aveonline_recover_guide',
+			'wp_ajax_ltms_aveonline_list_agents',
+			'wp_ajax_ltms_aveonline_update_agent',
+			'wp_ajax_ltms_aveonline_update_agent_status',
+			'wp_ajax_ltms_aveonline_create_agent_user',
+			'wp_ajax_ltms_aveonline_print_relation',
+			'wp_ajax_ltms_aveonline_tracking_manual',
+		];
+
+		$sources = [
+			file_get_contents( self::AVEONLINE_GUIAS_PATH )     ?: '',
+			file_get_contents( self::AVEONLINE_AGENTS_PATH )    ?: '',
+			file_get_contents( self::AVEONLINE_RELATIONS_PATH ) ?: '',
+			file_get_contents( self::AVEONLINE_TRACKING_PATH )  ?: '',
+		];
+
+		foreach ( $legacy_actions as $action ) {
+			foreach ( $sources as $source ) {
+				$this->assertStringNotContainsString(
+					$action,
+					$source,
+					"UI-COV-V: el entry point {$action} fue despublicado (decisión owner) — no debe re-registrarse sin nueva decisión de producto."
+				);
+			}
+		}
+
+		// La LÓGICA DE NEGOCIO debe seguir viva: notificación al ledger y
+		// lectura de agentes para el parallel-quoter.
+		$guias = file_get_contents( self::AVEONLINE_GUIAS_PATH ) ?: '';
+		$this->assertStringContainsString(
+			'public static function notify_shipment_created( int $order_id, string $tracking_number ): void',
+			$guias,
+			'UI-COV-V: notify_shipment_created (eslabón ledger) debe conservarse intacto.'
+		);
+		$this->assertStringContainsString(
+			'public static function find_guide_by_order( int $order_id ): array',
+			$guias,
+			'UI-COV-V: find_guide_by_order (recuperación viva vía metabox devoluciones) debe conservarse.'
+		);
+		$agents = file_get_contents( self::AVEONLINE_AGENTS_PATH ) ?: '';
+		$this->assertStringContainsString(
+			'get_vendor_idagente',
+			$agents,
+			'UI-COV-V: la lectura de agentes (parallel-quoter) debe conservarse.'
 		);
 	}
 }

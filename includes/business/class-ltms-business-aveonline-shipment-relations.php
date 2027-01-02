@@ -37,7 +37,9 @@ class LTMS_Business_Aveonline_ShipmentRelations {
         add_action( 'wp_ajax_ltms_aveonline_create_relation',          [ __CLASS__, 'ajax_create'           ] );
         add_action( 'wp_ajax_ltms_aveonline_list_relations',           [ __CLASS__, 'ajax_list'             ] );
         add_action( 'wp_ajax_ltms_aveonline_delete_relation',          [ __CLASS__, 'ajax_delete'           ] );
-        add_action( 'wp_ajax_ltms_aveonline_print_relation',           [ __CLASS__, 'ajax_print'            ] );
+        // UI-COVERAGE-009: el print de relación fue DESPUBLICADO (sin UI que lo
+        // consuma; las relaciones se crean/listan/eliminan desde Settings →
+        // Aveonline). NO re-registrar sin nueva decisión de producto.
         // Vendor-specific handlers (filtra por vendor_id del usuario actual)
         add_action( 'wp_ajax_ltms_vendor_create_relation',             [ __CLASS__, 'ajax_vendor_create'    ] );
         add_action( 'wp_ajax_ltms_vendor_list_relations',              [ __CLASS__, 'ajax_vendor_list'      ] );
