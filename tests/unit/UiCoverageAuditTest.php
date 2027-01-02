@@ -56,6 +56,8 @@ final class UiCoverageAuditTest extends LTMS_Unit_Test_Case {
 	private const TOURISM_VIEW_PATH    = __DIR__ . '/../../includes/admin/views/html-admin-tourism-compliance.php';
 	private const TOURISM_EXT_PATH     = __DIR__ . '/../../includes/business/class-ltms-tourism-compliance-ext.php';
 	private const FISCAL_CO_VIEW_PATH  = __DIR__ . '/../../includes/admin/views/html-admin-fiscal-colombia.php';
+	private const DEPOSITS_PATH        = __DIR__ . '/../../includes/admin/class-ltms-admin-deposits.php';
+	private const SECURITY_VIEW_PATH   = __DIR__ . '/../../includes/admin/views/html-admin-security.php';
 
 	// ====================================================================
 	//  UI-COV-A (P1) — panel de brechas + rotación de clave + capacitación
@@ -557,6 +559,58 @@ final class UiCoverageAuditTest extends LTMS_Unit_Test_Case {
 			'incidents',
 			$source,
 			'UI-COV-Q: la pestaña incidents debe estar permitida en el allowlist de tabs.'
+		);
+	}
+
+	// ====================================================================
+	//  UI-COV-R/S/T (P3) — detalle depósitos, fix caps, árbol MLM
+	// ====================================================================
+
+	public function test_deposits_page_wires_get_deposit_modal(): void {
+		$source = file_get_contents( self::DEPOSITS_PATH );
+		$this->assertNotFalse( $source );
+
+		$this->assertStringContainsString(
+			"'ltms_get_deposit'",
+			$source,
+			'UI-COV-R: la página de depósitos debe exponer el botón Ver que llama a wp_ajax_ltms_get_deposit — el handler existía sin NINGÚN caller.'
+		);
+		$this->assertStringContainsString(
+			'ltms-deposit-detail-modal',
+			$source,
+			'UI-COV-R: el modal de detalle debe existir en el DOM de la página.'
+		);
+	}
+
+	public function test_security_view_wires_fix_admin_caps(): void {
+		$source = file_get_contents( self::SECURITY_VIEW_PATH );
+		$this->assertNotFalse( $source );
+
+		$this->assertStringContainsString(
+			"'ltms_fix_admin_caps'",
+			$source,
+			'UI-COV-S: la herramienta de restauración de capacidades debe tener botón en la página Seguridad — el handler estaba documentado para consola sin UI.'
+		);
+		$this->assertStringContainsString(
+			'ltms-fix-caps-btn',
+			$source,
+			'UI-COV-S: el botón de restauración debe existir en el DOM.'
+		);
+	}
+
+	public function test_marketing_view_wires_mlm_tree_viewer(): void {
+		$source = file_get_contents( self::MARKETING_VIEW_PATH );
+		$this->assertNotFalse( $source );
+
+		$this->assertStringContainsString(
+			"'ltms_get_mlm_tree_data'",
+			$source,
+			'UI-COV-T: la sección MLM debe exponer el visor del árbol de referidos por vendor (handler sin caller).'
+		);
+		$this->assertStringContainsString(
+			'ltms-mlm-tree-btn',
+			$source,
+			'UI-COV-T: el botón del árbol debe existir en el DOM.'
 		);
 	}
 }

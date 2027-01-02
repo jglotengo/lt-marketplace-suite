@@ -216,6 +216,12 @@ final class LTMS_Admin_Deposits {
                                 <?php endif; ?>
                             </td>
                             <td style="display:flex;gap:4px;flex-wrap:wrap;">
+                                <?php // UI-COV-R FIX (UI-COVERAGE-AUDIT-001): get_deposit existía sin UI — botón de detalle. ?>
+                                <button class="ltms-btn ltms-btn-outline ltms-btn-sm ltms-view-deposit"
+                                        data-id="<?php echo esc_attr( $d['id'] ); ?>"
+                                        data-nonce="<?php echo esc_attr( $nonce ); ?>">
+                                    <?php esc_html_e( 'Ver', 'ltms' ); ?>
+                                </button>
                                 <?php if ( $st === 'pending' ) : ?>
                                 <button class="ltms-btn ltms-btn-success ltms-btn-sm ltms-approve-deposit"
                                         data-id="<?php echo esc_attr( $d['id'] ); ?>"
@@ -309,9 +315,52 @@ final class LTMS_Admin_Deposits {
             </div>
         </div>
 
+        <!-- UI-COV-R FIX: modal de detalle de depósito (ltms_get_deposit) -->
+        <div id="ltms-deposit-detail-modal" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,.5);z-index:9999;align-items:center;justify-content:center;">
+            <div style="background:#fff;padding:28px;border-radius:8px;max-width:560px;width:92%;max-height:80vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);">
+                <h2 style="margin:0 0 12px;font-size:16px;font-weight:700;"><?php esc_html_e( 'Detalle del depósito', 'ltms' ); ?></h2>
+                <div id="ltms-deposit-detail-body"></div>
+                <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;">
+                    <button class="ltms-btn ltms-btn-outline" id="ltms-deposit-detail-cancel">
+                        <?php esc_html_e( 'Cerrar', 'ltms' ); ?>
+                    </button>
+                </div>
+            </div>
+        </div>
+
         <script type="text/javascript">
         /* global jQuery, ajaxurl */
         ( function( $ ) {
+            // UI-COV-R FIX: detalle de depósito → wp_ajax_ltms_get_deposit.
+            $( document ).on( 'click', '.ltms-view-deposit', function() {
+                var $btn = $( this ).prop( 'disabled', true );
+                $.post( ajaxurl, {
+                    action: 'ltms_get_deposit',
+                    deposit_id: $btn.data( 'id' ),
+                    nonce: $btn.data( 'nonce' )
+                }, function( r ) {
+                    $btn.prop( 'disabled', false );
+                    if ( r && r.success && r.data ) {
+                        var d = r.data;
+                        var rows = '';
+                        $.each( d, function( k, v ) {
+                            if ( v === null || typeof v === 'object' ) { return; }
+                            rows += '<tr><th style="text-align:left;padding:4px 8px;color:#6b7280;font-weight:600;">' + k + '</th>' +
+                                    '<td style="padding:4px 8px;">' + $( '<div>' ).text( String( v ) ).html() + '</td></tr>';
+                        } );
+                        $( '#ltms-deposit-detail-body' ).html( '<table class="widefat striped" style="max-width:100%;">' + rows + '</table>' );
+                        $( '#ltms-deposit-detail-modal' ).css( 'display', 'flex' );
+                    } else {
+                        window.alert( ( r && r.data && r.data.message ) || ( r && r.data ) || 'Error' );
+                    }
+                } ).fail( function() {
+                    $btn.prop( 'disabled', false );
+                    window.alert( 'Error de conexión.' );
+                } );
+            } );
+            $( '#ltms-deposit-detail-cancel' ).on( 'click', function() { $( '#ltms-deposit-detail-modal' ).hide(); } );
+            $( '#ltms-deposit-detail-modal' ).on( 'click', function( e ) { if ( $( e.target ).is( this ) ) $( this ).hide(); } );
+
             // Aprobar
             // Abrir modal de aprobación
             $( document ).on( 'click', '.ltms-approve-deposit', function() {

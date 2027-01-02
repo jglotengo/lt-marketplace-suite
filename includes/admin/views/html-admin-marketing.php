@@ -99,8 +99,16 @@ if ( $mlm_enabled ) {
                     data-nonce="<?php echo esc_attr( wp_create_nonce( 'ltms_admin_nonce' ) ); ?>">
                 &#x26A0;&#xFE0F; <?php esc_html_e( 'Alertas antipirámide', 'ltms' ); ?>
             </button>
+            <?php // UI-COV-T FIX (UI-COVERAGE-AUDIT-001): visor del árbol de referidos (ltms_get_mlm_tree_data). ?>
+            <input type="number" id="ltms-mlm-tree-vendor" placeholder="<?php esc_attr_e( 'Vendor ID', 'ltms' ); ?>"
+                   style="width:100px;padding:6px 10px;border:1px solid #d1d5db;border-radius:6px;">
+            <button type="button" id="ltms-mlm-tree-btn" class="ltms-btn ltms-btn-outline ltms-btn-sm"
+                    data-nonce="<?php echo esc_attr( wp_create_nonce( 'ltms_admin_nonce' ) ); ?>">
+                &#x1F333; <?php esc_html_e( 'Ver árbol de referidos', 'ltms' ); ?>
+            </button>
         </p>
         <div id="ltms-mlm-result" role="status" aria-live="polite" style="margin-top:8px;"></div>
+        <div id="ltms-mlm-tree-result" style="margin-top:8px;"></div>
         <script>
         ( function() {
             var result = document.getElementById( 'ltms-mlm-result' );
@@ -146,6 +154,50 @@ if ( $mlm_enabled ) {
                                 : '<?php echo esc_js( __( 'Sin alertas antipirámide activas.', 'ltms' ) ); ?>';
                         } else {
                             result.textContent = '<?php echo esc_js( __( 'Error:', 'ltms' ) ); ?> ' + ( ( res && res.data && res.data.message ) || ( res && res.data ) || '' );
+                        }
+                    } );
+                } );
+            }
+
+            // UI-COV-T FIX: árbol de referidos por vendor → ltms_get_mlm_tree_data.
+            var treeBtn = document.getElementById( 'ltms-mlm-tree-btn' );
+            if ( treeBtn ) {
+                var treeBox = document.getElementById( 'ltms-mlm-tree-result' );
+                function escHtml( s ) {
+                    var d = document.createElement( 'div' ); d.textContent = ( s == null ? '' : String( s ) ); return d.innerHTML;
+                }
+                function renderTree( node ) {
+                    if ( ! node || typeof node !== 'object' ) { return ''; }
+                    var label = node.name || node.display_name || node.user_login || ( '#' + ( node.id || node.user_id || node.vendor_id || '?' ) );
+                    var children = node.children || node.nodes || [];
+                    var html = '<li>' + escHtml( label );
+                    if ( Array.isArray( children ) && children.length ) {
+                        html += '<ul>' + children.map( renderTree ).join( '' ) + '</ul>';
+                    }
+                    return html + '</li>';
+                }
+                treeBtn.addEventListener( 'click', function() {
+                    var vendor = ( document.getElementById( 'ltms-mlm-tree-vendor' ) || {} ).value || '0';
+                    post( 'ltms_get_mlm_tree_data', { vendor_id: vendor }, treeBtn, function( res ) {
+                        if ( res && res.success ) {
+                            var tree = res.data && res.data.tree;
+                            var stats = res.data && res.data.stats;
+                            if ( tree && typeof tree === 'object' ) {
+                                var html = '';
+                                if ( stats ) {
+                                    html += '<p style="font-size:12px;color:#6b7280;margin:4px 0;">' + escHtml( JSON.stringify( stats ) ) + '</p>';
+                                }
+                                if ( Array.isArray( tree ) ) {
+                                    html = tree.length ? ( html + '<ul style="margin-left:16px;">' + tree.map( renderTree ).join( '' ) + '</ul>' ) : ( html + '<p style="font-size:12px;color:#6b7280;"><?php echo esc_js( __( 'El vendor no tiene red de referidos.', 'ltms' ) ); ?></p>' );
+                                } else {
+                                    html += '<ul style="margin-left:16px;">' + renderTree( tree ) + '</ul>';
+                                }
+                                treeBox.innerHTML = html;
+                            } else {
+                                treeBox.innerHTML = '<pre style="font-size:11px;white-space:pre-wrap;">' + escHtml( JSON.stringify( res.data, null, 2 ) ) + '</pre>';
+                            }
+                        } else {
+                            treeBox.textContent = '<?php echo esc_js( __( 'Error:', 'ltms' ) ); ?> ' + ( ( res && res.data && ( res.data.message || res.data ) ) || '' );
                         }
                     } );
                 } );

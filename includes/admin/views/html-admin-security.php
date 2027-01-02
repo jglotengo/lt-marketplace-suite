@@ -342,6 +342,47 @@ $base_url    = admin_url( 'admin.php?page=ltms-security' );
         </div>
         <?php endif; ?>
 
+        <!-- UI-COV-S FIX (UI-COVERAGE-AUDIT-001): herramienta de recuperación de
+             capacidades — el handler ltms_fix_admin_caps existía documentado para
+             consola pero sin NINGÚN punto de entrada en la UI. -->
+        <div class="ltms-form-section" style="margin-top:24px;border-top:1px solid #e5e7eb;padding-top:16px;">
+            <h3 style="margin-top:0;"><?php esc_html_e( 'Herramientas de mantenimiento', 'ltms' ); ?></h3>
+            <p style="font-size:13px;color:#646970;">
+                <?php esc_html_e( 'Restaura las capacidades por defecto de los roles LTMS (útil si algún rol perdió permisos tras una actualización o importación).', 'ltms' ); ?>
+            </p>
+            <p>
+                <button type="button" id="ltms-fix-caps-btn" class="button button-secondary"
+                        data-nonce="<?php echo esc_attr( wp_create_nonce( 'ltms_admin_nonce' ) ); ?>">
+                    <?php esc_html_e( 'Restaurar capacidades de roles', 'ltms' ); ?>
+                </button>
+                <span id="ltms-fix-caps-result" role="status" aria-live="polite" style="margin-left:8px;font-style:italic;"></span>
+            </p>
+        </div>
+        <script>
+        ( function() {
+            var btn = document.getElementById( 'ltms-fix-caps-btn' );
+            if ( ! btn ) { return; }
+            var result = document.getElementById( 'ltms-fix-caps-result' );
+            btn.addEventListener( 'click', function() {
+                if ( ! window.confirm( '<?php echo esc_js( __( '¿Restaurar las capacidades por defecto de los roles LTMS?', 'ltms' ) ); ?>' ) ) { return; }
+                var body = new URLSearchParams();
+                body.append( 'action', 'ltms_fix_admin_caps' );
+                body.append( 'nonce', btn.dataset.nonce );
+                btn.disabled = true;
+                result.textContent = '<?php echo esc_js( __( 'Ejecutando…', 'ltms' ) ); ?>';
+                fetch( ajaxurl, { method: 'POST', body: body, credentials: 'same-origin' } )
+                    .then( function( r ) { return r.json(); } )
+                    .then( function( r ) {
+                        btn.disabled = false;
+                        result.textContent = r && r.success
+                            ? '<?php echo esc_js( __( 'Capacidades restauradas.', 'ltms' ) ); ?>'
+                            : ( ( r && r.data && r.data.message ) || '<?php echo esc_js( __( 'Error.', 'ltms' ) ); ?>' );
+                    } )
+                    .catch( function() { btn.disabled = false; result.textContent = 'Error de red'; } );
+            } );
+        } )();
+        </script>
+
     </div>
 
 </div>
